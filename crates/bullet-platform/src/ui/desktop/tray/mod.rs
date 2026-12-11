@@ -30,6 +30,8 @@ pub enum TrayEvent {
 
     ResetDefaults,
 
+    ResetStats,
+
     ToggleInjection,
 
     ToggleRandomSkin,

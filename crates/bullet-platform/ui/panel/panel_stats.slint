@@ -11,6 +11,7 @@ export component StatsCard inherits Rectangle {
     in property <int> losses: 0;
     in property <int> winrate: 0;
     in property <[PanelSkinStatRow]> rows: [];
+    callback reset-clicked();
 
     property <int> total: root.wins + root.losses;
     property <bool> positive: root.winrate >= 50;
@@ -45,11 +46,37 @@ export component StatsCard inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
-            if root.total > 0: Text {
-                text: root.total + " " + root.games-suffix;
-                color: Theme.muted;
-                font-size: Theme.text-xs;
-                vertical-alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                if root.total > 0: Text {
+                    text: root.total + " " + root.games-suffix;
+                    color: Theme.muted;
+                    font-size: Theme.text-xs;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: reset-touch.has-hover ? Theme.gold : Theme.surface-line;
+                    background: reset-touch.pressed ? #243045 : reset-touch.has-hover ? #192436 : #0e1623;
+                    Glyph {
+                        x: 5px;
+                        y: 5px;
+                        size: 13px;
+                        tint: reset-touch.has-hover ? Theme.gold-bright : Theme.muted;
+                        icon: "M 3 8 A 5 5 0 1 1 4.8 11.8 M 3 4.2 L 3 8 L 6.8 8";
+                    }
+                    reset-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.reset-clicked(); }
+                    }
+                    accessible-role: button;
+                    accessible-label: "Reset session stats";
+                    accessible-action-default => { root.reset-clicked(); }
+                }
             }
         }
 

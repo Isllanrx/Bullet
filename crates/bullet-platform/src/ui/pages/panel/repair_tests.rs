@@ -7,6 +7,7 @@ fn empty_snapshot(repair: PanelRepair) -> PanelSnapshot {
         status: "Ready".into(),
         party_line: String::new(),
         in_room: false,
+        party_members: Vec::new(),
         auto_accept: false,
         injection: true,
         random_skin: false,

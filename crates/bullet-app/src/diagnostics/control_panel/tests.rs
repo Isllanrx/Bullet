@@ -6,6 +6,7 @@ fn facts() -> Facts {
         status: "s".into(),
         party_line: "p".into(),
         in_room: false,
+        party_members: Vec::new(),
         auto_accept: false,
         injection: true,
         random_skin: true,
@@ -21,6 +22,7 @@ fn facts() -> Facts {
         game_found: true,
         lcu_connected: true,
         elevated: false,
+        league_elevated: false,
         update: None,
         ltk_update: None,
         custom_mods: None,
@@ -343,4 +345,26 @@ fn test_newer_ltk_manager_version_is_shown_on_home_and_diagnostics() {
         .expect("manager row");
     assert!(row.ok);
     assert!(row.detail.contains("1.33.0") && row.detail.contains("1.34"));
+}
+
+#[test]
+fn test_elevated_league_client_marks_privileges_check_failed() {
+    for lang in [Language::Portuguese, Language::English, Language::Spanish] {
+        let text = lang.text();
+        let snap = snapshot(
+            &Facts {
+                elevated: true,
+                league_elevated: true,
+                ..facts()
+            },
+            text,
+        );
+        let row = snap
+            .checks
+            .into_iter()
+            .find(|c| c.label == text.check_privileges)
+            .expect("privileges row");
+        assert!(!row.ok);
+        assert_eq!(row.detail, text.detail_league_elevated);
+    }
 }

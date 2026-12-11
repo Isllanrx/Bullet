@@ -13,6 +13,7 @@ export component ControlPanel inherits Window {
     in property <string> status;
     in property <string> party-line;
     in property <bool> in-room;
+    in property <[string]> party-members: [];
     in property <bool> random-skin;
     in property <bool> light-loading;
     in property <bool> in-client-ui;
@@ -57,7 +58,11 @@ export component ControlPanel inherits Window {
         }
     }
 
-    VerticalLayout {
+    Rectangle {
+        width: min(parent.width, 760px);
+        height: parent.height;
+        x: (parent.width - self.width) / 2;
+        VerticalLayout {
         Rectangle {
             vertical-stretch: 0;
             min-height: 92px;
@@ -167,6 +172,7 @@ export component ControlPanel inherits Window {
                             games-suffix: root.labels.stats-games; wins-short: root.labels.stats-wins-short;
                             losses-short: root.labels.stats-losses-short; wins: root.stats-wins;
                             losses: root.stats-losses; winrate: root.stats-winrate; rows: root.stats-rows;
+                            reset-clicked => { root.action(PanelAction.reset-stats); }
                         }
                         if root.update-line == "" && root.ltk-update-line == "" && root.attention == 0: AllClearBanner {
                             text: root.labels.all-clear;
@@ -233,6 +239,29 @@ export component ControlPanel inherits Window {
                         }
                         if root.party-line != "": Text {
                             text: root.labels.party-hint; color: Theme.muted; font-size: Theme.text-sm; wrap: word-wrap;
+                        }
+                        if root.in-room && root.party-members.length > 0: VerticalLayout {
+                            spacing: 6px;
+                            Rectangle { height: 1px; background: Theme.surface-line; }
+                            for member in root.party-members: HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                VerticalLayout { alignment: center; StatusDot { online: true; } }
+                                Text {
+                                    text: member;
+                                    color: Theme.text;
+                                    font-size: Theme.text-sm;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "— online";
+                                    color: Theme.cyan;
+                                    font-size: Theme.text-xs;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
                         }
                         if !root.in-room: HorizontalLayout {
                             spacing: 8px;
@@ -304,6 +333,7 @@ export component ControlPanel inherits Window {
             GoldButton { text: root.labels.open-project; icon: "M 8 2 L 9.8 5.8 L 14 6.4 L 11 9.3 L 11.7 13.5 L 8 11.5 L 4.3 13.5 L 5 9.3 L 2 6.4 L 6.2 5.8 Z"; hug: true; horizontal-stretch: 0; clicked => { root.action(PanelAction.open-project); } }
             Rectangle { horizontal-stretch: 1; }
             GoldButton { text: root.labels.quit; icon: "M 8 2 L 8 7.5 M 4.8 4.2 A 5.2 5.2 0 1 0 11.2 4.2"; danger: true; hug: true; horizontal-stretch: 0; clicked => { root.action(PanelAction.quit); } }
+        }
         }
     }
 

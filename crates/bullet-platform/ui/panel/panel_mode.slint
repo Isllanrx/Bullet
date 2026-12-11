@@ -250,6 +250,8 @@ export component LanguagePill inherits Rectangle {
     property <bool> focused: keys.has-focus;
     height: 30px;
     min-width: 56px;
+    max-width: 88px;
+    horizontal-stretch: 0;
     border-radius: 8px;
     border-width: root.focused ? 2px : 1px;
     border-color: root.focused ? Theme.gold-bright : root.open ? Theme.gold : root.hot ? Theme.control-line : Theme.surface-line;

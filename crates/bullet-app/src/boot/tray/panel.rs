@@ -20,7 +20,29 @@ pub fn panel_links_for(
     let last_failing = std::sync::Mutex::new(Vec::<String>::new());
     let snapshot = move || {
         let (party_line, in_room) = controller.party();
-        let lcu_connected = state_rx.borrow().lcu_connected;
+        let (lcu_connected, party_members) = {
+            let st = state_rx.borrow();
+            let mut members = Vec::new();
+            if in_room && st.party_share {
+                if let Some(me) = st
+                    .local_summoner_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                {
+                    members.push(me.to_owned());
+                }
+                for peer in &st.party_peers {
+                    let name = peer.display_name.trim();
+                    if !name.is_empty() {
+                        members.push(name.to_owned());
+                    } else {
+                        members.push(format!("Player #{}", peer.member_id % 1000));
+                    }
+                }
+            }
+            (st.lcu_connected, members)
+        };
         let autostart = match bullet_platform::autostart::is_enabled() {
             Ok(enabled) => enabled,
             Err(e) => {
@@ -50,6 +72,7 @@ pub fn panel_links_for(
             status: controller.status(),
             party_line,
             in_room,
+            party_members,
             auto_accept: bullet_platform::preferences::AUTO_ACCEPT.is_enabled(),
             injection: bullet_platform::preferences::INJECTION.is_enabled(),
             random_skin: bullet_platform::preferences::RANDOM_SKIN.is_enabled(),
@@ -63,6 +86,7 @@ pub fn panel_links_for(
             game_found: bullet_app::control_panel::game_found(&game_dir),
             lcu_connected,
             elevated,
+            league_elevated: bullet_app::control_panel::league_process_elevated().is_some(),
             update: notices.bullet.available().map(|latest| latest.to_string()),
             ltk_update: notices.ltk.available(),
             custom_mods: notices.custom_mods.summary(),
@@ -277,6 +301,10 @@ impl TrayActions {
             }
             bullet_platform::tray::TrayEvent::ResetDefaults => {
                 super::repair::handle_reset_defaults(&self.repair);
+            }
+            bullet_platform::tray::TrayEvent::ResetStats => {
+                bullet_app::stats::reset_session();
+                bullet_platform::panel::refresh_open_panel();
             }
             bullet_platform::tray::TrayEvent::OpenRelease => {
                 let page = bullet_app::update_check::release_page();

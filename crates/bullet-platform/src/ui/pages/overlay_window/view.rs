@@ -87,7 +87,7 @@ pub(super) fn wire(view: &views::OverlayWindow) {
         }
     });
     view.on_open_mods_folder(|| {
-        with_overlay(|overlay| overlay.send(OverlayCommand::OpenModsFolder))
+        with_overlay(|overlay| overlay.send(OverlayCommand::OpenModsFolder { category: None }))
     });
     view.on_gem_hovered(|gem, x, y, on| {
         with_overlay(|overlay| {

@@ -50,6 +50,7 @@ pub struct PanelSnapshot {
     pub status: String,
     pub party_line: String,
     pub in_room: bool,
+    pub party_members: Vec<String>,
     pub auto_accept: bool,
     pub injection: bool,
     pub random_skin: bool,
@@ -95,6 +96,7 @@ pub(crate) fn event_for(action: PanelAction) -> TrayEvent {
         PanelAction::ToggleReduceMotion => TrayEvent::ToggleReduceMotion,
         PanelAction::ToggleNotifications => TrayEvent::ToggleNotifications,
         PanelAction::ResetDefaults => TrayEvent::ResetDefaults,
+        PanelAction::ResetStats => TrayEvent::ResetStats,
         PanelAction::PartyCreate => TrayEvent::PartyCreate,
         PanelAction::PartyJoin => TrayEvent::PartyJoin,
         PanelAction::PartyLeave => TrayEvent::PartyLeave,
@@ -196,6 +198,12 @@ pub(crate) fn render(window: &ControlPanel, state: &PanelSnapshot) {
     window.set_status(state.status.as_str().into());
     window.set_party_line(state.party_line.as_str().into());
     window.set_in_room(state.in_room);
+    let members: Vec<slint::SharedString> = state
+        .party_members
+        .iter()
+        .map(|m| m.as_str().into())
+        .collect();
+    window.set_party_members(ModelRc::new(VecModel::from(members)));
     window.set_injection(state.injection);
     window.set_random_skin(state.random_skin);
     window.set_light_loading(state.light_loading);

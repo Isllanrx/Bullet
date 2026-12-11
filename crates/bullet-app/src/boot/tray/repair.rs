@@ -196,5 +196,14 @@ pub fn spawn_repair_client(
         repair_state.finish_client(ok, message.clone());
         bullet_platform::panel::refresh_open_panel();
         notifier.notify(t.panel_repair_client, &message);
+        if (report.reset_bridge || report.stopped_processes > 0 || report.cleared_caches > 0)
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            let base = bullet_platform::paths::data_dir().unwrap_or_else(|_| state_dir.clone());
+            let dirs = bullet_platform::paths::tools_dir_candidates(&base);
+            handle.spawn(async move {
+                bullet_inject::ltf::warmup_bridge(&dirs).await;
+            });
+        }
     }));
 }

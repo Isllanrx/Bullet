@@ -3,7 +3,7 @@ use crate::i18n::Language;
 use i_slint_backend_testing::ElementHandle;
 use slint::Model;
 
-const ACTIONS: [PanelAction; 26] = [
+const ACTIONS: [PanelAction; 27] = [
     PanelAction::ToggleInjection,
     PanelAction::ToggleRandomSkin,
     PanelAction::ToggleLightLoading,
@@ -13,6 +13,7 @@ const ACTIONS: [PanelAction; 26] = [
     PanelAction::ToggleReduceMotion,
     PanelAction::ToggleNotifications,
     PanelAction::ResetDefaults,
+    PanelAction::ResetStats,
     PanelAction::PartyCreate,
     PanelAction::PartyJoin,
     PanelAction::PartyLeave,
@@ -46,6 +47,7 @@ fn snapshot() -> PanelSnapshot {
         status: "Champion select".into(),
         party_line: "Room BLT-7Q2M".into(),
         in_room: true,
+        party_members: Vec::new(),
         auto_accept: true,
         injection: true,
         random_skin: false,
