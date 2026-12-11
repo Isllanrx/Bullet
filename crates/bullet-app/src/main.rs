@@ -41,6 +41,7 @@ async fn run() -> Result<()> {
         .as_ref()
         .map_or_else(|_| std::env::temp_dir().join("Bullet_state"), Clone::clone);
     bullet_platform::i18n::init_language_store(&state_dir_path);
+    bullet_platform::paths::init_game_dir_choice(&state_dir_path);
 
     let mut lock_failure = None;
     let instance_guard = match bullet_platform::single_instance::SingleInstanceGuard::acquire(
