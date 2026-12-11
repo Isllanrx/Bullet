@@ -125,15 +125,13 @@ pub(super) async fn spawn_native_host(
         })
     });
 
-    Ok(OverlayProcess {
-        child: Some(child),
-        _stdin: stdin,
-        signals: rx,
-        _stdout_reader: stdout_reader,
-        _stderr_reader: stderr_reader,
-        hooked: false,
-        shutdown_hook: None,
-    })
+    Ok(OverlayProcess::from_subprocess(
+        child,
+        stdin,
+        rx,
+        stdout_reader,
+        stderr_reader,
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,12 +1,16 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use bullet_core::state::{InjectionStatus, StateSender, set_injection_status};
+use bullet_platform::process::ProcessInstance;
 use tracing::{error, info, warn};
 
 use crate::error::InjectError;
 use crate::overlay::{OverlayConfig, OverlayManager};
 use crate::overlay_process::{OverlayProcess, PatcherSignal};
+
+pub use validation::{LeftoverGames, find_new_game, game_already_loading_excluding};
 
 pub const DEFAULT_BUILD_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -16,23 +20,7 @@ const LOADING_GAME_POLL: Duration = Duration::from_millis(500);
 
 #[must_use]
 pub fn game_already_loading() -> Option<(u32, Duration)> {
-    let pid = match bullet_platform::process::ProcessFinder::find_any_process(
-        &bullet_platform::game_version::GAME_EXES,
-    ) {
-        Ok(found) => found?,
-        Err(e) => {
-            warn!(error = %e, "Could not look for a running game; arming as if none is loading");
-            return None;
-        }
-    };
-    let Some(age) = bullet_platform::process::ProcessFinder::process_age(pid) else {
-        warn!(
-            pid,
-            "The running game's age could not be read; it is treated as not loading yet"
-        );
-        return None;
-    };
-    (age > SAFE_HOOK_WINDOW).then_some((pid, age))
+    game_already_loading_excluding(&HashSet::new())
 }
 
 const TERMINATED_EXTERNALLY: u32 = 0x4001_0004;
@@ -46,10 +34,10 @@ fn exit_code_hex(code: i32) -> String {
     format!("{:#010X}", code as u32)
 }
 
-async fn wait_out_loading_game() {
+async fn wait_out_loading_game_excluding(exclude: &HashSet<ProcessInstance>) {
     let waited = std::time::Instant::now();
     let mut reported = false;
-    while let Some((pid, age)) = game_already_loading() {
+    while let Some((pid, age)) = game_already_loading_excluding(exclude) {
         if !reported {
             reported = true;
             warn!(
@@ -232,6 +220,14 @@ impl InjectionPipeline {
         &self,
         mods: &[String],
     ) -> Result<(OverlayProcess, OverlayBuild), InjectError> {
+        self.arm_excluding(mods, &HashSet::new()).await
+    }
+
+    pub async fn arm_excluding(
+        &self,
+        mods: &[String],
+        exclude_games: &HashSet<ProcessInstance>,
+    ) -> Result<(OverlayProcess, OverlayBuild), InjectError> {
         self.publish(InjectionStatus::Pending);
 
         info!(mods = ?mods, "Arming the patcher before the game starts");
@@ -277,7 +273,7 @@ impl InjectionPipeline {
         };
 
         if bullet_platform::preferences::HOOK_LOADING_GAME.is_enabled() {
-            if let Some((pid, age)) = game_already_loading() {
+            if let Some((pid, age)) = game_already_loading_excluding(exclude_games) {
                 warn!(
                     pid,
                     age_ms = age.as_millis(),
@@ -285,7 +281,7 @@ impl InjectionPipeline {
                 );
             }
         } else {
-            wait_out_loading_game().await;
+            wait_out_loading_game_excluding(exclude_games).await;
         }
 
         let mut overlay = match self.spawn_patcher(mods).await {
