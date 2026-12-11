@@ -7,6 +7,7 @@ export component StatsCard inherits Rectangle {
     in property <string> games-suffix;
     in property <string> wins-short;
     in property <string> losses-short;
+    in property <string> reset-label;
     in property <int> wins: 0;
     in property <int> losses: 0;
     in property <int> winrate: 0;
@@ -74,7 +75,7 @@ export component StatsCard inherits Rectangle {
                         clicked => { root.reset-clicked(); }
                     }
                     accessible-role: button;
-                    accessible-label: "Reset session stats";
+                    accessible-label: root.reset-label;
                     accessible-action-default => { root.reset-clicked(); }
                 }
             }

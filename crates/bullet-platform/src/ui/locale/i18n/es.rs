@@ -255,6 +255,8 @@ No: sigues con esta versión; puedes actualizar después desde la página de des
     panel_stats_games: "partidas",
     panel_stats_wins_short: "V",
     panel_stats_losses_short: "D",
+    panel_stats_reset: "Reiniciar estadísticas de la sesión",
+    panel_party_online: "en línea",
 
     notice_badge_info: "Aviso",
     notice_badge_warning: "Atención",

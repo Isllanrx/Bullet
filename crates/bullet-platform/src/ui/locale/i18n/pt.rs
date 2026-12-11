@@ -255,6 +255,8 @@ Não: continua nesta versão; dá para atualizar depois pela página de download
     panel_stats_games: "jogos",
     panel_stats_wins_short: "V",
     panel_stats_losses_short: "D",
+    panel_stats_reset: "Zerar estatísticas da sessão",
+    panel_party_online: "online",
 
     notice_badge_info: "Aviso",
     notice_badge_warning: "Atenção",

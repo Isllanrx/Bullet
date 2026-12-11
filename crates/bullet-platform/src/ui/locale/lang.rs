@@ -4,8 +4,11 @@ use std::sync::{OnceLock, RwLock};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use super::i18n::{ENGLISH, PORTUGUESE, SPANISH, Text};
-use super::loader;
+use super::i18n::{
+    ARABIC, CHINESE_SIMPLIFIED, CHINESE_TRADITIONAL, CZECH, DUTCH, ENGLISH, FRENCH, GERMAN, GREEK,
+    HINDI, HUNGARIAN, INDONESIAN, ITALIAN, JAPANESE, KOREAN, POLISH, PORTUGUESE, ROMANIAN, RUSSIAN,
+    SPANISH, SWEDISH, THAI, TURKISH, Text, UKRAINIAN, VIETNAMESE,
+};
 
 const LANGUAGE_FILE: &str = "language.json";
 
@@ -240,7 +243,28 @@ impl Language {
             Self::English => &ENGLISH,
             Self::Portuguese => &PORTUGUESE,
             Self::Spanish => &SPANISH,
-            other => loader::load(other),
+            Self::French => &FRENCH,
+            Self::German => &GERMAN,
+            Self::Italian => &ITALIAN,
+            Self::Polish => &POLISH,
+            Self::Russian => &RUSSIAN,
+            Self::Turkish => &TURKISH,
+            Self::Korean => &KOREAN,
+            Self::Japanese => &JAPANESE,
+            Self::ChineseSimplified => &CHINESE_SIMPLIFIED,
+            Self::ChineseTraditional => &CHINESE_TRADITIONAL,
+            Self::Vietnamese => &VIETNAMESE,
+            Self::Thai => &THAI,
+            Self::Indonesian => &INDONESIAN,
+            Self::Arabic => &ARABIC,
+            Self::Dutch => &DUTCH,
+            Self::Swedish => &SWEDISH,
+            Self::Czech => &CZECH,
+            Self::Hungarian => &HUNGARIAN,
+            Self::Romanian => &ROMANIAN,
+            Self::Greek => &GREEK,
+            Self::Ukrainian => &UKRAINIAN,
+            Self::Hindi => &HINDI,
         }
     }
 }

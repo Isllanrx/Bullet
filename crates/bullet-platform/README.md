@@ -42,7 +42,8 @@ injector needs.
 | `ui/desktop/hotkey.rs` | The `Ctrl+Shift+B` shortcut that sends the tray's "mark a problem" event; it is registered only while a match is being played |
 | `os/system/identity/version.rs` | The version shown to the user, with two numbers (`1.2`) |
 | `ui/pages/runtime.rs`, `ui/pages/views.rs`, `ui/theme.slint`, `ui/app.slint`, `build.rs` | The `bullet-ui` thread that owns the Slint event loop, the generated window types, the shared design tokens and controls, and the build step that compiles the `.slint` files |
-| `ui/locale/i18n/mod.rs`, `ui/locale/i18n/en.rs`, `ui/locale/i18n/pt.rs`, `ui/locale/i18n/es.rs` | Translations (English, Portuguese, Spanish, one table per file) for everything shown outside the League client; falls back to English |
+| `ui/locale/i18n/mod.rs`, `ui/locale/i18n/en.rs`, `ui/locale/i18n/pt.rs`, `ui/locale/i18n/es.rs`, `ui/locale/i18n/<region>/<code>.rs` | Translations for everything shown outside the League client: 25 languages, one static `Text` table per file (English, Portuguese and Spanish at the top, the other 22 grouped by region in `europe_west`, `europe_central`, `europe_east`, `asia_east`, `asia_south` and `middle_east`). A table missing a text does not compile, and the tests reject an empty text or a lost `{placeholder}` |
+| `ui/locale/lang.rs` | The language list, its codes and aliases, the choice between the user's setting, the client's locale and the Windows language, and the table each language uses |
 | `os/instance/single_instance.rs`, `os/instance/activation.rs` | Only one Bullet runs at a time; starting it again brings the first one to the front |
 | `os/system/launch/autostart.rs` | The "start with Windows" setting |
 | `os/system/authenticode/mod.rs` | Verifies a file's Authenticode signature with `WinVerifyTrust` (offline, no revocation fetch) and returns the signer's name |

@@ -252,6 +252,8 @@ pub struct Text {
     pub panel_stats_games: &'static str,
     pub panel_stats_wins_short: &'static str,
     pub panel_stats_losses_short: &'static str,
+    pub panel_stats_reset: &'static str,
+    pub panel_party_online: &'static str,
 
     pub notice_badge_info: &'static str,
     pub notice_badge_warning: &'static str,
@@ -292,12 +294,24 @@ pub fn fill(template: &str, key: &str, value: &str) -> String {
     template.replace(&format!("{{{key}}}"), value)
 }
 
+mod asia_east;
+mod asia_south;
 mod en;
 mod es;
+mod europe_central;
+mod europe_east;
+mod europe_west;
+mod middle_east;
 mod pt;
 
+pub(crate) use asia_east::{CHINESE_SIMPLIFIED, CHINESE_TRADITIONAL, JAPANESE, KOREAN};
+pub(crate) use asia_south::{HINDI, INDONESIAN, THAI, VIETNAMESE};
 pub(crate) use en::ENGLISH;
 pub(crate) use es::SPANISH;
+pub(crate) use europe_central::{CZECH, HUNGARIAN, POLISH, SWEDISH};
+pub(crate) use europe_east::{GREEK, ROMANIAN, RUSSIAN, UKRAINIAN};
+pub(crate) use europe_west::{DUTCH, FRENCH, GERMAN, ITALIAN};
+pub(crate) use middle_east::{ARABIC, TURKISH};
 pub(crate) use pt::PORTUGUESE;
 
 #[cfg(test)]

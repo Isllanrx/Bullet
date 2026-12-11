@@ -126,6 +126,8 @@ fn every_language_fills_every_label() {
             ("all clear", &labels.all_clear),
             ("attention", &labels.attention),
             ("see diagnostics", &labels.see_diagnostics),
+            ("stats reset", &labels.stats_reset),
+            ("party online", &labels.party_online),
             ("party hint", &labels.party_hint),
             ("folders", &labels.section_folders),
             ("diagnostics", &labels.section_diagnostics),

@@ -167,6 +167,8 @@ pub(crate) fn labels(text: &crate::i18n::Text) -> PanelLabels {
         stats_games: text.panel_stats_games.into(),
         stats_wins_short: text.panel_stats_wins_short.into(),
         stats_losses_short: text.panel_stats_losses_short.into(),
+        stats_reset: text.panel_stats_reset.into(),
+        party_online: text.panel_party_online.into(),
         language_label: text.panel_language_label.into(),
         pick_ltk: text.panel_pick_ltk.into(),
         reduce_motion: text.menu_reduce_motion.into(),

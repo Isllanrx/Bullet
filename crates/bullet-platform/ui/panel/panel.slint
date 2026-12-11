@@ -170,7 +170,7 @@ export component ControlPanel inherits Window {
                         StatsCard {
                             heading: root.labels.stats-title; empty-text: root.labels.stats-empty;
                             games-suffix: root.labels.stats-games; wins-short: root.labels.stats-wins-short;
-                            losses-short: root.labels.stats-losses-short; wins: root.stats-wins;
+                            losses-short: root.labels.stats-losses-short; reset-label: root.labels.stats-reset; wins: root.stats-wins;
                             losses: root.stats-losses; winrate: root.stats-winrate; rows: root.stats-rows;
                             reset-clicked => { root.action(PanelAction.reset-stats); }
                         }
@@ -255,7 +255,7 @@ export component ControlPanel inherits Window {
                                     vertical-alignment: center;
                                 }
                                 Text {
-                                    text: "— online";
+                                    text: "— " + root.labels.party-online;
                                     color: Theme.cyan;
                                     font-size: Theme.text-xs;
                                     font-weight: 700;

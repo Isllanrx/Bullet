@@ -119,25 +119,120 @@ fn check_clean_text(origin: &str, text: &str) {
     );
 }
 
-fn literals(source: &str) -> Vec<String> {
-    source
-        .replace("\\\"", "'")
-        .split('"')
+const PORTUGUESE_ONLY: [&str; 1] = ["welcome_quote"];
+
+const TABLES: [(&str, &str); 25] = [
+    ("en", include_str!("en.rs")),
+    ("pt", include_str!("pt.rs")),
+    ("es", include_str!("es.rs")),
+    ("fr", include_str!("europe_west/fr.rs")),
+    ("de", include_str!("europe_west/de.rs")),
+    ("it", include_str!("europe_west/it.rs")),
+    ("nl", include_str!("europe_west/nl.rs")),
+    ("pl", include_str!("europe_central/pl.rs")),
+    ("cs", include_str!("europe_central/cs.rs")),
+    ("hu", include_str!("europe_central/hu.rs")),
+    ("sv", include_str!("europe_central/sv.rs")),
+    ("ru", include_str!("europe_east/ru.rs")),
+    ("uk", include_str!("europe_east/uk.rs")),
+    ("ro", include_str!("europe_east/ro.rs")),
+    ("el", include_str!("europe_east/el.rs")),
+    ("ja", include_str!("asia_east/ja.rs")),
+    ("ko", include_str!("asia_east/ko.rs")),
+    ("zh", include_str!("asia_east/zh.rs")),
+    ("tw", include_str!("asia_east/tw.rs")),
+    ("vi", include_str!("asia_south/vi.rs")),
+    ("th", include_str!("asia_south/th.rs")),
+    ("id", include_str!("asia_south/id.rs")),
+    ("hi", include_str!("asia_south/hi.rs")),
+    ("ar", include_str!("middle_east/ar.rs")),
+    ("tr", include_str!("middle_east/tr.rs")),
+];
+
+fn is_field(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn unescape(body: &str) -> String {
+    let mut out = String::new();
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('u') => {
+                let hex: String = chars.by_ref().skip(1).take_while(|c| *c != '}').collect();
+                let code = u32::from_str_radix(&hex, 16).expect("hex escape");
+                out.push(char::from_u32(code).expect("unicode escape"));
+            }
+            Some('\r' | '\n') => while chars.next_if(|c| c.is_whitespace()).is_some() {},
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+fn literal_end(body: &str) -> usize {
+    let mut escaped = false;
+    for (i, c) in body.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            return i;
+        }
+    }
+    body.len()
+}
+
+fn entries(source: &str) -> Vec<(&str, String)> {
+    let mut found = Vec::new();
+    let mut rest = source;
+    while let Some(start) = rest.find("\n    ") {
+        rest = &rest[start + 5..];
+        let Some((name, after)) = rest.split_once(':') else {
+            break;
+        };
+        if !is_field(name) {
+            continue;
+        }
+        let Some(body) = after.trim_start().strip_prefix('"') else {
+            continue;
+        };
+        let end = literal_end(body);
+        found.push((name, unescape(&body[..end])));
+        rest = &body[end..];
+    }
+    found
+}
+
+fn placeholders(text: &str) -> Vec<&str> {
+    let mut found: Vec<&str> = text
+        .split('{')
         .skip(1)
-        .step_by(2)
-        .map(str::to_owned)
-        .collect()
+        .filter_map(|part| part.split_once('}'))
+        .map(|(name, _)| name)
+        .filter(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 #[test]
 fn no_text_carries_emoji_symbols_or_shouting_capitals() {
-    for (name, source) in [
-        ("pt.rs", include_str!("pt.rs")),
-        ("en.rs", include_str!("en.rs")),
-        ("es.rs", include_str!("es.rs")),
-    ] {
-        for text in &literals(source) {
-            check_clean_text(name, text);
+    for (code, source) in TABLES {
+        for (_, text) in entries(source) {
+            check_clean_text(code, &text);
         }
     }
     for lang in Language::ALL {
@@ -157,6 +252,58 @@ fn no_text_carries_emoji_symbols_or_shouting_capitals() {
         ] {
             assert!(!sample.is_empty(), "{lang:?} has empty core label");
             check_clean_text(lang.code(), sample);
+        }
+    }
+}
+
+#[test]
+fn every_language_has_its_own_table() {
+    assert_eq!(TABLES.len(), Language::ALL.len());
+    for lang in Language::ALL {
+        assert!(
+            TABLES
+                .iter()
+                .any(|(code, _)| code.eq_ignore_ascii_case(lang.code())),
+            "{lang:?} has no table in the tests"
+        );
+    }
+}
+
+#[test]
+fn every_table_fills_every_text() {
+    let mut fields: Vec<&str> = entries(TABLES[0].1).into_iter().map(|(n, _)| n).collect();
+    assert!(
+        fields.len() > 200,
+        "en.rs fields not found: {}",
+        fields.len()
+    );
+    fields.sort_unstable();
+    for (code, source) in TABLES {
+        let table = entries(source);
+        let mut names: Vec<&str> = table.iter().map(|(n, _)| *n).collect();
+        names.sort_unstable();
+        assert_eq!(names, fields, "{code}: fields differ from en.rs");
+        for (name, value) in &table {
+            let optional = PORTUGUESE_ONLY.contains(name) && code != "pt";
+            assert!(
+                optional || !value.trim().is_empty(),
+                "{code}: {name} is empty"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_table_keeps_the_english_placeholders() {
+    let english: std::collections::HashMap<&str, String> =
+        entries(TABLES[0].1).into_iter().collect();
+    for (code, source) in TABLES {
+        for (name, value) in entries(source) {
+            assert_eq!(
+                placeholders(&value),
+                placeholders(&english[name]),
+                "{code}: {name} = {value:?}"
+            );
         }
     }
 }

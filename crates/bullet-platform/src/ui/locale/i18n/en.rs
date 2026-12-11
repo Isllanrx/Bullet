@@ -254,6 +254,8 @@ No: keep this version; you can update later from the download page.",
     panel_stats_games: "games",
     panel_stats_wins_short: "W",
     panel_stats_losses_short: "L",
+    panel_stats_reset: "Reset session stats",
+    panel_party_online: "online",
 
     notice_badge_info: "Notice",
     notice_badge_warning: "Warning",
