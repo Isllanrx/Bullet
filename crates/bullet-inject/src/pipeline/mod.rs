@@ -196,15 +196,17 @@ impl InjectionPipeline {
             self.build_overlay(mods, build_timeout).await?;
         }
 
-        if let Some((pid, age)) = game_already_loading() {
-            let age_ms = u64::try_from(age.as_millis()).unwrap_or(u64::MAX);
-            if bullet_platform::preferences::HOOK_LOADING_GAME.is_enabled() {
-                warn!(
-                    pid,
-                    age_ms, "The game is already loading on the late path; hooking it in place"
-                );
-            } else {
-                return Err(InjectError::GameAlreadyLoading { age_ms });
+        if self.config.provider_kind != crate::provider::ProviderKind::OnDisk {
+            if let Some((pid, age)) = game_already_loading() {
+                let age_ms = u64::try_from(age.as_millis()).unwrap_or(u64::MAX);
+                if bullet_platform::preferences::HOOK_LOADING_GAME.is_enabled() {
+                    warn!(
+                        pid,
+                        age_ms, "The game is already loading on the late path; hooking it in place"
+                    );
+                } else {
+                    return Err(InjectError::GameAlreadyLoading { age_ms });
+                }
             }
         }
 
@@ -272,7 +274,11 @@ impl InjectionPipeline {
             }
         };
 
-        if bullet_platform::preferences::HOOK_LOADING_GAME.is_enabled() {
+        if self.config.provider_kind == crate::provider::ProviderKind::OnDisk {
+            info!(
+                "On-disk provider writes the game WADs directly; applying now without waiting for a loading game"
+            );
+        } else if bullet_platform::preferences::HOOK_LOADING_GAME.is_enabled() {
             if let Some((pid, age)) = game_already_loading_excluding(exclude_games) {
                 warn!(
                     pid,
