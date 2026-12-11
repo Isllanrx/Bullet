@@ -1,3 +1,4 @@
+pub mod borrow;
 pub mod host_index;
 pub mod patch;
 pub mod plan;
