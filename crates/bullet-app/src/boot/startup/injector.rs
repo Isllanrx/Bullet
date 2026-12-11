@@ -15,23 +15,60 @@ pub fn injector_unusable(paths: &trigger::ResolvedPaths) -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         use bullet_app::startup::{InjectorRefusal, injector_refusal};
+        use bullet_inject::provider::{ProviderKind, ProviderSelectionContext, ProviderSelector};
 
         let text = bullet_platform::i18n::text();
+        let mut tools_dirs = bullet_platform::paths::tools_dir_candidates(&paths.overlay_dir);
+        if !tools_dirs.contains(&paths.tools_dir) {
+            tools_dirs.insert(0, paths.tools_dir.clone());
+        }
+        let selection = ProviderSelector::resolve(&ProviderSelectionContext::discover(
+            tools_dirs,
+            paths.game_dir.clone(),
+        ));
+        if let Some(chosen) = selection.chosen {
+            info!(
+                provider = chosen.name,
+                kind = ?chosen.kind,
+                host = ?chosen.host_exe,
+                dll = ?chosen.dll_path,
+                bullet_version = %bullet_platform::version::display_version(),
+                "Injection provider accepted at startup"
+            );
+            if chosen.kind == ProviderKind::Ltf {
+                warn_if_manager_outdated(text);
+            }
+            if chosen.kind == ProviderKind::OnDisk {
+                let dirty = bullet_inject::wadalign::scan_unrestored(&paths.game_dir);
+                if !dirty.is_empty() {
+                    warn!(
+                        files = dirty.len(),
+                        "on-disk WAD patches not restored from a previous session; game WADs may be in a patched state"
+                    );
+                }
+            }
+            let _ = bullet_app::control_panel::de_elevate_riot_client(false); // ignore-ok: startup background Riot de-elevation count is informational
+            return false;
+        }
+
         let (title, body) = match injector_refusal(&paths.native_host_exe, &paths.native_dll_path) {
             None => {
                 info!(
                     host = %paths.native_host_exe.display(),
                     dll = %paths.native_dll_path.display(),
+                    diagnostics = %selection.summary(),
                     bullet_version = %bullet_platform::version::display_version(),
                     "Native engine found and accepted"
                 );
                 warn_if_manager_outdated(text);
+                let _ = bullet_app::control_panel::de_elevate_riot_client(false); // ignore-ok: startup background Riot de-elevation count is informational
                 return false;
             }
             Some(InjectorRefusal::Missing) => {
                 warn!(
                     tools = %paths.tools_dir.display(),
-                    "Bullet stopped at startup: the native engine is missing from the tools folder"
+                    diagnostics = %selection.summary(),
+                    "Bullet stopped at startup: no usable injection provider was found"
                 );
                 (text.missing_tools_title, text.missing_tools_body)
             }

@@ -1,12 +1,13 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bullet_core::phase::GamePhase;
 use bullet_core::state::{InjectionStatus, StateReceiver, StateSender, set_injection_status};
 use bullet_inject::overlay::OverlayConfig;
-use bullet_inject::pipeline::{InjectionPipeline, PipelineConfig};
+use bullet_inject::pipeline::{InjectionPipeline, LeftoverGames, PipelineConfig};
 use bullet_platform::paths::{data_dir, state_dir, tools_dir_candidates};
-use bullet_platform::process::ProcessFinder;
+use bullet_platform::process::{ProcessFinder, ProcessInstance};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
@@ -56,6 +57,10 @@ impl InjectionTrigger {
         let mut tools_missing_reported = false;
         let mut injection_off_reported = false;
         let mut ltf_warmed = false;
+        let prewarm_slot = support::MapPrewarmSlot::default();
+        let mut last_repair_epoch = bullet_app::control_panel::repair_epoch();
+        let mut elevated_guard = support::ElevatedLeagueGuard::default();
+        let mut leftover_games = LeftoverGames::default();
 
         info!(
             tools = %self.paths.tools_dir.display(),
@@ -121,9 +126,10 @@ impl InjectionTrigger {
                             );
                             running.shutdown().await;
                         }
+                        let exclude = leftover_games.leftovers();
                         arming = Some(Arming {
                             key: request.key(),
-                            task: Box::pin(self.arm_patcher(request)),
+                            task: Box::pin(self.arm_patcher(request, exclude)),
                         });
                     }
                 }
@@ -148,16 +154,32 @@ impl InjectionTrigger {
                     }
 
                     let state = state_rx.borrow().clone();
+                    elevated_guard.observe(&state);
 
                     if !ltf_warmed && state.lcu_connected && tools_ready(&self.paths) {
                         ltf_warmed = true;
-                        let mut dirs = tools_dir_candidates(&data_dir().unwrap_or_else(|_| self.paths.tools_dir.clone()));
-                        if !dirs.contains(&self.paths.tools_dir) {
-                            dirs.insert(0, self.paths.tools_dir.clone());
-                        }
+                        let dirs = self.ltf_tools_dirs();
                         tokio::spawn(async move {
                             bullet_inject::ltf::warmup_bridge(&dirs).await;
                         });
+                    }
+
+                    let current_repair_epoch = bullet_app::control_panel::repair_epoch();
+                    if current_repair_epoch != last_repair_epoch {
+                        last_repair_epoch = current_repair_epoch;
+                        prewarm_slot.invalidate();
+                    }
+                    if state.lcu_connected
+                        && state.phase.is_between_matches()
+                        && !arms_in_lobby(&state)
+                        && tools_ready(&self.paths)
+                        && bullet_platform::preferences::INJECTION.is_enabled()
+                    {
+                        if let Some(fp) = support::map_prewarm_fingerprint(&state.mods) {
+                            self.spawn_map_prewarm(state.mods.clone(), fp, prewarm_slot.clone());
+                        } else {
+                            prewarm_slot.invalidate();
+                        }
                     }
 
                     if !bullet_platform::preferences::INJECTION.is_enabled() {
@@ -191,7 +213,10 @@ impl InjectionTrigger {
                         }
 
                         if arming.is_none() {
-                            arming = self.arm_last_second_pick(last_second, &mut armed).await;
+                            let exclude = leftover_games.leftovers();
+                            arming = self
+                                .arm_last_second_pick(last_second, &mut armed, exclude)
+                                .await;
                         }
                         if let Some(in_flight) = arming.take() {
 
@@ -232,7 +257,11 @@ impl InjectionTrigger {
                             armed_before_game = ?armed.as_ref().map(|a| a.armed_before_game),
                             "Game entered in-game phase; completing the injection"
                         );
-                        active_overlay = self.handle_game_start(&state, armed.take(), &token).await;
+                        let exclude = leftover_games.leftovers();
+                        active_overlay = self
+                            .handle_game_start(&state, armed.take(), &exclude, &token)
+                            .await;
+                        leftover_games.record_running();
                     } else if (state.phase.is_champ_select() || arms_in_lobby(&state) || reconnecting) && !injected_session {
                         let injection_enabled = bullet_platform::preferences::INJECTION.is_enabled();
                         if !injection_enabled && !injection_off_reported {
@@ -286,6 +315,10 @@ impl InjectionTrigger {
                                 Some(entry_id) => {
                                     self.register_in_champ_select(key.champ_id, entry_id).await
                                 }
+                                None if state.mods.skin.contains_key(&key.champ_id) => {
+                                    self.register_in_champ_select(key.champ_id, key.champ_id * 1000)
+                                        .await
+                                }
                                 None => None,
                             };
                             if let Some(patcher) = armed.as_mut() {
@@ -326,6 +359,9 @@ impl InjectionTrigger {
                             || pending_arm.is_some())
                     {
                         debug!("Resetting injection session state for next match");
+                        if injected_session || active_overlay.is_some() {
+                            leftover_games.record_running();
+                        }
                         injected_session = false;
                         tools_missing_reported = false;
                         injection_off_reported = false;
@@ -364,9 +400,9 @@ impl InjectionTrigger {
     }
 }
 
-const ARM_DEBOUNCE: Duration = Duration::from_millis(900);
+const ARM_DEBOUNCE: Duration = Duration::from_millis(500);
 
-const INITIAL_ARM_DEBOUNCE: Duration = Duration::from_millis(100);
+const INITIAL_ARM_DEBOUNCE: Duration = Duration::from_millis(450);
 
 const GAME_PROCESS_POLL: Duration = Duration::from_millis(100);
 
