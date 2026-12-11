@@ -150,9 +150,8 @@ mod tests {
         let dir = std::path::Path::new("/nonexistent/game/that/does/not/exist");
         let cancel = AtomicBool::new(false);
         let result = build_patch(dir, &[inp("a.wad", &[42])], &cancel);
-        match result {
-            Ok(p) => assert!(p.is_empty()),
-            Err(_) => {}
+        if let Ok(p) = result {
+            assert!(p.is_empty());
         }
     }
 

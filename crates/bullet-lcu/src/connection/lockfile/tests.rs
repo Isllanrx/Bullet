@@ -51,7 +51,8 @@ fn test_parse_ux_cmdline_regional() {
         ),
         (8888, 54321, "cn-token_99", "https")
     );
-    let spaced = r#""D:\WeGame\LeagueClientUx.exe" --app-port 61111 --remoting-auth-token "spaced-tok""#;
+    let spaced =
+        r#""D:\WeGame\LeagueClientUx.exe" --app-port 61111 --remoting-auth-token "spaced-tok""#;
     let lf2 = Lockfile::parse_ux_cmdline(spaced, 9999).expect("space-separated cmdline");
     assert_eq!(
         (lf2.pid, lf2.port, lf2.auth_token.as_str()),

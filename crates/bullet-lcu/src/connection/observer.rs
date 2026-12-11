@@ -116,10 +116,7 @@ impl LcuObserver {
                 info!("League Client not running; waiting for it");
             } else if idle_reports % IDLE_REPORT_EVERY == IDLE_REPORT_EVERY - 1 {
                 let waited = waiting_since.map(|t| t.elapsed().as_secs()).unwrap_or(0);
-                debug!(
-                    waited_s = waited,
-                    "Still waiting for the League Client"
-                );
+                debug!(waited_s = waited, "Still waiting for the League Client");
             }
             idle_reports = idle_reports.saturating_add(1);
 
@@ -176,10 +173,7 @@ impl LcuObserver {
                 waker.wake();
                 return false;
             }
-            joined = watch_task => match joined {
-                Ok(outcome) => outcome,
-                Err(_) => None,
-            },
+            joined = watch_task => joined.unwrap_or_default(),
         };
 
         match outcome {

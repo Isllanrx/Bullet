@@ -121,10 +121,7 @@ pub fn find_lockfile_path_with(
     }
 
     if let Some(processes) = snap_ref {
-        for proc_entry in processes
-            .iter()
-            .filter(|p| is_client_exe_name(&p.name))
-        {
+        for proc_entry in processes.iter().filter(|p| is_client_exe_name(&p.name)) {
             match ProcessFinder::get_process_path(proc_entry.pid) {
                 Ok(Some(exe_path)) => {
                     for ancestor in exe_path.ancestors().skip(1).take(7) {

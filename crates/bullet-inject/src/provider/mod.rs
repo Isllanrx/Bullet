@@ -285,9 +285,7 @@ impl InjectionProvider {
                 )
                 .await
             }
-            Self::OnDisk => {
-                crate::provider::on_disk::spawn_on_disk(config, mods, state_tx).await
-            }
+            Self::OnDisk => crate::provider::on_disk::spawn_on_disk(config, mods, state_tx).await,
             Self::Mock => Err(InjectError::Process(
                 "Mock provider cannot spawn a patcher process".into(),
             )),

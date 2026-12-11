@@ -236,7 +236,10 @@ fn probe_on_disk_missing_dir_is_unavailable() {
         manager_state: None,
     };
     let selection = ProviderSelector::resolve(&ctx);
-    assert!(selection.chosen.is_none(), "should be unavailable when game dir missing");
+    assert!(
+        selection.chosen.is_none(),
+        "should be unavailable when game dir missing"
+    );
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -251,7 +254,10 @@ fn auto_order_on_windows_starts_with_ondisk() {
         manager_state: None,
     };
     let selection = ProviderSelector::resolve(&ctx);
-    let first_health = selection.diagnostics.first().expect("at least one diagnostic");
+    let first_health = selection
+        .diagnostics
+        .first()
+        .expect("at least one diagnostic");
     let first_kind = match first_health {
         ProviderHealth::Ready(d) | ProviderHealth::Degraded { descriptor: d, .. } => d.kind,
         ProviderHealth::Unavailable { kind, .. } => *kind,

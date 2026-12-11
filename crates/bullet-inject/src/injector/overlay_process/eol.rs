@@ -35,7 +35,9 @@ pub fn pe_timestamp(bytes: &[u8]) -> Option<u32> {
     }
     let ts_start = pe_offset.checked_add(8)?;
     let ts_end = ts_start.checked_add(4)?;
-    Some(u32::from_le_bytes(bytes.get(ts_start..ts_end)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        bytes.get(ts_start..ts_end)?.try_into().ok()?,
+    ))
 }
 
 #[must_use]
@@ -51,12 +53,8 @@ pub fn dll_build_limit(bytes: &[u8]) -> Option<u32> {
     let mut i = 0usize;
     while i + 7 <= bytes.len() {
         if bytes[i] == 0x3D && bytes[i + 5] == 0x0F && bytes[i + 6] == 0x86 {
-            let candidate = u32::from_le_bytes([
-                bytes[i + 1],
-                bytes[i + 2],
-                bytes[i + 3],
-                bytes[i + 4],
-            ]);
+            let candidate =
+                u32::from_le_bytes([bytes[i + 1], bytes[i + 2], bytes[i + 3], bytes[i + 4]]);
             if (MIN_VALID_UNIX..=MAX_VALID_UNIX).contains(&candidate) {
                 return Some(candidate);
             }
@@ -123,7 +121,9 @@ mod tests {
     #[test]
     fn dll_host_lock_and_build_limit_are_detected() {
         let mut payload = minimal_pe_with_timestamp(0x6AC6_6A91);
-        payload.extend_from_slice(&[0x3D, 0x91, 0x6A, 0xC6, 0x6A, 0x0F, 0x86, 0x10, 0x00, 0x00, 0x00]);
+        payload.extend_from_slice(&[
+            0x3D, 0x91, 0x6A, 0xC6, 0x6A, 0x0F, 0x86, 0x10, 0x00, 0x00, 0x00,
+        ]);
         assert!(!dll_refuses_other_hosts(&payload));
         assert_eq!(dll_build_limit(&payload), Some(0x6AC6_6A91));
 

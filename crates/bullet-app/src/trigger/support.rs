@@ -199,9 +199,7 @@ impl InjectionTrigger {
     }
 
     pub(super) fn pipeline_config(&self, game_dir: PathBuf) -> PipelineConfig {
-        use bullet_inject::provider::{
-            ProviderKind, ProviderSelectionContext, ProviderSelector,
-        };
+        use bullet_inject::provider::{ProviderKind, ProviderSelectionContext, ProviderSelector};
 
         let resolved_game_dir = if game_dir.is_dir() {
             game_dir
@@ -237,9 +235,12 @@ impl InjectionTrigger {
 
         let (provider_kind, native_host_exe, native_dll_path, native_target) =
             match selection.chosen {
-                Some(desc) if desc.kind == ProviderKind::LtkStandalone => {
-                    (ProviderKind::LtkStandalone, desc.host_exe, desc.dll_path, None)
-                }
+                Some(desc) if desc.kind == ProviderKind::LtkStandalone => (
+                    ProviderKind::LtkStandalone,
+                    desc.host_exe,
+                    desc.dll_path,
+                    None,
+                ),
                 Some(desc) if desc.kind == ProviderKind::Native => (
                     ProviderKind::Native,
                     desc.host_exe,

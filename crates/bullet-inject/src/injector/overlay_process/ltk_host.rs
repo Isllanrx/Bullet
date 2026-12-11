@@ -108,10 +108,14 @@ pub(super) async fn spawn_ltk_standalone_host(
         .ok_or_else(|| InjectError::Process("LTK standalone host stdin unavailable".into()))?;
     let commands = build_stdin_commands(overlay_dir);
     stdin.write_all(commands.as_bytes()).await.map_err(|e| {
-        InjectError::Process(format!("failed writing commands to LTK standalone host: {e}"))
+        InjectError::Process(format!(
+            "failed writing commands to LTK standalone host: {e}"
+        ))
     })?;
     stdin.flush().await.map_err(|e| {
-        InjectError::Process(format!("failed flushing commands to LTK standalone host: {e}"))
+        InjectError::Process(format!(
+            "failed flushing commands to LTK standalone host: {e}"
+        ))
     })?;
 
     let stdout = child.stdout.take();

@@ -75,7 +75,10 @@ impl InjectorProvider for BulletNativeProvider {
         mods: &[String],
         game_pid: u32,
     ) -> Result<InjectionOutcome, InjectError> {
-        info!(provider = self.name(), game_pid, "Executing Bullet Native Provider");
+        info!(
+            provider = self.name(),
+            game_pid, "Executing Bullet Native Provider"
+        );
         let mut native_config = config.clone();
         native_config.provider_kind = ProviderKind::Native;
         crate::pipeline::InjectionPipeline::new(native_config, None)
@@ -131,7 +134,10 @@ impl InjectorProvider for LtkStandaloneProvider {
         mods: &[String],
         game_pid: u32,
     ) -> Result<InjectionOutcome, InjectError> {
-        info!(provider = self.name(), game_pid, "Executing LTK Standalone Provider");
+        info!(
+            provider = self.name(),
+            game_pid, "Executing LTK Standalone Provider"
+        );
         let mut standalone_config = config.clone();
         standalone_config.provider_kind = ProviderKind::LtkStandalone;
         crate::pipeline::InjectionPipeline::new(standalone_config, None)
@@ -179,7 +185,10 @@ impl InjectorProvider for LtfProvider {
         mods: &[String],
         game_pid: u32,
     ) -> Result<InjectionOutcome, InjectError> {
-        info!(provider = self.name(), game_pid, "Executing LTF Bridge Provider");
+        info!(
+            provider = self.name(),
+            game_pid, "Executing LTF Bridge Provider"
+        );
         let mut ltf_config = config.clone();
         ltf_config.provider_kind = ProviderKind::Ltf;
         crate::pipeline::InjectionPipeline::new(ltf_config, None)
