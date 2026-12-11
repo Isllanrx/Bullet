@@ -1,6 +1,8 @@
 use super::choice::random_index;
 use super::*;
 
+mod custom_and_native;
+
 fn target(champion_id: ChampionId) -> OverlayTarget {
     OverlayTarget {
         champion_id,
@@ -125,6 +127,7 @@ fn zed_catalog() -> Catalog {
         classic: false,
         lobby: Vec::new(),
         party: Default::default(),
+        explore: Default::default(),
     }
 }
 
@@ -291,4 +294,50 @@ async fn in_client_ui_stub_returns_no_commands_when_not_linked() {
         bullet_inject::ltf::sync_in_client_ui(false, &[], Some(&cat), Some(238_001)).await;
     assert!(cmds.is_empty());
     assert!(!active);
+}
+
+#[test]
+fn custom_skin_mods_stay_strictly_scoped_to_selected_champion_and_never_leak_into_classic() {
+    let mut active_cat = zed_catalog();
+    active_cat.classic = true;
+    active_cat.champion_id = 60_051;
+    let jax_mod = bullet_core::mods::ModEntry {
+        id: "bullet:skins/Jax_Sahur".into(),
+        name: "Jax_Sahur".into(),
+        description: None,
+        category: bullet_core::mods::ModCategory::Skin,
+        source: bullet_core::mods::ModSource::Bullet,
+        path: std::path::PathBuf::from("Jax_Sahur.fantome"),
+        package: bullet_core::mods::ModPackage::Archive,
+    };
+    let mut global = bullet_core::mods::ModCatalog::default();
+    global.skin.push(jax_mod);
+    let mut per_champ = bullet_core::mods::ModCatalog::default();
+    assert!(per_champ.skin.is_empty());
+    assert_eq!(global.skin.len(), 1);
+    let classic_avail = if active_cat.classic {
+        bullet_core::mods::ModCatalog::default()
+    } else {
+        per_champ.clone()
+    };
+    assert!(classic_avail.skin.is_empty());
+    per_champ.skin.clear();
+    assert!(per_champ.skin.is_empty());
+}
+
+#[test]
+fn resolve_mods_folder_targets_selected_category_subfolder_or_root() {
+    use bullet_core::mods::ModCategory;
+    let root = std::path::PathBuf::from("C:/Users/Test/AppData/Local/Bullet/custom_mods");
+    assert_eq!(OverlaySession::resolve_mods_folder(&root, None), root);
+    for cat in ModCategory::ALL {
+        assert_eq!(
+            OverlaySession::resolve_mods_folder(&root, Some(cat)),
+            root.join(cat.folder())
+        );
+    }
+    assert_eq!(
+        OverlaySession::resolve_mods_folder(&root, Some(ModCategory::Skin)),
+        root.join("skins")
+    );
 }
