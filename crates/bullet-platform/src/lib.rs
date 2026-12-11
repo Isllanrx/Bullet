@@ -7,7 +7,7 @@ mod ui;
 pub use league::{client_settings, client_window, game_version, paths};
 pub use os::{
     activation, authenticode, autostart, disk, elevation, fs, preferences, process,
-    single_instance, user_profile, vault, version,
+    single_instance, user_profile, vault, version, watch,
 };
 #[cfg(target_os = "macos")]
 pub use ui::run_interface_on_main_thread;
