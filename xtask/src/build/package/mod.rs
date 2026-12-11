@@ -1,3 +1,5 @@
+mod link;
+
 use crate::check_status;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -44,6 +46,22 @@ pub(crate) fn run_package() {
         .expect("workspace root")
         .to_path_buf();
 
+    let env_ltk = std::env::var("BULLET_LTK_DIR").ok();
+    let ltk_dir = resolve_ltk_dir_from(&workspace_root, env_ltk.as_deref()).unwrap_or_else(|e| {
+        eprintln!("[ERROR] {e}");
+        std::process::exit(1);
+    });
+    let linked_ltf = match ltk_dir.as_deref() {
+        Some(dir) => link::LinkedLtf::link(&workspace_root, dir).unwrap_or_else(|e| {
+            eprintln!("[ERROR] {e}");
+            std::process::exit(1);
+        }),
+        None => None,
+    };
+    if linked_ltf.is_some() {
+        println!("==> Linked private LTF bridge module into bullet-inject");
+    }
+
     println!("==> Compiling optimized release binary...");
     let status = Command::new("cargo")
         .args(["build", "--release", "--locked"])
@@ -54,6 +72,12 @@ pub(crate) fn run_package() {
         .env_remove("RUSTFLAGS")
         .status()
         .expect("failed to compile release");
+    if let Some(linked) = linked_ltf
+        && let Err(e) = linked.restore()
+    {
+        eprintln!("[ERROR] {e}");
+        std::process::exit(1);
+    }
     check_status("cargo build --release", status);
 
     let candidate_paths = [
@@ -106,11 +130,6 @@ pub(crate) fn run_package() {
     let tools_dest_dir = dist_dir.join("tools");
     let require_ltk = std::env::var("BULLET_REQUIRE_LTK")
         .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    let env_ltk = std::env::var("BULLET_LTK_DIR").ok();
-    let ltk_dir = resolve_ltk_dir_from(&workspace_root, env_ltk.as_deref()).unwrap_or_else(|e| {
-        eprintln!("[ERROR] {e}");
-        std::process::exit(1);
-    });
 
     if let Some(ltk_dir) = ltk_dir {
         println!(
@@ -146,12 +165,20 @@ pub(crate) fn run_package() {
                     .zip(std::fs::read(&dest).ok())
                     .is_some_and(|(a, b)| a == b);
                 if !same_bytes {
-                    eprintln!(
-                        "[ERROR] copying {} to {}: {e}",
-                        src.display(),
-                        dest.display()
-                    );
-                    std::process::exit(1);
+                    let aside = workspace_root
+                        .join("target")
+                        .join(format!("stale-{}-{tool}", std::process::id()));
+                    let _ = std::fs::remove_file(&aside); // ignore-ok: clear previous rotated tool
+                    let rotated =
+                        std::fs::rename(&dest, &aside).and_then(|()| std::fs::copy(src, &dest));
+                    if let Err(rot_err) = rotated {
+                        eprintln!(
+                            "[ERROR] copying {} to {}: {e} (after rename retry: {rot_err})",
+                            src.display(),
+                            dest.display()
+                        );
+                        std::process::exit(1);
+                    }
                 }
             }
             let bytes_tool = std::fs::read(&dest).unwrap_or_else(|e| {
@@ -255,7 +282,18 @@ pub(crate) fn clean_dist(dist_dir: &std::path::Path) {
             continue;
         }
         let removed = if path.is_file() {
-            std::fs::remove_file(&path)
+            match std::fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    let aside = dist_dir
+                        .parent()
+                        .unwrap_or(dist_dir)
+                        .join("target")
+                        .join(format!("stale-{}-{name}", std::process::id()));
+                    let _ = std::fs::remove_file(&aside); // ignore-ok: clear previous rotated dist file
+                    std::fs::rename(&path, &aside).map_err(|_| err)
+                }
+            }
         } else if path.is_dir() && name == "installer" {
             std::fs::remove_dir_all(&path)
         } else {
