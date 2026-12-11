@@ -4,7 +4,7 @@ pub mod plan;
 pub mod write;
 
 pub use patch::WadAlignPatch;
-pub use write::{apply, restore, scan_unrestored};
+pub use write::{apply, restore, restore_from_disk, scan_unrestored};
 
 use crate::error::InjectError;
 use bullet_wad::hash::wad_path_hash;

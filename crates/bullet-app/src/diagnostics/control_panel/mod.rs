@@ -15,13 +15,6 @@ pub use repair::{
     repair_epoch, repair_skins_and_mods,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ManagerStatus {
-    Ready { version: Option<String> },
-    Outdated { found: String, required: String },
-    Missing,
-}
-
 #[derive(Debug, Clone)]
 pub struct Facts {
     pub status: String,
@@ -37,7 +30,6 @@ pub struct Facts {
     pub reduce_motion: bool,
     pub notifications: bool,
     pub tools_present: bool,
-    pub manager: ManagerStatus,
     pub game_found: bool,
     pub lcu_connected: bool,
     pub elevated: bool,
@@ -130,35 +122,6 @@ pub fn snapshot(facts: &Facts, text: &Text) -> PanelSnapshot {
                 }
                 .to_owned(),
             ),
-            {
-                let (ok, detail) = match &facts.manager {
-                    ManagerStatus::Ready { version: Some(v) } => {
-                        if let Some((installed, latest)) = &facts.ltk_update {
-                            (
-                                true,
-                                fill(
-                                    &fill(text.detail_manager_update, "installed", installed),
-                                    "latest",
-                                    latest,
-                                ),
-                            )
-                        } else {
-                            (true, format!("{} (v{v})", text.detail_ok))
-                        }
-                    }
-                    ManagerStatus::Ready { version: None } => (true, text.detail_ok.to_owned()),
-                    ManagerStatus::Outdated { found, required } => (
-                        false,
-                        fill(
-                            &fill(text.detail_manager_outdated, "found", found),
-                            "required",
-                            required,
-                        ),
-                    ),
-                    ManagerStatus::Missing => (false, text.detail_manager_missing.to_owned()),
-                };
-                check(text.check_manager, ok, detail)
-            },
             check(
                 text.check_game,
                 facts.game_found,

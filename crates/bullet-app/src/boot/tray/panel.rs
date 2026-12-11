@@ -50,24 +50,6 @@ pub fn panel_links_for(
                 false
             }
         };
-        let manager = match bullet_inject::ltf::check_manager_install() {
-            bullet_inject::ltf::ManagerInstallState::Ready { version, .. } => {
-                bullet_app::control_panel::ManagerStatus::Ready {
-                    version: version.map(bullet_platform::version::format_version),
-                }
-            }
-            bullet_inject::ltf::ManagerInstallState::Outdated { found, .. } => {
-                bullet_app::control_panel::ManagerStatus::Outdated {
-                    found: bullet_platform::version::format_version(found),
-                    required: bullet_platform::version::format_version(
-                        bullet_inject::ltf::MIN_MANAGER_VERSION,
-                    ),
-                }
-            }
-            bullet_inject::ltf::ManagerInstallState::Missing => {
-                bullet_app::control_panel::ManagerStatus::Missing
-            }
-        };
         let facts = bullet_app::control_panel::Facts {
             status: controller.status(),
             party_line,
@@ -82,7 +64,6 @@ pub fn panel_links_for(
             reduce_motion: bullet_platform::preferences::REDUCE_MOTION.is_enabled(),
             notifications: bullet_platform::preferences::NOTIFICATIONS.is_enabled(),
             tools_present: bullet_app::control_panel::tools_present(&tools),
-            manager,
             game_found: bullet_app::control_panel::game_found(&game_dir),
             lcu_connected,
             elevated,

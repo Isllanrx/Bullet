@@ -43,8 +43,17 @@ pub fn injector_unusable(paths: &trigger::ResolvedPaths) -> bool {
                 if !dirty.is_empty() {
                     warn!(
                         files = dirty.len(),
-                        "on-disk WAD patches not restored from a previous session; game WADs may be in a patched state"
+                        "on-disk WAD patches from a previous session detected; restoring game WADs"
                     );
+                    match bullet_inject::wadalign::restore_from_disk(&paths.game_dir) {
+                        Ok(n) => info!(
+                            restored = n,
+                            "previous-session WAD patches restored at startup"
+                        ),
+                        Err(e) => {
+                            warn!(error = %e, "could not restore previous-session WAD patches; manual recovery may be needed")
+                        }
+                    }
                 }
             }
             let _ = bullet_app::control_panel::de_elevate_riot_client(false); // ignore-ok: startup background Riot de-elevation count is informational

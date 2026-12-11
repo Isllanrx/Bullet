@@ -2,28 +2,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
-pub struct TocEntry {
-    pub bytes: [u8; 32],
-}
-
-#[derive(Debug, Clone)]
-pub struct SlotBackup {
-    pub data_offset: u64,
-    pub toc_offset: u64,
-    pub toc_entry: TocEntry,
-    pub original_data: Vec<u8>,
-}
-
-#[derive(Debug, Clone)]
 pub struct SlotPatch {
-    pub mod_hash: u64,
-    pub toc_offset: u64,
     pub data_offset: u64,
-    pub stored_len: u32,
-    pub uncompressed_len: u32,
     pub checksum: u64,
-    pub payload: Vec<u8>,
-    pub backup: SlotBackup,
+    pub chunk: Vec<u8>,
+    pub original: Vec<u8>,
 }
 
 #[derive(Debug, Default)]

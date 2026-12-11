@@ -16,9 +16,6 @@ fn facts() -> Facts {
         reduce_motion: false,
         notifications: true,
         tools_present: true,
-        manager: ManagerStatus::Ready {
-            version: Some("1.33.0".into()),
-        },
         game_found: true,
         lcu_connected: true,
         elevated: false,
@@ -201,7 +198,6 @@ fn test_missing_pieces_are_reported() {
     let snap = snapshot(
         &Facts {
             tools_present: false,
-            manager: ManagerStatus::Missing,
             game_found: false,
             lcu_connected: false,
             ..facts()
@@ -210,27 +206,23 @@ fn test_missing_pieces_are_reported() {
     );
     let details: Vec<&str> = snap.checks.iter().map(|c| c.detail.as_str()).collect();
     assert!(details.contains(&text.detail_injector_missing));
-    assert!(details.contains(&text.detail_manager_missing));
     assert!(details.contains(&text.detail_game_missing));
     assert!(details.contains(&text.detail_client_waiting));
+}
 
-    let outdated = snapshot(
-        &Facts {
-            manager: ManagerStatus::Outdated {
-                found: "1.29.0".into(),
-                required: "1.33.0".into(),
-            },
-            ..facts()
-        },
-        text,
-    );
-    let row = outdated
-        .checks
-        .into_iter()
-        .find(|c| c.label == text.check_manager)
-        .expect("manager check row");
-    assert!(!row.ok);
-    assert!(row.detail.contains("1.29.0") && row.detail.contains("1.33.0"));
+#[test]
+fn test_the_optional_ltk_manager_is_never_a_failing_check() {
+    for lang in Language::ALL {
+        let text = lang.text();
+        let snap = snapshot(&facts(), text);
+        assert!(snap.checks.iter().all(|c| c.ok), "{lang:?}");
+        assert!(
+            snap.checks
+                .iter()
+                .all(|c| !c.label.contains("LTK") && !c.detail.contains("LTK")),
+            "{lang:?}: the LTK Manager is optional and has no check row"
+        );
+    }
 }
 
 #[test]
@@ -327,7 +319,7 @@ fn test_repair_feedback_formatting_covers_all_languages_and_outcomes() {
 }
 
 #[test]
-fn test_newer_ltk_manager_version_is_shown_on_home_and_diagnostics() {
+fn test_newer_ltk_manager_version_is_shown_on_home() {
     let text = Language::Portuguese.text();
     let snap = snapshot(
         &Facts {
@@ -338,13 +330,6 @@ fn test_newer_ltk_manager_version_is_shown_on_home_and_diagnostics() {
     );
     let line = snap.ltk_update_line.expect("ltk update banner");
     assert!(line.contains("1.34") && line.contains("1.33.0") && !line.contains('{'));
-    let row = snap
-        .checks
-        .into_iter()
-        .find(|c| c.label == text.check_manager)
-        .expect("manager row");
-    assert!(row.ok);
-    assert!(row.detail.contains("1.33.0") && row.detail.contains("1.34"));
 }
 
 #[test]

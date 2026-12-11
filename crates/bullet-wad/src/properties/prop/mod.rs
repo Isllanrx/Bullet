@@ -159,7 +159,7 @@ mod refs;
 
 pub use fields::{FieldValue, field_value, set_int_field};
 pub use flatten::{FieldChange, FlatField, diff_fields, flatten_fields};
-pub use refs::{reference_values, remap_references};
+pub use refs::{entry_references, reference_values, remap_references, repoint_file_refs};
 
 pub mod tree;
 

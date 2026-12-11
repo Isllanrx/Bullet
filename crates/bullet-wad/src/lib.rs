@@ -5,7 +5,7 @@ mod archive;
 mod hashing;
 mod properties;
 
-pub use archive::{fantome, modpkg, wad, writer};
+pub use archive::{align, fantome, modpkg, wad, writer};
 pub use hashing::{hash, hash_index};
 pub use properties::prop;
 
