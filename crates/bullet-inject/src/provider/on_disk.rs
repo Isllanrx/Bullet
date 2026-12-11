@@ -79,18 +79,10 @@ pub async fn spawn_on_disk(
 fn collect_overlay_entries(
     overlay_dir: &std::path::Path,
 ) -> Result<Vec<wadalign::WadAlignInput>, InjectError> {
+    let mut wads = Vec::new();
+    collect_wad_paths(overlay_dir, &mut wads)?;
     let mut entries = Vec::new();
-    let rd = match std::fs::read_dir(overlay_dir) {
-        Ok(rd) => rd,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(entries),
-        Err(e) => return Err(InjectError::Io(e)),
-    };
-    for item in rd {
-        let item = item.map_err(InjectError::Io)?;
-        let path = item.path();
-        if !path.to_string_lossy().ends_with(".wad.client") {
-            continue;
-        }
+    for path in wads {
         let wad = bullet_wad::WadFile::open(&path)
             .map_err(|e| InjectError::Overlay(format!("open {}: {e}", path.display())))?;
         let hashes: Vec<u64> = wad.entries().map(|(h, _)| h).collect();
@@ -119,6 +111,28 @@ fn collect_overlay_entries(
         }
     }
     Ok(entries)
+}
+
+fn collect_wad_paths(
+    dir: &std::path::Path,
+    out: &mut Vec<std::path::PathBuf>,
+) -> Result<(), InjectError> {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(InjectError::Io(e)),
+    };
+    for item in rd {
+        let item = item.map_err(InjectError::Io)?;
+        let file_type = item.file_type().map_err(InjectError::Io)?;
+        let path = item.path();
+        if file_type.is_dir() {
+            collect_wad_paths(&path, out)?;
+        } else if path.to_string_lossy().ends_with(".wad.client") {
+            out.push(path);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

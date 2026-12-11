@@ -43,8 +43,12 @@ pub fn build_patch(
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }
+    let placed = placements.len();
     if placements.is_empty() {
-        warn!("No mod entries placed in game WAD host slots");
+        warn!(
+            entries = entries.len(),
+            "No mod entries placed in game WAD host slots"
+        );
         return Ok(WadAlignPatch::default());
     }
     let key = patch_key(entries);
@@ -57,6 +61,8 @@ pub fn build_patch(
         patch.wads.insert(wad_path, patches);
     }
     info!(
+        entries = entries.len(),
+        placed,
         slots = patch.slot_count(),
         wads = patch.wads.len(),
         "WadAlign patch computed"
