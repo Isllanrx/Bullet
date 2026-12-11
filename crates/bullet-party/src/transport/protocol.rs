@@ -40,6 +40,8 @@ pub enum RelayMessage {
 pub struct Announcement {
     pub member_id: u64,
     pub puuid: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub display_name: String,
     pub champion_id: u32,
     pub skin_id: u32,
     pub chroma_id: Option<u32>,
@@ -48,6 +50,7 @@ pub struct Announcement {
 }
 
 const MAX_PUUID_LEN: usize = 100;
+const MAX_NAME_LEN: usize = 48;
 
 impl Announcement {
     pub fn validate(&self) -> Result<(), PartyError> {
@@ -61,16 +64,20 @@ impl Announcement {
         {
             return bad("puuid");
         }
+        if self.display_name.chars().count() > MAX_NAME_LEN {
+            return bad("display_name");
+        }
         if let Some(identity) = self.identity.as_ref()
             && let Err(why) = identity.validate()
         {
             return bad(why);
         }
-        let identity_only = self.champion_id == 0
+        let presence_only = self.champion_id == 0
             && self.skin_id == 0
             && self.chroma_id.is_none()
-            && self.identity.as_ref().is_some_and(|id| !id.is_empty());
-        if identity_only {
+            && (self.identity.as_ref().is_some_and(|id| !id.is_empty())
+                || !self.display_name.trim().is_empty());
+        if presence_only {
             return Ok(());
         }
 
@@ -100,6 +107,14 @@ pub fn announcement_from_state(state: &AppState, member_id: u64) -> Option<Annou
         return None;
     }
     let puuid = state.local_puuid.clone()?;
+    let display_name = state
+        .local_summoner_name
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default()
+        .chars()
+        .take(MAX_NAME_LEN)
+        .collect::<String>();
     let identity = state
         .local_identity
         .clone()
@@ -115,6 +130,7 @@ pub fn announcement_from_state(state: &AppState, member_id: u64) -> Option<Annou
         let announcement = Announcement {
             member_id,
             puuid,
+            display_name,
             champion_id,
             skin_id: target.skin_id,
             chroma_id: target.chroma_id,
@@ -122,14 +138,17 @@ pub fn announcement_from_state(state: &AppState, member_id: u64) -> Option<Annou
         };
         return announcement.validate().ok().map(|()| announcement);
     }
-    let identity = identity?;
+    if identity.is_none() && display_name.is_empty() {
+        return None;
+    }
     let announcement = Announcement {
         member_id,
         puuid,
+        display_name,
         champion_id: 0,
         skin_id: 0,
         chroma_id: None,
-        identity: Some(identity),
+        identity,
     };
     announcement.validate().ok().map(|()| announcement)
 }
@@ -160,6 +179,7 @@ pub fn open_member(
     Ok(Some(PartyPeer {
         member_id,
         puuid: announcement.puuid,
+        display_name: announcement.display_name,
         champion_id: announcement.champion_id,
         skin_id: announcement.skin_id,
         chroma_id: announcement.chroma_id,
@@ -175,6 +195,7 @@ mod tests {
         Announcement {
             member_id,
             puuid: "abc-123".into(),
+            display_name: String::new(),
             champion_id: 103,
             skin_id: 103_015,
             chroma_id: Some(103_020),

@@ -10,6 +10,7 @@ fn crypto_detects_every_single_bit_flip_and_wrong_key() {
     let ann = Announcement {
         member_id: 42,
         puuid: "player-uuid-42".into(),
+        display_name: "Player42".into(),
         champion_id: 238,
         skin_id: 238_015,
         chroma_id: Some(238_020),
@@ -48,6 +49,7 @@ fn lobby_identity_only_announcement_opens_and_rejects_hostile_payloads() {
     let lobby_ann = Announcement {
         member_id: 11,
         puuid: "friend-11".into(),
+        display_name: "Friend11".into(),
         champion_id: 0,
         skin_id: 0,
         chroma_id: None,
@@ -83,6 +85,7 @@ fn lobby_identity_only_announcement_opens_and_rejects_hostile_payloads() {
         let bad = Announcement {
             member_id: 11,
             puuid: "friend-11".into(),
+            display_name: String::new(),
             champion_id: 0,
             skin_id: 0,
             chroma_id: None,
