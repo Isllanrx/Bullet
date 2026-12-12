@@ -330,3 +330,29 @@ fn a_slot_the_recovery_pack_cannot_account_for_keeps_the_state_file() {
     clear_recovery_state();
     let _ = std::fs::remove_file(&wad_path); // ignore-ok: test temp file, failure is harmless
 }
+
+#[test]
+fn an_empty_restore_never_erases_the_manifest_of_a_patch_still_on_disk() {
+    let _sequence = one_patch_at_a_time();
+    let Some(state) = applied_json_path() else {
+        return;
+    };
+    if let Some(dir) = state.parent() {
+        std::fs::create_dir_all(dir).expect("state dir");
+    }
+    let kept = serde_json::json!([{
+        "wad": "D:/Game/DATA/FINAL/Global.wad.client",
+        "slots": [{ "offset": 4096u64, "len": 8u64, "pack_at": 0u64, "checksum": 1u64 }]
+    }]);
+    std::fs::write(&state, serde_json::to_vec(&kept).expect("json")).expect("write");
+    let nothing = WadAlignPatch::default();
+    assert_eq!(
+        restore(std::path::Path::new("D:/Game"), &nothing).expect("restore"),
+        0
+    );
+    assert!(
+        state.exists(),
+        "a restore that undid nothing must leave the earlier patch its way back"
+    );
+    let _ = std::fs::remove_file(&state); // ignore-ok: test cleanup
+}

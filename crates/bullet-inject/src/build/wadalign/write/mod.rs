@@ -223,7 +223,8 @@ pub fn restore(game_dir: &Path, patch: &WadAlignPatch) -> Result<usize, InjectEr
             restored,
             "Slot no longer holds Bullet bytes; restore stopped here and the recovery state is kept"
         ),
-        None => recovery::clear_recovery_state(),
+        None if restored > 0 => recovery::clear_recovery_state(),
+        None => {}
     }
     Ok(restored)
 }
