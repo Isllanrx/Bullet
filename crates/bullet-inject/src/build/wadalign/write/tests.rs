@@ -1,4 +1,4 @@
-use super::recovery::{applied_json_path, scan_unrestored};
+use super::recovery::{applied_json_path, clear_recovery_state, scan_unrestored};
 use super::*;
 use crate::build::wadalign::patch::WadAlignPatch;
 use crate::build::wadalign::plan::Placement;
@@ -6,6 +6,14 @@ use bullet_wad::align::{align_zstd_chunk, slots_from_wad};
 use bullet_wad::writer::Payload;
 use bullet_wad::{WadFile, WadWriter, WriterEntry};
 use std::sync::Arc;
+
+static PATCH_SEQUENCE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn one_patch_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    PATCH_SEQUENCE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 fn temp_wad(bytes: &[u8]) -> PathBuf {
     let name = format!(
@@ -42,6 +50,7 @@ fn one_zstd_wad(payload: &[u8]) -> (PathBuf, u64) {
 
 #[test]
 fn apply_then_restore_round_trips_a_slot_in_place() {
+    let _sequence = one_patch_at_a_time();
     let original_payload: Vec<u8> = (0..5000u32)
         .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
         .collect();
@@ -70,7 +79,10 @@ fn apply_then_restore_round_trips_a_slot_in_place() {
         chunk,
     };
     let built = build_wad_patches(vec![placement]).unwrap();
-    let mut patch = WadAlignPatch::default();
+    let mut patch = WadAlignPatch {
+        key: 0x1001,
+        ..WadAlignPatch::default()
+    };
     for (p, slots) in built {
         patch.wads.insert(p, slots);
     }
@@ -115,6 +127,7 @@ fn scan_unrestored_no_state_file_returns_empty() {
 
 #[test]
 fn a_slot_that_already_holds_a_patch_is_never_saved_as_the_original() {
+    let _sequence = one_patch_at_a_time();
     let original_payload: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
     let (wad_path, hash) = one_zstd_wad(&original_payload);
     let (data_offset, csz, usz, checksum) = {
@@ -138,7 +151,10 @@ fn a_slot_that_already_holds_a_patch_is_never_saved_as_the_original() {
         chunk: chunk.clone(),
     }])
     .expect("first build");
-    let mut patch = WadAlignPatch::default();
+    let mut patch = WadAlignPatch {
+        key: 0x1002,
+        ..WadAlignPatch::default()
+    };
     for (p, slots) in built {
         patch.wads.insert(p, slots);
     }
@@ -165,7 +181,10 @@ fn a_slot_that_already_holds_a_patch_is_never_saved_as_the_original() {
 
 #[test]
 fn global_is_written_first_and_champion_wads_last() {
-    let mut patch = WadAlignPatch::default();
+    let mut patch = WadAlignPatch {
+        key: 0x1003,
+        ..WadAlignPatch::default()
+    };
     for wad in [
         "Champions/Ahri.wad.client",
         "DATA/FINAL/Global.wad.client",
@@ -189,6 +208,7 @@ fn global_is_written_first_and_champion_wads_last() {
 
 #[test]
 fn a_patch_a_newer_one_replaced_is_not_undone() {
+    let _sequence = one_patch_at_a_time();
     let payload: Vec<u8> = (0..4000u32).map(|i| (i % 251) as u8).collect();
     let (wad_path, hash) = one_zstd_wad(&payload);
     let (data_offset, csz, usz, checksum) = {
@@ -232,5 +252,81 @@ fn a_patch_a_newer_one_replaced_is_not_undone() {
         0,
         "a patch the game's files no longer hold must never be undone"
     );
+    restore(&game_dir, &newer).unwrap();
+    let _ = std::fs::remove_file(&wad_path); // ignore-ok: test temp file, failure is harmless
+}
+
+#[test]
+fn a_slot_the_recovery_pack_cannot_account_for_keeps_the_state_file() {
+    let payload: Vec<u8> = (0..4500u32).map(|i| (i % 241) as u8).collect();
+    let (wad_path, hash) = one_zstd_wad(&payload);
+    let (data_offset, csz, usz, checksum) = {
+        let wad = WadFile::open(&wad_path).expect("open");
+        let slot = slots_from_wad(&wad)
+            .into_iter()
+            .find(|s| s.path_hash == hash)
+            .expect("slot");
+        (
+            slot.data_offset,
+            slot.spec.csz,
+            slot.spec.usz,
+            slot.spec.checksum,
+        )
+    };
+    let chunk = align_zstd_chunk(&vec![0x7Eu8; 900], csz, usz, checksum).expect("align");
+
+    let json_p = applied_json_path().expect("state path");
+    let pack_p = json_p.with_file_name("wadalign_originals.pack");
+    let game_dir = wad_path.parent().expect("parent").to_path_buf();
+
+    let original = {
+        let mut file = std::fs::File::open(&wad_path).expect("open wad");
+        file.seek(SeekFrom::Start(data_offset)).expect("seek");
+        let mut buf = vec![0u8; chunk.len()];
+        file.read_exact(&mut buf).expect("read original");
+        buf
+    };
+
+    let unmatched = xxh3_64(&chunk) ^ 1;
+    let manifest = serde_json::json!([{
+        "wad": wad_path.to_string_lossy(),
+        "slots": [{
+            "offset": data_offset,
+            "len": chunk.len(),
+            "pack_at": 0,
+            "checksum": unmatched,
+        }],
+    }]);
+
+    {
+        let _serialized = hold_patch_lock();
+        std::fs::create_dir_all(json_p.parent().expect("state dir")).expect("create state dir");
+        std::fs::write(&pack_p, &original).expect("write pack");
+        std::fs::write(&json_p, serde_json::to_vec(&manifest).expect("encode"))
+            .expect("write json");
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&wad_path)
+            .expect("open wad to patch");
+        file.seek(SeekFrom::Start(data_offset)).expect("seek");
+        file.write_all(&chunk).expect("write patch");
+        file.flush().expect("flush");
+    }
+
+    assert_eq!(
+        restore_from_disk(&game_dir).expect("restore from disk"),
+        0,
+        "a slot whose bytes the pack cannot account for is never rewritten"
+    );
+    assert!(
+        json_p.exists(),
+        "the recovery state must survive an unaccounted slot so the next run can try again"
+    );
+    assert!(
+        pack_p.exists(),
+        "the original bytes must survive an unaccounted slot"
+    );
+
+    clear_recovery_state();
     let _ = std::fs::remove_file(&wad_path); // ignore-ok: test temp file, failure is harmless
 }

@@ -191,6 +191,8 @@ impl InjectionPipeline {
 
         if self.config.provider_kind == crate::provider::ProviderKind::Ltf {
             self.prepare_ltf_summary(mods)?;
+        } else if self.config.provider_kind == crate::provider::ProviderKind::OnDisk {
+            info!("On-disk provider patches in place; the late path builds no overlay");
         } else {
             let build_timeout = self.config.build_timeout.min(remaining(&started));
             self.build_overlay(mods, build_timeout).await?;
@@ -262,9 +264,7 @@ impl InjectionPipeline {
                 }
             }
         } else if self.config.provider_kind == crate::provider::ProviderKind::OnDisk {
-            info!(
-                "On-disk provider patches the game WADs in place; no overlay WAD is built or written"
-            );
+            info!("On-disk provider patches the game WADs in place; no overlay is written");
             OverlayBuild {
                 wad_files: 0,
                 bytes: 0,
