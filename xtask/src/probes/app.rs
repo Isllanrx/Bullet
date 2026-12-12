@@ -219,8 +219,8 @@ pub(crate) fn run_catalog_demo(champion_id: u32) {
                 bullet_core::overlay::OverlayCommand::SetMods { selection } => {
                     println!("  mods -> {selection:?}")
                 }
-                bullet_core::overlay::OverlayCommand::OpenModsFolder => {
-                    println!("  mods -> abrir pasta")
+                bullet_core::overlay::OverlayCommand::OpenModsFolder { category } => {
+                    println!("  mods -> abrir pasta {category:?}")
                 }
                 bullet_core::overlay::OverlayCommand::Random => println!("  dado -> sortear skin"),
                 bullet_core::overlay::OverlayCommand::ImportMod { category } => {
@@ -317,8 +317,8 @@ pub(crate) fn run_ipc_probe(champion_id: u32) {
             Ok(OverlayCommand::SetMods { selection }) => {
                 println!("  recebido no Rust: mods {selection:?}")
             }
-            Ok(OverlayCommand::OpenModsFolder) => {
-                println!("  recebido no Rust: abrir pasta de mods")
+            Ok(OverlayCommand::OpenModsFolder { category }) => {
+                println!("  recebido no Rust: abrir pasta de mods {category:?}")
             }
             Ok(OverlayCommand::Random) => println!("  recebido no Rust: sortear skin"),
             Ok(OverlayCommand::ImportMod { category }) => {

@@ -62,11 +62,19 @@ pub fn filetime_age(created_ticks: u64, now: std::time::SystemTime) -> Option<st
     Some(std::time::Duration::from_nanos(ticks.saturating_mul(100)))
 }
 
+pub type ProcessInstance = (u32, u64);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessEntry {
+    pub pid: u32,
+    pub name: String,
+}
+
 pub struct ProcessFinder;
 
 impl ProcessFinder {
     #[must_use]
-    pub fn process_age(pid: u32) -> Option<std::time::Duration> {
+    pub fn process_creation_ticks(pid: u32) -> Option<u64> {
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
         let mut created = FILETIME::default();
         let mut exited = FILETIME::default();
@@ -78,8 +86,62 @@ impl ProcessFinder {
             let _ = CloseHandle(handle); // ignore-ok: handle released after the query; nothing to recover from
         };
         times.ok()?;
-        let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+        Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+    }
+
+    #[must_use]
+    pub fn process_age(pid: u32) -> Option<std::time::Duration> {
+        let ticks = Self::process_creation_ticks(pid)?;
         filetime_age(ticks, std::time::SystemTime::now())
+    }
+
+    pub fn running_processes() -> Result<Vec<ProcessEntry>, PlatformError> {
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut step = unsafe { Process32FirstW(snapshot, &mut entry) };
+        let mut processes = Vec::new();
+        let mut failure = None;
+        loop {
+            if let Err(e) = step {
+                if !is_end_of_list(&e) {
+                    failure = Some(e);
+                }
+                break;
+            }
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name_os = OsString::from_wide(&entry.szExeFile[..len]);
+            if let Some(name) = name_os.to_str() {
+                processes.push(ProcessEntry {
+                    pid: entry.th32ProcessID,
+                    name: name.to_owned(),
+                });
+            }
+            step = unsafe { Process32NextW(snapshot, &mut entry) };
+        }
+        unsafe {
+            let _ = CloseHandle(snapshot); // ignore-ok: snapshot handle released
+        };
+        match failure {
+            Some(e) => Err(e.into()),
+            None => Ok(processes),
+        }
+    }
+
+    pub fn find_running_game_instances(
+        exe_names: &[&str],
+    ) -> Result<Vec<ProcessInstance>, PlatformError> {
+        let matches = Self::find_all_processes(exe_names)?;
+        Ok(matches
+            .into_iter()
+            .map(|(_, pid)| (pid, Self::process_creation_ticks(pid).unwrap_or(0)))
+            .collect())
     }
 
     pub fn get_process_path(pid: u32) -> Result<Option<PathBuf>, PlatformError> {
@@ -183,6 +245,46 @@ impl ProcessFinder {
         }
     }
 
+    pub fn find_all_processes(exe_names: &[&str]) -> Result<Vec<(String, u32)>, PlatformError> {
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut step = unsafe { Process32FirstW(snapshot, &mut entry) };
+        let mut matches = Vec::new();
+        let mut failure = None;
+        loop {
+            if let Err(e) = step {
+                if !is_end_of_list(&e) {
+                    failure = Some(e);
+                }
+                break;
+            }
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name_os = OsString::from_wide(&entry.szExeFile[..len]);
+            if let Some(name_str) = name_os.to_str()
+                && exe_names
+                    .iter()
+                    .any(|exe| name_str.eq_ignore_ascii_case(exe))
+            {
+                matches.push((name_str.to_owned(), entry.th32ProcessID));
+            }
+            step = unsafe { Process32NextW(snapshot, &mut entry) };
+        }
+        unsafe {
+            let _ = CloseHandle(snapshot); // ignore-ok: snapshot handle released
+        };
+        match failure {
+            Some(e) => Err(e.into()),
+            None => Ok(matches),
+        }
+    }
+
     pub fn find_first_thread_id(pid: u32) -> Result<Option<u32>, PlatformError> {
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }?;
 
@@ -227,68 +329,4 @@ impl ProcessFinder {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn background_mode_is_entered_once_and_left_on_drop() {
-        let guard = BackgroundThread::enter().expect("background mode");
-        assert!(
-            BackgroundThread::enter().is_none(),
-            "Windows refuses a nested background mode"
-        );
-        drop(guard);
-        let again = BackgroundThread::enter();
-        assert!(again.is_some(), "leaving restores normal mode");
-    }
-
-    #[test]
-    fn test_find_current_process() {
-        let current_pid = std::process::id();
-        let found = ProcessFinder::find_first_thread_id(current_pid).unwrap();
-        assert!(found.is_some(), "should find thread for current process");
-    }
-
-    #[test]
-    fn test_non_existent_process() {
-        let found =
-            ProcessFinder::find_process_by_name("non_existent_bullet_process_xyz123.exe").unwrap();
-        assert!(found.is_none());
-    }
-
-    #[test]
-    fn test_get_current_process_path() {
-        let current_pid = std::process::id();
-        let path = ProcessFinder::get_process_path(current_pid).unwrap();
-        assert!(path.is_some(), "should resolve current process binary path");
-        let path = path.unwrap();
-        assert!(path.exists(), "process path must exist on disk");
-    }
-
-    #[test]
-    fn test_the_current_process_has_a_short_age() {
-        let age = ProcessFinder::process_age(std::process::id()).expect("own process age");
-        assert!(age < std::time::Duration::from_secs(600));
-    }
-
-    #[test]
-    fn test_filetime_age_counts_from_1601() {
-        let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(10);
-        let created =
-            FILETIME_UNIX_OFFSET_SECS * FILETIME_TICKS_PER_SEC + 4 * FILETIME_TICKS_PER_SEC;
-        assert_eq!(
-            filetime_age(created, now),
-            Some(std::time::Duration::from_secs(6))
-        );
-        assert_eq!(
-            filetime_age(u64::MAX, now),
-            None,
-            "a creation time in the future has no age"
-        );
-    }
-
-    #[test]
-    fn test_a_missing_process_has_no_age() {
-        assert_eq!(ProcessFinder::process_age(u32::MAX), None);
-    }
-}
+mod tests;

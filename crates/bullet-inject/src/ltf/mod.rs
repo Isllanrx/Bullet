@@ -6,9 +6,11 @@ use bullet_core::state::StateSender;
 use crate::error::InjectError;
 use crate::overlay_process::OverlayProcess;
 
+pub const IS_LINKED: bool = false;
+
 pub const MIN_MANAGER_VERSION: (u16, u16, u16) = (1, 33, 0);
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManagerInstallState {
     Ready {
         path: PathBuf,
@@ -55,6 +57,16 @@ pub fn find_manager_manager() -> Option<PathBuf> {
 }
 
 pub async fn warmup_bridge(_tools_dirs: &[PathBuf]) {}
+
+pub fn reset_bridge_cache() {}
+
+pub async fn prewarm_custom_mods(
+    _tools_dirs: &[PathBuf],
+    _mods_dir: &Path,
+    _mods: &[String],
+) -> bool {
+    false
+}
 
 pub async fn shutdown_bridge() {}
 

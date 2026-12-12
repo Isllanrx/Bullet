@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bullet_platform::i18n::{Text, fill};
@@ -8,6 +9,17 @@ pub const REPAIR_STATE_IDLE: u8 = 0;
 pub const REPAIR_STATE_BUSY: u8 = 1;
 pub const REPAIR_STATE_OK: u8 = 2;
 pub const REPAIR_STATE_ERROR: u8 = 3;
+
+static REPAIR_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+#[must_use]
+pub fn repair_epoch() -> u64 {
+    REPAIR_EPOCH.load(Ordering::Acquire)
+}
+
+fn bump_repair_epoch() {
+    REPAIR_EPOCH.fetch_add(1, Ordering::AcqRel);
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct RepairState(Arc<Mutex<PanelRepair>>);
@@ -80,6 +92,21 @@ impl RepairState {
             guard.message = message;
         }
     }
+
+    pub fn set_feedback(&self, ok: bool, message: String) {
+        let mut guard = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !guard.skins_busy && !guard.client_busy {
+            guard.state = if ok {
+                REPAIR_STATE_OK
+            } else {
+                REPAIR_STATE_ERROR
+            };
+            guard.message = message;
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -124,6 +151,7 @@ pub fn repair_skins_and_mods(
     };
     let report =
         crate::mod_repair::repair_custom_mods(mod_roots, &resolved_game, state_dir, &|| false);
+    bump_repair_epoch();
     RepairSkinsReport {
         cleared_generated,
         checked: report.checked,
@@ -167,6 +195,7 @@ fn remove_path_tracked(path: &Path, report: &mut RepairClientReport) {
 
 pub fn repair_client(state_dir: &Path) -> RepairClientReport {
     let mut report = RepairClientReport::default();
+    report.stopped_processes += super::de_elevate_riot_client(true);
 
     #[cfg(windows)]
     {
@@ -194,11 +223,12 @@ pub fn repair_client(state_dir: &Path) -> RepairClientReport {
     }
 
     if let Ok(data_dir) = bullet_platform::paths::data_dir() {
-        for sub in ["staging", "overlay"] {
+        for sub in ["staging", "overlay", "ltf_journal.json"] {
             remove_path_tracked(&data_dir.join(sub), &mut report);
         }
     }
     remove_path_tracked(&state_dir.join("ltf_journal.json"), &mut report);
+    bullet_inject::ltf::reset_bridge_cache();
 
     let mut local_roots = Vec::new();
     if let Ok(desktop_local) = bullet_platform::user_profile::local_app_data() {
@@ -245,6 +275,7 @@ pub fn repair_client(state_dir: &Path) -> RepairClientReport {
         }
     }
 
+    bump_repair_epoch();
     report
 }
 

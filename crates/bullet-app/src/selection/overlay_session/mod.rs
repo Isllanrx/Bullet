@@ -59,43 +59,28 @@ pub struct OverlaySession {
     mods: ModsConfig,
 
     mod_catalog: ModCatalog,
-
+    global_mod_catalog: ModCatalog,
     historic: HistoricBook,
-
     presets: PresetBook,
-
     historic_restored: Option<OverlayTarget>,
-
     restored_from_preset: bool,
-
     lobby_restored: std::collections::HashSet<ChampionId>,
-
     lobby_auto: std::collections::HashSet<ChampionId>,
-
     declined_presets: std::collections::HashSet<ChampionId>,
-
     historic_consulted: Option<ChampionId>,
-
     historic_recorded: Option<OverlayTarget>,
-
     random_rolled: Option<ChampionId>,
-
     random_declined: Option<ChampionId>,
-
     chroma_previews: std::collections::HashMap<u32, std::sync::Arc<[u8]>>,
-
     preview_fetches: Option<PreviewFetches>,
-
     urgent_preview: Option<catalog::UrgentPreview>,
-
     preview_tally: PreviewTally,
 
     pending_import: Option<PendingImport>,
-
+    pending_explore: Option<import::PendingExplore>,
+    explore: bullet_core::overlay::ExploreView,
     warm_turn: std::sync::Arc<std::sync::atomic::AtomicU64>,
-
     panel_links: Option<bullet_platform::panel::PanelLinks>,
-
     global_mods_loaded: bool,
 }
 
@@ -133,6 +118,7 @@ impl OverlaySession {
             library_root,
             mods,
             mod_catalog: ModCatalog::default(),
+            global_mod_catalog: ModCatalog::default(),
             historic,
             presets,
             historic_restored: None,
@@ -149,6 +135,8 @@ impl OverlaySession {
             urgent_preview: None,
             preview_tally: PreviewTally::default(),
             pending_import: None,
+            pending_explore: None,
+            explore: bullet_core::overlay::ExploreView::default(),
             warm_turn: std::sync::Arc::default(),
             panel_links: None,
             global_mods_loaded: false,
@@ -188,8 +176,13 @@ impl OverlaySession {
                     }
                 }
                 finished = next_import(&mut self.pending_import) => {
-                    if let Some(finished) = finished {
-                        self.finish_import(finished).await;
+                    if let Some(finished) = finished { self.finish_import(finished).await; }
+                }
+                explored = import::next_explore(&mut self.pending_explore) => {
+                    self.explore.loading = false;
+                    match explored {
+                        Ok((total, items)) => { self.explore.total = total; self.explore.items = items; self.explore.error = None; }
+                        Err(err) => { self.explore.error = Some(err); }
                     }
                 }
                 fetched = next_preview(&mut self.preview_fetches) => match fetched {
@@ -345,7 +338,9 @@ impl OverlaySession {
         } else {
             catalog::load_catalog(self.library_root.clone(), champion_id).await
         };
-        if !classic {
+        if classic {
+            self.mod_catalog = ModCatalog::default();
+        } else {
             built.mods = self.refresh_mods(champion_id, built.alias.clone()).await;
         }
         if let Some(lobby) = lobby {

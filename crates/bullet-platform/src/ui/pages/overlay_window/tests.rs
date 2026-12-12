@@ -105,6 +105,7 @@ pub(super) fn catalog() -> Catalog {
         classic: false,
         lobby: Vec::new(),
         party: Default::default(),
+        explore: Default::default(),
     }
 }
 

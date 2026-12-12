@@ -1,78 +1,31 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use bullet_core::phase::GamePhase;
 use bullet_core::state::{StateSender, clear_for_new_game, set_lcu_connected, set_phase};
+use bullet_platform::watch::{FolderWatch, WatchOutcome};
 use futures_util::{SinkExt, StreamExt};
-use tokio_tungstenite::Connector;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
+use super::tls::make_lcu_tls_connector;
 use crate::champ_select::apply_session_to_state;
 use crate::client::{DEFAULT_LCU_TIMEOUT, LcuClient};
 use crate::error::LcuError;
-use crate::lockfile::Lockfile;
+use crate::lockfile::{Lockfile, lockfile_folders, seen_lockfile_dir};
 use crate::websocket::{
     BackoffManager, LcuEvent, TOPIC_CHAMP_SELECT, TOPIC_GAMEFLOW, TOPIC_LOBBY,
     dispatch_event_to_state, make_subscribe_frame,
 };
 
-#[derive(Debug)]
-struct DangerSkipServerCertVerifier;
-
-impl rustls::client::danger::ServerCertVerifier for DangerSkipServerCertVerifier {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls_pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls_pki_types::CertificateDer<'_>],
-        _server_name: &rustls_pki_types::ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls_pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls_pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls_pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
-            .signature_verification_algorithms
-            .supported_schemes()
-    }
-}
-
-fn make_lcu_tls_connector() -> Connector {
-    let mut config = rustls::ClientConfig::builder()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(DangerSkipServerCertVerifier))
-        .with_no_client_auth();
-
-    config.enable_sni = false;
-
-    Connector::Rustls(Arc::new(config))
-}
-
 const IDLE_REPORT_EVERY: u32 = 10;
 
-const STABLE_SESSION: std::time::Duration = std::time::Duration::from_secs(10);
+const STABLE_SESSION: Duration = Duration::from_secs(10);
+const CLIENT_WATCH_MAX_WAIT: Duration = Duration::from_secs(15);
+const FOLDER_CHANGE_THROTTLE: Duration = Duration::from_secs(1);
 
 pub struct LcuObserver {
     explicit_lockfile: Option<PathBuf>,
@@ -88,19 +41,24 @@ impl LcuObserver {
     }
 
     pub async fn run(&self, token: CancellationToken) {
-        let mut backoff = BackoffManager::default();
+        let mut backoff = BackoffManager::for_lcu_reconnect();
+        let folder_watch = Arc::new(FolderWatch::new());
+        let mut seen_dir: Option<PathBuf> = None;
 
         let mut waiting_since: Option<std::time::Instant> = None;
         let mut idle_reports: u32 = 0;
 
         while !token.is_cancelled() {
             let explicit = self.explicit_lockfile.clone();
+            let seen_for_discover = seen_dir.clone();
             let discovery = tokio::task::spawn_blocking(move || {
-                Lockfile::discover(explicit.as_deref()).map_err(|e| e.to_string())
+                Lockfile::discover_with_seen(explicit.as_deref(), seen_for_discover.as_deref())
+                    .map_err(|e| e.to_string())
             });
 
             let lock_res = tokio::select! {
                 () = token.cancelled() => {
+                    folder_watch.wake();
                     info!("LCU observer cancelled during lockfile discovery");
                     break;
                 }
@@ -113,7 +71,11 @@ impl LcuObserver {
                 },
             };
 
-            let connected = match lock_res {
+            if let Some(updated_seen) = seen_lockfile_dir() {
+                seen_dir = Some(updated_seen);
+            }
+
+            let (had_lockfile, connected) = match lock_res {
                 Ok(lockfile) => {
                     info!(
                         pid = lockfile.pid,
@@ -129,15 +91,16 @@ impl LcuObserver {
                     clear_for_new_game(&self.state_tx);
                     set_phase(&self.state_tx, GamePhase::None);
 
-                    match outcome {
+                    let established = match outcome {
                         Ok(session_established) => session_established,
                         Err(e) => {
                             warn!(error = %e, pid = lockfile.pid, port = lockfile.port, "LCU session ended or encountered error");
                             false
                         }
-                    }
+                    };
+                    (true, established)
                 }
-                Err(_) => false,
+                Err(_) => (false, false),
             };
 
             if connected {
@@ -147,22 +110,30 @@ impl LcuObserver {
                 continue;
             }
 
-            let delay = backoff.next_delay();
-
             if waiting_since.is_none() {
                 waiting_since = Some(std::time::Instant::now());
                 idle_reports = 0;
                 info!("League Client not running; waiting for it");
             } else if idle_reports % IDLE_REPORT_EVERY == IDLE_REPORT_EVERY - 1 {
                 let waited = waiting_since.map(|t| t.elapsed().as_secs()).unwrap_or(0);
-                debug!(
-                    waited_s = waited,
-                    delay_ms = delay.as_millis(),
-                    "Still waiting for the League Client"
-                );
+                debug!(waited_s = waited, "Still waiting for the League Client");
             }
             idle_reports = idle_reports.saturating_add(1);
 
+            if !had_lockfile {
+                backoff.reset();
+                if self
+                    .wait_for_client_watch(&folder_watch, seen_dir.as_deref(), &token)
+                    .await
+                {
+                    continue;
+                }
+                if token.is_cancelled() {
+                    break;
+                }
+            }
+
+            let delay = backoff.next_delay();
             tokio::select! {
                 () = tokio::time::sleep(delay) => {}
                 () = token.cancelled() => {
@@ -173,6 +144,53 @@ impl LcuObserver {
         }
 
         info!("LCU observer task finished cleanly");
+    }
+
+    async fn wait_for_client_watch(
+        &self,
+        folder_watch: &Arc<FolderWatch>,
+        seen_dir: Option<&Path>,
+        token: &CancellationToken,
+    ) -> bool {
+        let folders = lockfile_folders(self.explicit_lockfile.as_deref(), seen_dir);
+        if folders.is_empty() {
+            return false;
+        }
+        let watch = Arc::clone(folder_watch);
+        let waker = folder_watch.waker();
+        let explicit = self.explicit_lockfile.clone();
+        let seen_owned = seen_dir.map(PathBuf::from);
+        let started = std::time::Instant::now();
+
+        let watch_task = tokio::task::spawn_blocking(move || {
+            watch.wait(&folders, CLIENT_WATCH_MAX_WAIT, || {
+                Lockfile::discover_with_seen(explicit.as_deref(), seen_owned.as_deref()).is_ok()
+            })
+        });
+
+        let outcome = tokio::select! {
+            () = token.cancelled() => {
+                waker.wake();
+                return false;
+            }
+            joined = watch_task => joined.unwrap_or_default(),
+        };
+
+        match outcome {
+            Some(WatchOutcome::Ready | WatchOutcome::Timeout) => true,
+            Some(WatchOutcome::Changed) => {
+                if let Some(rest) = FOLDER_CHANGE_THROTTLE.checked_sub(started.elapsed())
+                    && !rest.is_zero()
+                {
+                    tokio::select! {
+                        () = tokio::time::sleep(rest) => {}
+                        () = token.cancelled() => return false,
+                    }
+                }
+                true
+            }
+            Some(WatchOutcome::Woken) | None => false,
+        }
     }
 
     async fn sync_initial_state(&self, rest_client: &LcuClient) {
@@ -302,6 +320,10 @@ impl LcuObserver {
             }
             () = self.sync_initial_state(&rest_client) => {}
         }
+        if let Ok(me) = rest_client.get_current_summoner().await {
+            let puuid = (!me.puuid.is_empty()).then_some(me.puuid.clone());
+            bullet_core::state::set_local_summoner(&self.state_tx, puuid, me.best_name());
+        }
         set_lcu_connected(&self.state_tx, true);
 
         let started = std::time::Instant::now();
@@ -363,30 +385,4 @@ impl LcuObserver {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use bullet_core::state::new_state_channel;
-    use std::time::Duration;
-
-    #[tokio::test]
-    async fn test_observer_cancellation_during_discovery() {
-        let (tx, _rx) = new_state_channel();
-        let observer = LcuObserver::new(tx, Some(PathBuf::from("non_existent_lockfile_123.tmp")));
-
-        let token = CancellationToken::new();
-        let child_token = token.clone();
-
-        let handle = tokio::spawn(async move {
-            observer.run(child_token).await;
-        });
-
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        token.cancel();
-
-        let res = tokio::time::timeout(Duration::from_secs(2), handle).await;
-        assert!(
-            res.is_ok(),
-            "observer should terminate cleanly on cancellation"
-        );
-    }
-}
+mod tests;

@@ -4,10 +4,14 @@
 mod archive;
 mod hashing;
 mod properties;
+mod textures;
 
-pub use archive::{fantome, modpkg, wad, writer};
+pub use archive::{align, fantome, modpkg, wad, writer};
 pub use hashing::{hash, hash_index};
 pub use properties::prop;
+pub use textures::{
+    TexInfo, bgra_tex_as_dxt5, encode_dxt5, smaller_textures, tex_info, tex_to_dds,
+};
 
 pub mod error;
 
