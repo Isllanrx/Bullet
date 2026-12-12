@@ -15,6 +15,7 @@ pub struct HostSlot {
 }
 
 pub type HostIndex = HashMap<String, Vec<HostSlot>>;
+const GLOBAL_WAD: &str = "Global.wad.client";
 
 pub fn scan_wad(wad_path: &Path) -> Result<Vec<HostSlot>, InjectError> {
     let wad = match WadFile::open_toc_only(wad_path) {
@@ -39,7 +40,7 @@ pub fn scan_wad(wad_path: &Path) -> Result<Vec<HostSlot>, InjectError> {
 }
 
 fn lends_slots(name: &str) -> bool {
-    name.eq_ignore_ascii_case("global.wad.client")
+    name == bullet_wad::hash::mount_name(GLOBAL_WAD)
 }
 
 pub fn build(game_dir: &Path) -> Result<HostIndex, InjectError> {
@@ -68,4 +69,16 @@ pub fn build_for(game_dir: &Path, wanted: &HashSet<PathBuf>) -> Result<HostIndex
         "Host index built"
     );
     Ok(index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_archive_that_lends_slots_is_named_as_the_game_index_keys_it() {
+        assert!(lends_slots(&bullet_wad::hash::mount_name(GLOBAL_WAD)));
+        assert!(!lends_slots(GLOBAL_WAD));
+        assert!(!lends_slots("champions/missfortune"));
+    }
 }

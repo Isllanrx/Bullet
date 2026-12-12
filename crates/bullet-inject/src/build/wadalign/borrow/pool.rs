@@ -52,7 +52,7 @@ pub struct CandidatePool {
     slots: Vec<BorrowSlot>,
 }
 
-pub const UNLOADED_DONOR_PATHS: [&str; 44] = [
+pub const UNLOADED_DONOR_PATHS: [&str; 40] = [
     "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_MasterYi_2048.tex",
     "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Vladimir_2048.tex",
     "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Ornn_2048.tex",
@@ -72,10 +72,6 @@ pub const UNLOADED_DONOR_PATHS: [&str; 44] = [
     "ASSETS/Loot/Companions/SGPig/Loot_SGPig_Lovestruck_Tier3.tex",
     "ASSETS/Loot/Companions/SGPig/Loot_SGPig_Firecracker_Tier3.tex",
     "ASSETS/Loot/Companions/SGPig/Loot_SGPig_Fuwa_Tier3.tex",
-    "ASSETS/Sounds/Wwise2016/SFX/Shared/MODE_TFT_DmgSkin61_SFX_events.bnk",
-    "ASSETS/Sounds/Wwise2016/SFX/Shared/MODE_TFT_DmgSkin72_SFX_events.bnk",
-    "ASSETS/Sounds/Wwise2016/SFX/Shared/MODE_TFT_DmgSkin62_SFX_events.bnk",
-    "ASSETS/Sounds/Wwise2016/SFX/Shared/MODE_TFT_DmgSkin60_SFX_events.bnk",
     "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Urf_2048.tex",
     "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Pengu_2048.tex",
     "ASSETS/UX/TFT/RotationalShop/Content/ChibiOfficeAatrox/Chibi_Salaryman_Aatrox-2x-PC.tex",
