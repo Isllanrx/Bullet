@@ -25,6 +25,9 @@
   <a href="https://github.com/Isllanrx/Bullet/issues"><b>Issues</b></a>
 </p>
 
+> [!CAUTION]
+> **Bullet is currently non-functional due to the latest Vanguard Skin update.**
+
 > [!WARNING]
 > **Educational Project & Disclaimer:** Bullet is developed strictly for **educational and research purposes**. It is provided as is, without warranty of any kind. The author takes **no responsibility** for any account penalties, bans, damages, or consequences resulting from using or misusing this software. You use it at your own risk.
 
