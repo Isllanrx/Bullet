@@ -129,8 +129,27 @@ jobs:
         with:
           tool: cargo-deny@0.20.2
 
+      - name: Restore the advisory database
+        id: advisory-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/advisory-dbs
+            ~/.cargo/registry/index
+          key: ${{ runner.os }}-advisory1-${{ hashFiles('deny.toml', '**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-advisory1-
+
       - name: cargo deny check
         run: cargo deny check
+
+      - name: Save the advisory database
+        if: github.event_name == 'push' && steps.advisory-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/advisory-dbs
+            ~/.cargo/registry/index
+          key: ${{ steps.advisory-cache.outputs.cache-primary-key }}
 
   relay-worker:
     name: Relay worker typecheck

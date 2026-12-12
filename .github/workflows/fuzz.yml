@@ -28,9 +28,30 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore cargo registry & build
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-fuzz1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-fuzz1-
+
       - name: Run WAD, RST, Party, and Lockfile fuzz suites
         run: |
           cargo test --locked -p bullet-wad --test property_fuzz_tests
           cargo test --locked -p bullet-classic --test rigorous_rst_tft_tests
           cargo test --locked -p bullet-party --test rigorous_protocol_tests
           cargo test --locked -p bullet-lcu --test rigorous_lockfile_tests
+
+      - name: Save cargo registry & build
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
