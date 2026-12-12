@@ -297,5 +297,5 @@ pub fn native_signal(line: &str) -> Option<PatcherSignal> {
 }
 
 #[cfg(test)]
-#[path = "native_tests.rs"]
+#[path = "native_tests/mod.rs"]
 mod tests;

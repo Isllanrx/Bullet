@@ -186,3 +186,51 @@ fn global_is_written_first_and_champion_wads_last() {
         ]
     );
 }
+
+#[test]
+fn a_patch_a_newer_one_replaced_is_not_undone() {
+    let payload: Vec<u8> = (0..4000u32).map(|i| (i % 251) as u8).collect();
+    let (wad_path, hash) = one_zstd_wad(&payload);
+    let (data_offset, csz, usz, checksum) = {
+        let wad = WadFile::open(&wad_path).unwrap();
+        let slot = slots_from_wad(&wad)
+            .into_iter()
+            .find(|s| s.path_hash == hash)
+            .unwrap();
+        (
+            slot.data_offset,
+            slot.spec.csz,
+            slot.spec.usz,
+            slot.spec.checksum,
+        )
+    };
+    let chunk = align_zstd_chunk(&vec![0x5Au8; 1000], csz, usz, checksum).unwrap();
+    let placement = Placement {
+        wad_path: wad_path.clone(),
+        data_offset,
+        checksum,
+        chunk,
+    };
+    let mut patch = WadAlignPatch {
+        key: 0xAAAA,
+        ..WadAlignPatch::default()
+    };
+    for (p, slots) in build_wad_patches(vec![placement]).unwrap() {
+        patch.wads.insert(p, slots);
+    }
+    let game_dir = wad_path.parent().unwrap().to_path_buf();
+    assert_eq!(apply(&game_dir, &patch).unwrap(), 1);
+
+    let newer = WadAlignPatch {
+        key: 0xBBBB,
+        ..WadAlignPatch::default()
+    };
+    apply(&game_dir, &newer).unwrap();
+
+    assert_eq!(
+        restore(&game_dir, &patch).unwrap(),
+        0,
+        "a patch the game's files no longer hold must never be undone"
+    );
+    let _ = std::fs::remove_file(&wad_path); // ignore-ok: test temp file, failure is harmless
+}

@@ -337,3 +337,9 @@ impl InjectionTrigger {
         });
     }
 }
+
+pub(crate) const ARM_DEBOUNCE: Duration = Duration::from_millis(500);
+
+pub(crate) const INITIAL_ARM_DEBOUNCE: Duration = Duration::from_millis(450);
+
+pub(crate) const GAME_PROCESS_POLL: Duration = Duration::from_millis(100);

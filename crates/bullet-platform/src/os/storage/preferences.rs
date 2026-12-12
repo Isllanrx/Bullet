@@ -27,7 +27,7 @@ pub static LIGHT_LOADING: Preference =
 pub static IN_CLIENT_UI: Preference = Preference::new(
     "in_client_ui.json",
     "pick skins inside the League client",
-    false,
+    true,
 );
 
 pub static HOOK_LOADING_GAME: Preference = Preference::new(
@@ -279,8 +279,8 @@ mod tests {
             "a late pick must not hook a game that is already loading by default"
         );
         assert!(
-            !IN_CLIENT_UI.default,
-            "the native Bullet window is the default until the user opts into the in-client carousel"
+            IN_CLIENT_UI.default,
+            "picking a skin inside the client is the default; the native window stays available"
         );
     }
 }

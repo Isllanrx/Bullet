@@ -3,7 +3,7 @@ use crate::build::wadalign::patch::WadAlignPatch;
 use crate::error::InjectError;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 fn state_dir() -> Option<PathBuf> {
     std::env::var("LOCALAPPDATA")
@@ -127,6 +127,7 @@ pub fn scan_unrestored(_game_dir: &Path) -> Vec<PathBuf> {
 }
 
 pub fn restore_from_disk(_game_dir: &Path) -> Result<usize, InjectError> {
+    let _serialized = super::hold_patch_lock();
     let manifest = read_manifest();
     if manifest.is_empty() {
         return Ok(0);
@@ -140,6 +141,7 @@ pub fn restore_from_disk(_game_dir: &Path) -> Result<usize, InjectError> {
         }
     };
     let mut restored = 0usize;
+    let mut unaccounted = 0usize;
     for wad in manifest.iter().rev() {
         let path = PathBuf::from(&wad.wad);
         let mut file = match std::fs::OpenOptions::new()
@@ -150,16 +152,22 @@ pub fn restore_from_disk(_game_dir: &Path) -> Result<usize, InjectError> {
             Ok(f) => f,
             Err(e) => {
                 warn!(wad = %path.display(), error = %e, "Cannot open patched WAD to restore");
+                unaccounted += wad.slots.len();
                 continue;
             }
         };
+        let stamp = super::original_times(&file);
         for s in &wad.slots {
             let (start, end) = (s.pack_at as usize, (s.pack_at + s.len) as usize);
             let Some(original) = pack.get(start..end) else {
                 warn!(wad = %path.display(), "recovery pack too short for slot; skipping");
+                unaccounted += 1;
                 continue;
             };
             if !slot_still_patched(&mut file, s.offset, s.len as usize, s.checksum)? {
+                if super::slot_holds_patch(&mut file, s.offset, s.len as usize) {
+                    unaccounted += 1;
+                }
                 continue;
             }
             file.seek(SeekFrom::Start(s.offset)).map_err(io)?;
@@ -167,6 +175,15 @@ pub fn restore_from_disk(_game_dir: &Path) -> Result<usize, InjectError> {
             restored += 1;
         }
         file.flush().map_err(io)?;
+        super::restore_times(&file, stamp, &path);
+    }
+    if unaccounted > 0 {
+        error!(
+            restored,
+            unaccounted,
+            "Patched slots whose original bytes do not match the recovery pack; the state is kept so the next run can try again, and the game's file verifier is the only way back for them"
+        );
+        return Ok(restored);
     }
     clear_recovery_state();
     info!(

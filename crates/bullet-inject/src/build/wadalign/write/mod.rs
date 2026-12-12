@@ -9,6 +9,8 @@ use bullet_wad::align::holds_patch;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::{debug, error, info, warn};
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -105,7 +107,15 @@ fn slot_still_patched(
     Ok(xxh3_64(&current) == checksum)
 }
 
-fn original_times(file: &std::fs::File) -> Option<std::fs::FileTimes> {
+pub(super) fn slot_holds_patch(file: &mut std::fs::File, offset: u64, len: usize) -> bool {
+    if file.seek(SeekFrom::Start(offset)).is_err() {
+        return false;
+    }
+    let mut current = vec![0u8; len];
+    file.read_exact(&mut current).is_ok() && holds_patch(&current)
+}
+
+pub(super) fn original_times(file: &std::fs::File) -> Option<std::fs::FileTimes> {
     let meta = file.metadata().ok()?;
     let times = std::fs::FileTimes::new()
         .set_modified(meta.modified().ok()?)
@@ -113,7 +123,7 @@ fn original_times(file: &std::fs::File) -> Option<std::fs::FileTimes> {
     Some(times)
 }
 
-fn restore_times(file: &std::fs::File, stamp: Option<std::fs::FileTimes>, wad: &Path) {
+pub(super) fn restore_times(file: &std::fs::File, stamp: Option<std::fs::FileTimes>, wad: &Path) {
     let Some(times) = stamp else {
         warn!(wad = %wad.display(), "WAD timestamps could not be read, so the file keeps the time of this write");
         return;
@@ -123,7 +133,19 @@ fn restore_times(file: &std::fs::File, stamp: Option<std::fs::FileTimes>, wad: &
     }
 }
 
+static PATCH_LOCK: Mutex<()> = Mutex::new(());
+
+static LIVE_PATCH_KEY: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn hold_patch_lock() -> std::sync::MutexGuard<'static, ()> {
+    PATCH_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub fn apply(game_dir: &Path, patch: &WadAlignPatch) -> Result<usize, InjectError> {
+    let _serialized = hold_patch_lock();
+    LIVE_PATCH_KEY.store(patch.key, Ordering::SeqCst);
     recovery::write_recovery_state(game_dir, patch);
     let io = |e: std::io::Error| InjectError::Io(e);
     let mut written = 0usize;
@@ -161,6 +183,15 @@ pub fn apply(game_dir: &Path, patch: &WadAlignPatch) -> Result<usize, InjectErro
 }
 
 pub fn restore(game_dir: &Path, patch: &WadAlignPatch) -> Result<usize, InjectError> {
+    let _serialized = hold_patch_lock();
+    if LIVE_PATCH_KEY.load(Ordering::SeqCst) != patch.key {
+        info!(
+            key = patch.key,
+            "A newer patch replaced this one in the game's files; this one is not undone"
+        );
+        return Ok(0);
+    }
+    LIVE_PATCH_KEY.store(0, Ordering::SeqCst);
     let io = |e: std::io::Error| InjectError::Io(e);
     let mut restored = 0usize;
     let mut stopped: Option<(PathBuf, u64)> = None;
