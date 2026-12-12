@@ -86,3 +86,10 @@ crates/bullet-inject/examples/native_owned_pipeline.rs
 crates/bullet-inject/tests/native_provider_orchestration.rs
 crates/bullet-wad/tests/native_engine_validation.rs
 scratch/
+
+# Private LTF bridge module: only the public stub mod.rs is tracked.
+# The release workflow copies the real module over this folder from bullet_ltk.
+crates/bullet-inject/src/ltf/*
+!crates/bullet-inject/src/ltf/mod.rs
+
+.codegraph/

@@ -36,6 +36,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Restore cargo registry
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargometa1-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargometa1-
+
       - name: Next version from the last release
         id: plan
         env:
@@ -124,6 +133,25 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup toolchain install
 
+      - name: Restore cargo registry & build
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo2-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-cargo2-
+
+      - name: Restore the private LTK build
+        id: ltk-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .private/bullet_ltk/target
+          key: ${{ runner.os }}-ltk1-${{ hashFiles('.private/bullet_ltk/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-ltk1-
+
       - name: Stamp the release version (cargo xtask set-version)
         env:
           BULLET_LTK_DIR: .private/bullet_ltk
@@ -154,6 +182,23 @@ jobs:
           BULLET_LTK_DIR: .private/bullet_ltk
           BULLET_REQUIRE_LTK: "1"
         run: cargo xtask package
+
+      - name: Save cargo registry & build
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      - name: Save the private LTK build
+        if: steps.ltk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .private/bullet_ltk/target
+          key: ${{ steps.ltk-cache.outputs.cache-primary-key }}
 
       - name: Verify private LTK module linked into dist/bullet.exe
         shell: pwsh
