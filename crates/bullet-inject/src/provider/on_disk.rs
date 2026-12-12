@@ -53,10 +53,13 @@ pub async fn spawn_on_disk(
     let shutdown_hook: ShutdownHook = Box::new(move || {
         Box::pin(async move {
             if game_is_running() {
-                info!(
-                    "Game still running; the on-disk patch stays in place and is restored before the next match"
-                );
-                return;
+                info!("Game still running; waiting for it to exit before the patch is undone");
+                if !wait_for_game_exit().await {
+                    warn!(
+                        "The game outlived the wait; the patch stays and is undone before the next match"
+                    );
+                    return;
+                }
             }
             let result =
                 tokio::task::spawn_blocking(move || wadalign::restore(&game_dir, &patch)).await;
@@ -172,6 +175,20 @@ async fn apply_patch(
         ),
     }
     result
+}
+
+const EXIT_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+async fn wait_for_game_exit() -> bool {
+    let deadline = std::time::Instant::now() + EXIT_WAIT;
+    while std::time::Instant::now() < deadline {
+        tokio::time::sleep(EXIT_POLL).await;
+        if !game_is_running() {
+            return true;
+        }
+    }
+    false
 }
 
 fn game_is_running() -> bool {
