@@ -32,7 +32,12 @@ pub fn build_patch(
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }
-    let hosts = host_index::build(game_dir)?;
+    let wanted: std::collections::HashSet<std::path::PathBuf> = entries
+        .iter()
+        .filter_map(|e| e.wad_relpath.as_ref())
+        .map(|rel| game_dir.join(rel))
+        .collect();
+    let hosts = host_index::build_for(game_dir, &wanted)?;
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }

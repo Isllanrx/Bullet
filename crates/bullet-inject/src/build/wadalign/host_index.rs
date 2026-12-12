@@ -1,7 +1,7 @@
 use crate::error::InjectError;
 use bullet_wad::WadFile;
 use bullet_wad::align::{SlotSpec, slots_from_wad};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use tracing::debug;
 
@@ -38,10 +38,23 @@ pub fn scan_wad(wad_path: &Path) -> Result<Vec<HostSlot>, InjectError> {
     Ok(slots)
 }
 
+fn lends_slots(name: &str) -> bool {
+    name.eq_ignore_ascii_case("global.wad.client")
+}
+
 pub fn build(game_dir: &Path) -> Result<HostIndex, InjectError> {
+    build_for(game_dir, &HashSet::new())
+}
+
+pub fn build_for(game_dir: &Path, wanted: &HashSet<PathBuf>) -> Result<HostIndex, InjectError> {
     let game = crate::build::overlay_builder::get_or_index_game(game_dir)?;
     let mut index = HostIndex::new();
+    let mut scanned = 0usize;
     for (name, game_wad) in game.iter() {
+        if !lends_slots(name) && !wanted.contains(&game_wad.path) {
+            continue;
+        }
+        scanned += 1;
         let slots = scan_wad(&game_wad.path)?;
         if !slots.is_empty() {
             index.insert(name.clone(), slots);
@@ -49,6 +62,8 @@ pub fn build(game_dir: &Path) -> Result<HostIndex, InjectError> {
     }
     debug!(
         wads = index.len(),
+        scanned,
+        of = game.len(),
         total_slots = index.values().map(|v| v.len()).sum::<usize>(),
         "Host index built"
     );
