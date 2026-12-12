@@ -2,6 +2,7 @@ pub mod borrow;
 pub mod host_index;
 pub mod patch;
 pub mod plan;
+mod skin0;
 pub mod write;
 
 pub use patch::WadAlignPatch;
@@ -11,12 +12,13 @@ use crate::error::InjectError;
 use bullet_wad::hash::wad_path_hash;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 pub struct WadAlignInput {
     pub path: String,
     pub data: Vec<u8>,
     pub path_hash: Option<u64>,
+    pub wad_relpath: Option<std::path::PathBuf>,
     pub compression: bullet_wad::wad::CompressionType,
     pub uncompressed_size: usize,
     pub checksum: u64,
@@ -34,29 +36,67 @@ pub fn build_patch(
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }
-    let mod_entries: Vec<plan::ModEntry> = entries
+    let mut mod_entries: Vec<plan::ModEntry> = entries
         .iter()
         .map(|e| plan::ModEntry {
             hash: e.path_hash.unwrap_or_else(|| wad_path_hash(&e.path)),
             path: e.path.clone(),
+            game_wad: e.wad_relpath.as_ref().map(|rel| game_dir.join(rel)),
             data: e.data.clone(),
             compression: e.compression,
             uncompressed_size: e.uncompressed_size,
             checksum: e.checksum,
         })
         .collect();
-    let placements = plan::compute(&hosts, mod_entries)?;
+    let first = plan::compute(&hosts, &mod_entries)?;
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }
-    let placed = placements.len();
+    let pass = borrow::run(&hosts, &mut mod_entries, first)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(InjectError::Cancelled);
+    }
+    let own = pass.plan.placements.len();
+    let borrowed = pass.borrowed.len();
+    let mut placements = pass.plan.placements;
+    placements.extend(pass.borrowed);
+    let mut used: std::collections::HashSet<(std::path::PathBuf, u64)> = pass.plan.used;
+    for placement in &placements {
+        used.insert((placement.wad_path.clone(), placement.data_offset));
+    }
+    let skin0 = skin0::apply(&hosts, &mod_entries, &used)?;
+    let skin0_slots = skin0.as_ref().map_or(0, |s| s.global_slots);
+    if skin0.is_none()
+        && borrowed > 0
+        && mod_entries
+            .iter()
+            .any(|e| skin0::skin0_path_of(e).is_some())
+    {
+        error!(
+            borrowed,
+            "The skin0 stub found no host slot, so the borrowed assets would have nothing pointing at them; the patch is abandoned"
+        );
+        return Ok(WadAlignPatch::default());
+    }
+    if let Some(hosted) = skin0 {
+        let own_skin0: std::collections::HashSet<(std::path::PathBuf, u64)> = hosted
+            .placements
+            .iter()
+            .map(|p| (p.wad_path.clone(), p.data_offset))
+            .collect();
+        placements.retain(|p| !own_skin0.contains(&(p.wad_path.clone(), p.data_offset)));
+        placements.extend(hosted.placements);
+    }
     if placements.is_empty() {
         warn!(
             entries = entries.len(),
+            satisfied = pass.plan.satisfied,
             "No mod entries placed in game WAD host slots"
         );
         return Ok(WadAlignPatch::default());
     }
+    report_unplaced(&mod_entries, &pass.plan.overflow);
+    let placed = placements.len();
     let key = patch_key(entries);
     let wad_patches = write::build_wad_patches(placements)?;
     let mut patch = WadAlignPatch {
@@ -69,11 +109,46 @@ pub fn build_patch(
     info!(
         entries = entries.len(),
         placed,
+        own,
+        borrowed,
+        redirects = pass.redirects.len(),
+        skin0_slots,
+        rewritten = pass.rewritten,
+        dropped = pass.dropped,
         slots = patch.slot_count(),
         wads = patch.wads.len(),
         "WadAlign patch computed"
     );
     Ok(patch)
+}
+
+fn report_unplaced(entries: &[plan::ModEntry], overflow: &[usize]) {
+    if overflow.is_empty() {
+        return;
+    }
+    let mut unplaced: Vec<(usize, String)> = overflow
+        .iter()
+        .filter_map(|i| entries.get(*i))
+        .map(|e| {
+            let name = if e.path.is_empty() {
+                format!("{:016x}", e.hash)
+            } else {
+                e.path.clone()
+            };
+            (e.uncompressed_size, name)
+        })
+        .collect();
+    unplaced.sort_unstable_by_key(|(size, _)| std::cmp::Reverse(*size));
+    let biggest: Vec<String> = unplaced
+        .iter()
+        .take(8)
+        .map(|(size, name)| format!("{name} ({size} B)"))
+        .collect();
+    warn!(
+        unplaced = overflow.len(),
+        biggest = ?biggest,
+        "Mod entries found no host slot large enough; the game keeps its own asset for each of them"
+    );
 }
 
 fn patch_key(entries: &[WadAlignInput]) -> u64 {
@@ -96,6 +171,7 @@ mod tests {
             path: path.into(),
             data: data.to_vec(),
             path_hash: None,
+            wad_relpath: None,
             compression: bullet_wad::wad::CompressionType::Zstd,
             uncompressed_size: data.len(),
             checksum: 0,
@@ -107,6 +183,7 @@ mod tests {
             path: String::new(),
             data: data.to_vec(),
             path_hash: Some(hash),
+            wad_relpath: None,
             compression: bullet_wad::wad::CompressionType::Zstd,
             uncompressed_size: data.len(),
             checksum: 0,

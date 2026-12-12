@@ -1,19 +1,33 @@
 use super::host_index::{HostIndex, HostSlot};
 use crate::error::InjectError;
-use bullet_wad::align::{AlignError, align_raw_chunk, align_zstd_compressed};
+use bullet_wad::align::{AlignError, align_raw_chunk, align_zstd_chunk};
+use bullet_wad::prop::{is_prop, pad_prop_exact};
 use bullet_wad::wad::CompressionType;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use tracing::{debug, warn};
+use tracing::debug;
 
 #[derive(Debug)]
 pub struct ModEntry {
     pub path: String,
     pub hash: u64,
+    pub game_wad: Option<PathBuf>,
     pub data: Vec<u8>,
     pub compression: CompressionType,
     pub uncompressed_size: usize,
     pub checksum: u64,
+}
+
+impl ModEntry {
+    pub fn payload(&self) -> Option<Vec<u8>> {
+        match self.compression {
+            CompressionType::Raw => Some(self.data.clone()),
+            CompressionType::Zstd | CompressionType::ZstdChunked => {
+                zstd::decode_all(&self.data[..]).ok()
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -24,19 +38,51 @@ pub struct Placement {
     pub chunk: Vec<u8>,
 }
 
-fn align_into(slot: &HostSlot, entry: &ModEntry) -> Result<Vec<u8>, AlignError> {
-    match (slot.spec.kind, entry.compression) {
-        (CompressionType::Zstd, CompressionType::Zstd) => {
-            align_zstd_compressed(&entry.data, slot.spec.csz, slot.spec.checksum)
+#[derive(Debug, Default)]
+pub struct PlanOutcome {
+    pub placements: Vec<Placement>,
+    pub overflow: Vec<usize>,
+    pub satisfied: usize,
+    pub used: HashSet<(PathBuf, u64)>,
+}
+
+pub fn pad_to_slot(payload: &[u8], usz: usize, dummy_index: u32) -> Option<Vec<u8>> {
+    if payload.len() > usz {
+        return None;
+    }
+    if is_prop(payload) {
+        return pad_prop_exact(payload, usz, dummy_index).ok();
+    }
+    let mut padded = payload.to_vec();
+    padded.resize(usz, 0);
+    Some(padded)
+}
+
+fn align_into(slot: &HostSlot, entry: &ModEntry, index: usize) -> Result<Vec<u8>, AlignError> {
+    let payload = entry
+        .payload()
+        .ok_or(AlignError::UnsupportedKind(entry.compression as u8))?;
+    let dummy_index = bullet_wad::prop::DUMMY_INDEX_BASE.wrapping_add(
+        u32::try_from(index)
+            .unwrap_or(0)
+            .wrapping_mul(bullet_wad::prop::DUMMY_INDEX_STRIDE),
+    );
+    match slot.spec.kind {
+        CompressionType::Zstd => {
+            let padded = pad_to_slot(&payload, slot.spec.usz, dummy_index).ok_or(
+                AlignError::UncompressedTooLarge {
+                    payload: payload.len(),
+                    usz: slot.spec.usz,
+                },
+            )?;
+            align_zstd_chunk(&padded, slot.spec.csz, slot.spec.usz, slot.spec.checksum)
         }
-        (CompressionType::Raw, CompressionType::Raw) => {
-            align_raw_chunk(&entry.data, slot.spec.csz, slot.spec.checksum)
-        }
-        (other, _) => Err(AlignError::UnsupportedKind(other as u8)),
+        CompressionType::Raw => align_raw_chunk(&payload, slot.spec.csz, slot.spec.checksum),
+        other => Err(AlignError::UnsupportedKind(other as u8)),
     }
 }
 
-pub fn compute(hosts: &HostIndex, entries: Vec<ModEntry>) -> Result<Vec<Placement>, InjectError> {
+pub fn compute(hosts: &HostIndex, entries: &[ModEntry]) -> Result<PlanOutcome, InjectError> {
     let mut by_hash: std::collections::HashMap<u64, Vec<&HostSlot>> =
         std::collections::HashMap::new();
     for slots in hosts.values() {
@@ -48,14 +94,11 @@ pub fn compute(hosts: &HostIndex, entries: Vec<ModEntry>) -> Result<Vec<Placemen
         candidates.sort_by_key(|s| (s.shared, std::cmp::Reverse(s.spec.csz)));
     }
 
-    let mut used: HashSet<(PathBuf, u64)> = HashSet::new();
-    let mut placements = Vec::with_capacity(entries.len());
+    let mut out = PlanOutcome::default();
+    let empty: Vec<&HostSlot> = Vec::new();
 
-    for entry in &entries {
-        let Some(candidates) = by_hash.get(&entry.hash) else {
-            warn!(path = %entry.path, "No own slot for mod entry; skipped (needs borrow + hash dictionary)");
-            continue;
-        };
+    for (index, entry) in entries.iter().enumerate() {
+        let candidates = by_hash.get(&entry.hash).unwrap_or(&empty);
         let mut placed = false;
         let mut satisfied = false;
         for slot in candidates {
@@ -69,12 +112,12 @@ pub fn compute(hosts: &HostIndex, entries: Vec<ModEntry>) -> Result<Vec<Placemen
                 break;
             }
             let key = (slot.wad_path.clone(), slot.data_offset);
-            if used.contains(&key) {
+            if out.used.contains(&key) {
                 continue;
             }
-            match align_into(slot, entry) {
+            match align_into(slot, entry, index) {
                 Ok(chunk) => {
-                    used.insert(key);
+                    out.used.insert(key);
                     debug!(
                         path = %entry.path,
                         wad = %slot.wad_path.display(),
@@ -82,7 +125,7 @@ pub fn compute(hosts: &HostIndex, entries: Vec<ModEntry>) -> Result<Vec<Placemen
                         csz = slot.spec.csz,
                         "Mod entry placed in its own slot"
                     );
-                    placements.push(Placement {
+                    out.placements.push(Placement {
                         wad_path: slot.wad_path.clone(),
                         data_offset: slot.data_offset,
                         checksum: slot.spec.checksum,
@@ -96,16 +139,22 @@ pub fn compute(hosts: &HostIndex, entries: Vec<ModEntry>) -> Result<Vec<Placemen
                 }
             }
         }
-        if !placed && !satisfied {
-            warn!(
-                path = %entry.path,
+        if satisfied {
+            out.satisfied += 1;
+            continue;
+        }
+        if !placed {
+            debug!(
+                hash = format!("{:016x}", entry.hash),
                 bytes = entry.data.len(),
-                "Mod entry does not fit its own slot; skipped this session (borrow not available)"
+                own_slots = candidates.len(),
+                "Mod entry offered to the borrow pool"
             );
+            out.overflow.push(index);
         }
     }
 
-    Ok(placements)
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -142,20 +191,60 @@ mod tests {
         let entry = ModEntry {
             path: "x.bin".to_string(),
             hash: 0x42,
+            game_wad: None,
             data: vec![1, 2, 3],
             compression: CompressionType::Zstd,
             uncompressed_size: 3,
             checksum,
         };
-        let placements = compute(&hosts, vec![entry]).expect("compute");
+        let outcome = compute(&hosts, &[entry]).expect("compute");
         assert!(
-            placements.is_empty(),
+            outcome.placements.is_empty(),
             "an entry identical to the game file emits no placement"
         );
+        assert!(
+            outcome.overflow.is_empty(),
+            "an identical entry is never offered to the borrow pool"
+        );
+        assert_eq!(outcome.satisfied, 1);
     }
 
     #[test]
-    fn smaller_compressed_chunk_is_hosted_own_slot_without_recompression() {
+    fn an_entry_without_its_own_slot_becomes_overflow() {
+        let hosts = index(slot(0x1, 8192, 0, CompressionType::Zstd));
+        let entry = ModEntry {
+            path: "new.dds".to_string(),
+            hash: 0xFEED,
+            game_wad: None,
+            data: vec![1, 2, 3],
+            compression: CompressionType::Zstd,
+            uncompressed_size: 3,
+            checksum: 7,
+        };
+        let outcome = compute(&hosts, &[entry]).expect("compute");
+        assert!(outcome.placements.is_empty());
+        assert_eq!(outcome.overflow.len(), 1);
+    }
+
+    #[test]
+    fn an_entry_too_large_for_its_own_slot_becomes_overflow() {
+        let hosts = index(slot(0x9, 512, 0x1234, CompressionType::Zstd));
+        let entry = ModEntry {
+            path: "big.dds".to_string(),
+            hash: 0x9,
+            game_wad: None,
+            data: vec![0x7Au8; 400_000],
+            compression: CompressionType::Zstd,
+            uncompressed_size: 400_000,
+            checksum: 0xFFFF,
+        };
+        let outcome = compute(&hosts, &[entry]).expect("compute");
+        assert!(outcome.placements.is_empty());
+        assert_eq!(outcome.overflow.len(), 1, "it must reach the borrow pool");
+    }
+
+    #[test]
+    fn an_own_slot_chunk_decompresses_to_the_slot_size_exactly() {
         let payload: Vec<u8> = (0..4000u32)
             .map(|i| (i.wrapping_mul(2654435761) >> 24) as u8)
             .collect();
@@ -166,28 +255,35 @@ mod tests {
         let entry = ModEntry {
             path: "mod.bin".to_string(),
             hash: 0x7,
+            game_wad: None,
             data: compressed.clone(),
             compression: CompressionType::Zstd,
             uncompressed_size: payload.len(),
             checksum: xxh3_64(&compressed),
         };
-        let placements = compute(&hosts, vec![entry]).expect("compute");
+        let outcome = compute(&hosts, &[entry]).expect("compute");
         assert_eq!(
-            placements.len(),
+            outcome.placements.len(),
             1,
             "smaller compressed chunk must be hosted"
         );
-        let placement = &placements[0];
+        let placement = &outcome.placements[0];
         assert_eq!(placement.chunk.len(), csz, "chunk fills the slot exactly");
         assert_eq!(
             xxh3_64(&placement.chunk),
             slot_checksum,
             "aligned chunk keeps the slot checksum"
         );
+        let decoded = zstd::decode_all(&placement.chunk[..]).expect("decode");
         assert_eq!(
-            &placement.chunk[..compressed.len()],
-            &compressed[..],
-            "original compressed bytes stay at the front (no recompression)"
+            decoded.len(),
+            csz,
+            "the table of contents declares this size and is never rewritten"
+        );
+        assert_eq!(
+            &decoded[..payload.len()],
+            &payload[..],
+            "the mod payload stays at the front, the rest is padding"
         );
     }
 }

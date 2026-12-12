@@ -238,7 +238,7 @@ pub fn slots_from_wad(wad: &WadFile) -> Vec<GameSlot> {
             shared: offset_counts.get(&e.offset).copied().unwrap_or(0) > 1,
         })
         .collect();
-    slots.sort_by(|a, b| b.spec.budget().cmp(&a.spec.budget()));
+    slots.sort_by_key(|s| std::cmp::Reverse(s.spec.budget()));
     slots
 }
 

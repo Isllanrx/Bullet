@@ -261,6 +261,15 @@ impl InjectionPipeline {
                     return Err(e);
                 }
             }
+        } else if self.config.provider_kind == crate::provider::ProviderKind::OnDisk {
+            info!(
+                "On-disk provider patches the game WADs in place; no overlay WAD is built or written"
+            );
+            OverlayBuild {
+                wad_files: 0,
+                bytes: 0,
+                elapsed: Duration::ZERO,
+            }
         } else {
             match self.build_overlay(mods, self.config.build_timeout).await {
                 Ok(build) => build,

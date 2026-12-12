@@ -1,5 +1,6 @@
 mod chunk;
 mod constructions;
+mod frame;
 mod xxh3;
 
 #[cfg(test)]
@@ -13,6 +14,7 @@ pub use constructions::{
     Construction, SolveError, choose_construction, prefix_budget, solve_xxh3_64_at_block,
     solve_xxh3_64_suffix,
 };
+pub use frame::{holds_patch, zstd_frame_end};
 
 pub(crate) const SECRET: &[u8; 192] = &[
     0xB8, 0xFE, 0x6C, 0x39, 0x23, 0xA4, 0x4B, 0xBE, 0x7C, 0x01, 0x81, 0x2C, 0xF7, 0x21, 0xAD, 0x1C,
