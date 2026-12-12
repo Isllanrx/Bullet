@@ -104,6 +104,9 @@ mod tests {
             path: "data/new.tex".to_string(),
             hash: 0xABCD,
             data: vec![3u8; 2048],
+            compression: CompressionType::Zstd,
+            uncompressed_size: 2048,
+            checksum: 0,
         }];
         let outcome = host_overflow(&mut pool, &entries);
         assert_eq!(outcome.placements.len(), 1);
@@ -121,6 +124,9 @@ mod tests {
             path: "data/new.tex".to_string(),
             hash: 0xABCD,
             data: vec![3u8; 1_000_000],
+            compression: CompressionType::Zstd,
+            uncompressed_size: 1_000_000,
+            checksum: 0,
         }];
         let outcome = host_overflow(&mut pool, &entries);
         assert!(outcome.placements.is_empty());

@@ -122,6 +122,41 @@ pub fn align_zstd_chunk(
 }
 
 #[must_use = "the aligned chunk must be written into the slot"]
+pub fn align_zstd_compressed(
+    compressed: &[u8],
+    csz: usize,
+    checksum: u64,
+) -> Result<Vec<u8>, AlignError> {
+    let budget = prefix_budget(csz);
+    if compressed.len() + SKIPPABLE_HEADER > budget {
+        return Err(AlignError::PayloadTooLarge {
+            compressed: compressed.len() + SKIPPABLE_HEADER,
+            budget,
+            csz,
+        });
+    }
+    let mut prefix = compressed.to_vec();
+    let skip_len = csz - prefix.len() - SKIPPABLE_HEADER;
+    prefix.extend_from_slice(&SKIP_MAGIC.to_le_bytes());
+    prefix.extend_from_slice(&(skip_len as u32).to_le_bytes());
+    let filler = vec![0u8; csz - prefix.len()];
+
+    let aligned =
+        solve_xxh3_64_suffix(&prefix, csz, checksum, &filler).map_err(AlignError::Solve)?;
+    let got = xxh3_64(&aligned);
+    if got != checksum {
+        return Err(AlignError::HashMismatch {
+            got,
+            want: checksum,
+        });
+    }
+    if &aligned[..compressed.len()] != compressed {
+        return Err(AlignError::DecodeMismatch);
+    }
+    Ok(aligned)
+}
+
+#[must_use = "the aligned chunk must be written into the slot"]
 pub fn align_raw_chunk(data: &[u8], csz: usize, checksum: u64) -> Result<Vec<u8>, AlignError> {
     if data.len() + RAW_HEADROOM > csz {
         return Err(AlignError::RawTooLarge {

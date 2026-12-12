@@ -1,6 +1,6 @@
 use super::{
-    AlignError, Construction, align_raw_chunk, align_zstd_chunk, choose_construction,
-    solve_xxh3_64_at_block, solve_xxh3_64_suffix,
+    AlignError, Construction, align_raw_chunk, align_zstd_chunk, align_zstd_compressed,
+    choose_construction, solve_xxh3_64_at_block, solve_xxh3_64_suffix,
 };
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -166,6 +166,35 @@ fn raw_chunk_rejects_data_without_headroom() {
     ));
 }
 
+#[test]
+fn zstd_compressed_hosts_a_smaller_chunk_without_recompressing() {
+    let compressed = zstd::bulk::compress(&deterministic(4000, 0x6161), 3).expect("zstd");
+    let csz = 8192usize;
+    assert!(compressed.len() + super::SKIPPABLE_HEADER < csz);
+    let aligned = align_zstd_compressed(&compressed, csz, TARGET).expect("align compressed chunk");
+    assert_eq!(aligned.len(), csz, "chunk must fill the slot exactly");
+    assert_eq!(
+        xxh3_64(&aligned),
+        TARGET,
+        "chunk must keep the slot checksum"
+    );
+    assert_eq!(
+        &aligned[..compressed.len()],
+        &compressed[..],
+        "the original compressed bytes stay at the front, untouched"
+    );
+}
+
+#[test]
+fn zstd_compressed_rejects_a_chunk_that_cannot_fit() {
+    let csz = 8192usize;
+    let compressed = deterministic(csz, 0x1234);
+    assert!(matches!(
+        align_zstd_compressed(&compressed, csz, TARGET),
+        Err(AlignError::PayloadTooLarge { .. })
+    ));
+}
+
 fn build_wad(entries: &[(u64, u8, Vec<u8>, u64)]) -> Vec<u8> {
     use crate::WadWriter;
     use crate::WriterEntry;
@@ -202,7 +231,7 @@ fn open_temp_wad(bytes: &[u8]) -> crate::WadFile {
     let path = std::env::temp_dir().join(name);
     std::fs::write(&path, bytes).expect("write temp WAD");
     let wad = crate::WadFile::open(&path).expect("open temp WAD");
-    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&path); // ignore-ok: test temp cleanup, failure is harmless
     wad
 }
 

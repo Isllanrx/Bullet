@@ -85,28 +85,21 @@ fn collect_overlay_entries(
     for path in wads {
         let wad = bullet_wad::WadFile::open(&path)
             .map_err(|e| InjectError::Overlay(format!("open {}: {e}", path.display())))?;
-        let hashes: Vec<u64> = wad.entries().map(|(h, _)| h).collect();
-        for path_hash in hashes {
-            let data = wad
-                .read(path_hash)
-                .map_err(|e| {
-                    InjectError::Overlay(format!(
-                        "read {:016x} from {}: {e}",
-                        path_hash,
-                        path.display()
-                    ))
-                })?
-                .ok_or_else(|| {
-                    InjectError::Overlay(format!(
-                        "entry {:016x} missing in {}",
-                        path_hash,
-                        path.display()
-                    ))
-                })?;
+        for entry in wad.toc() {
+            let data = wad.read_raw(entry).map_err(|e| {
+                InjectError::Overlay(format!(
+                    "read {:016x} from {}: {e}",
+                    entry.path_hash,
+                    path.display()
+                ))
+            })?;
             entries.push(wadalign::WadAlignInput {
                 path: String::new(),
                 data,
-                path_hash: Some(path_hash),
+                path_hash: Some(entry.path_hash),
+                compression: entry.compression,
+                uncompressed_size: entry.uncompressed_size,
+                checksum: entry.checksum,
             });
         }
     }

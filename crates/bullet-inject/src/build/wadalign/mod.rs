@@ -17,6 +17,9 @@ pub struct WadAlignInput {
     pub path: String,
     pub data: Vec<u8>,
     pub path_hash: Option<u64>,
+    pub compression: bullet_wad::wad::CompressionType,
+    pub uncompressed_size: usize,
+    pub checksum: u64,
 }
 
 pub fn build_patch(
@@ -37,6 +40,9 @@ pub fn build_patch(
             hash: e.path_hash.unwrap_or_else(|| wad_path_hash(&e.path)),
             path: e.path.clone(),
             data: e.data.clone(),
+            compression: e.compression,
+            uncompressed_size: e.uncompressed_size,
+            checksum: e.checksum,
         })
         .collect();
     let placements = plan::compute(&hosts, mod_entries)?;
@@ -90,6 +96,9 @@ mod tests {
             path: path.into(),
             data: data.to_vec(),
             path_hash: None,
+            compression: bullet_wad::wad::CompressionType::Zstd,
+            uncompressed_size: data.len(),
+            checksum: 0,
         }
     }
 
@@ -98,6 +107,9 @@ mod tests {
             path: String::new(),
             data: data.to_vec(),
             path_hash: Some(hash),
+            compression: bullet_wad::wad::CompressionType::Zstd,
+            uncompressed_size: data.len(),
+            checksum: 0,
         }
     }
 

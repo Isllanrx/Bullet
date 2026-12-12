@@ -7,7 +7,7 @@ mod tests;
 
 pub use chunk::{
     AlignError, GameSlot, SKIP_MAGIC, SKIPPABLE_HEADER, SlotSpec, align_raw_chunk,
-    align_zstd_chunk, slots_from_wad,
+    align_zstd_chunk, align_zstd_compressed, slots_from_wad,
 };
 pub use constructions::{
     Construction, SolveError, choose_construction, prefix_budget, solve_xxh3_64_at_block,

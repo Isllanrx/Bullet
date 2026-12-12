@@ -386,13 +386,13 @@ mod tests {
                 "original restored"
             );
         }
-        let _ = std::fs::remove_file(&wad_path);
+        let _ = std::fs::remove_file(&wad_path); // ignore-ok: test temp cleanup, failure is harmless
     }
 
     #[test]
     fn scan_unrestored_no_state_file_returns_empty() {
         if let Some(p) = applied_json_path() {
-            let _ = std::fs::remove_file(p);
+            let _ = std::fs::remove_file(p); // ignore-ok: test temp cleanup, failure is harmless
         }
         assert!(scan_unrestored(std::path::Path::new("/nonexistent")).is_empty());
     }
