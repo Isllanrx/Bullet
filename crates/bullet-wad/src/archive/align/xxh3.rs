@@ -51,11 +51,11 @@ pub fn acc_512(acc: &mut [u64; 8], data: &[u8], sec: &[u8], start_lane: usize) {
 }
 
 pub fn scramble(acc: &mut [u64; 8], sec: &[u8]) {
-    for i in 0..8 {
+    for (i, lane) in acc.iter_mut().enumerate() {
         let sk = le64(sec, i * 8);
-        acc[i] ^= acc[i] >> 47;
-        acc[i] ^= sk;
-        acc[i] = acc[i].wrapping_mul(PRIME32_1);
+        *lane ^= *lane >> 47;
+        *lane ^= sk;
+        *lane = lane.wrapping_mul(PRIME32_1);
     }
 }
 

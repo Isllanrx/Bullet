@@ -115,7 +115,7 @@ pub fn prefix_budget(csz: usize) -> usize {
     if tail_plan(csz, last_start, 1).is_some() {
         let (mut lo, mut hi) = (1usize, csz);
         while lo < hi {
-            let mid = (lo + hi + 1) / 2;
+            let mid = (lo + hi).div_ceil(2);
             if tail_plan(csz, last_start, mid).is_some() {
                 lo = mid;
             } else {

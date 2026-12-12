@@ -26,6 +26,39 @@ pub struct WadScan {
     pub paths: HashMap<u64, String>,
 }
 
+fn absorb(scan: &mut WadScan, path_hash: u64, data: &[u8]) {
+    if data.len() > MAX_SCANNED_BIN || !(data.starts_with(b"PROP") || data.starts_with(b"PTCH")) {
+        return;
+    }
+    let Ok((files, strings)) = prop_file_references(data) else {
+        return;
+    };
+    let forward = scan.forward.entry(path_hash).or_default();
+    for referenced in &files {
+        forward.push(*referenced);
+    }
+    for text in &strings {
+        forward.push(wad_path_hash(&String::from_utf8_lossy(text)));
+    }
+    for referenced in files {
+        push_unique(&mut scan.refs, referenced, path_hash);
+    }
+    for text in strings {
+        let value = String::from_utf8_lossy(&text);
+        let hash = wad_path_hash(&value);
+        push_unique(&mut scan.refs, hash, path_hash);
+        scan.paths.entry(hash).or_insert_with(|| value.into_owned());
+    }
+}
+
+pub fn scan_decoded(entries: &[(u64, Vec<u8>)]) -> WadScan {
+    let mut scan = WadScan::default();
+    for (path_hash, data) in entries {
+        absorb(&mut scan, *path_hash, data);
+    }
+    scan
+}
+
 pub fn scan_wad(wad: &WadFile) -> WadScan {
     let mut scan = WadScan::default();
     let hashes: Vec<u64> = wad.entries().map(|(hash, _)| hash).collect();
@@ -46,34 +79,63 @@ pub fn scan_wad(wad: &WadFile) -> WadScan {
             Ok(Some(data)) => data,
             _ => continue,
         };
-        if !(data.starts_with(b"PROP") || data.starts_with(b"PTCH")) {
-            continue;
-        }
-        let Ok((files, strings)) = prop_file_references(&data) else {
-            continue;
-        };
-        let forward = scan.forward.entry(path_hash).or_default();
-        for referenced in &files {
-            forward.push(*referenced);
-        }
-        for text in &strings {
-            forward.push(wad_path_hash(&String::from_utf8_lossy(text)));
-        }
-        for referenced in files {
-            push_unique(&mut scan.refs, referenced, path_hash);
-        }
-        for text in strings {
-            let value = String::from_utf8_lossy(&text);
-            let hash = wad_path_hash(&value);
-            push_unique(&mut scan.refs, hash, path_hash);
-            scan.paths.entry(hash).or_insert_with(|| value.into_owned());
-        }
+        absorb(&mut scan, path_hash, &data);
     }
     scan
 }
 
 pub fn index_wad(wad: &WadFile) -> BinRefIndex {
     scan_wad(wad).refs
+}
+
+const MAX_SCANNED_WAD: u64 = 512 * 1024 * 1024;
+
+pub fn scan_wads(wads: &[std::path::PathBuf]) -> WadScan {
+    let mut merged = WadScan::default();
+    let mut skipped = 0usize;
+    for path in wads {
+        match std::fs::metadata(path) {
+            Ok(meta) if meta.len() > MAX_SCANNED_WAD => {
+                skipped += 1;
+                continue;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::debug!(wad = %path.display(), error = %e, "WAD not readable for the path index");
+                continue;
+            }
+        }
+        let Ok(wad) = WadFile::open(path) else {
+            continue;
+        };
+        let scan = scan_wad(&wad);
+        for (hash, bins) in scan.refs {
+            let known = merged.refs.entry(hash).or_default();
+            for bin in bins {
+                if !known.contains(&bin) {
+                    known.push(bin);
+                }
+            }
+        }
+        merged.forward.extend(scan.forward);
+        for (hash, text) in scan.paths {
+            merged.paths.entry(hash).or_insert(text);
+        }
+    }
+    if skipped > 0 {
+        tracing::warn!(
+            wads = skipped,
+            limit = MAX_SCANNED_WAD,
+            "WADs too large to search for the paths their BINs name; their entries keep no known path"
+        );
+    }
+    tracing::debug!(
+        wads = wads.len(),
+        named = merged.paths.len(),
+        referenced = merged.refs.len(),
+        "Game WADs searched for the paths their BINs name"
+    );
+    merged
 }
 
 fn push_unique(index: &mut BinRefIndex, referenced: u64, bin: u64) {
