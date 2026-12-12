@@ -36,8 +36,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::bad tag $TAG"; exit 1; }
-          [[ "$(gh release view "$TAG" --repo "$REPO" --json isPrerelease --jq .isPrerelease)" == true ]] \
-            || { echo "::error::$TAG is not a pre-release"; exit 1; }
+          gh release view "$TAG" --repo "$REPO" --json tagName --jq .tagName > /dev/null \
+            || { echo "::error::$TAG is not a release in $REPO"; exit 1; }
           mkdir assets && cd assets
           gh release download "$TAG" --repo "$REPO"
           sha256sum -c SHA256SUMS

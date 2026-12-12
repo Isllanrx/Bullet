@@ -263,19 +263,50 @@ jobs:
             dist/installer/SHA256SUMS.sig
 
   publish:
-    name: Publish pre-release
+    name: Publish release
     needs: [plan, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      attestations: read
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: out
           merge-multiple: true
 
-      - name: Create pre-release
+      - name: Verify provenance and checksums before anyone can download them
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          for exe in *.exe; do
+            gh attestation verify "$exe" --repo "$REPO" \
+              --signer-workflow "$REPO/.github/workflows/release.yml"
+          done
+
+      - name: Verify the checksum signature
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ -f SHA256SUMS.sig ]] || { echo "::error::this build has no SHA256SUMS.sig"; exit 1; }
+          key=$(gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/crates/bullet-app/src/updates/self_update/mod.rs?ref=$SHA" \
+            | sed -n '/^const RELEASE_PUBLIC_KEY/,/^];/p' | grep -oE '0x[0-9a-f]{2}' | sed 's/^0x//' | tr -d '\n')
+          [[ ${#key} -eq 64 ]] || { echo "::error::release public key not found at $SHA"; exit 1; }
+          printf '302a300506032b6570032100%s' "$key" | xxd -r -p > release.pub.der
+          tr -d '[:space:]' < SHA256SUMS.sig | xxd -r -p > SHA256SUMS.sig.bin
+          openssl pkeyutl -verify -pubin -inkey release.pub.der -keyform DER -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig.bin
+          rm -f release.pub.der SHA256SUMS.sig.bin
+
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -283,4 +314,20 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           gh release create "$TAG" out/*.exe out/*.sigstore.json out/SHA256SUMS* \
-            --target "$SHA" --prerelease --generate-notes --title "Bullet $TAG"
+            --target "$SHA" --latest --generate-notes --title "Bullet $TAG"
+
+      - name: Notify Discord
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISCORD_WEBHOOK" ]; then
+            echo "Secret DISCORD_RELEASE_WEBHOOK is not set; skipping the announcement"
+            exit 0
+          fi
+          url="https://github.com/$GH_REPO/releases/tag/$TAG"
+          jq -n --arg c "**Bullet $TAG** is out: $url" '{content: $c}' > payload.json
+          curl -sS -X POST -H "Content-Type: application/json" --data @payload.json "$DISCORD_WEBHOOK"
