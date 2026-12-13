@@ -23,7 +23,7 @@ fn sounds_of(clip: &Value) -> Vec<String> {
 }
 
 #[test]
-fn ctrl5_plays_the_forms_own_transformation_and_switches_the_skins_sounds_to_that_form() {
+fn ctrl5_plays_the_forms_own_transformation_and_keeps_the_bank_the_game_ships() {
     let (mods_dir, folder) = elemental_build("transition_sound");
     let root = mods_dir.join(&folder).join("WAD").join("Zed.wad.client");
 
@@ -46,21 +46,15 @@ fn ctrl5_plays_the_forms_own_transformation_and_switches_the_skins_sounds_to_tha
         entering_storm.contains(&"Play_sfx_Zed_Transform_Storm_buffactivate".to_owned()),
         "the storm form plays its own transformation: {entering_storm:?}"
     );
-    assert!(entering_storm.contains(&"Bullet_Form1_Sound".to_owned()));
-    assert!(sounds_of(clip(state_key(0))).contains(&"Bullet_Form0_Sound".to_owned()));
+    // 合成 bank 没有任何余量：加 form 开关必然超过它自己的 usz，而 donor 池里没有 .bnk 槽，
+    // 塞进贴图槽就成了「无事件」的静音 bank。装不回去时保留官方 bank，不额外挂事件，
+    // 也不往动画图里塞对不上的开关 clip。
+    assert!(!entering_storm.contains(&"Bullet_Form1_Sound".to_owned()));
 
-    let bank = std::fs::read(root.join(BANK.to_ascii_lowercase())).expect("bank");
-    let objects = crate::sound_bank::parse(&bank)
-        .expect("bank")
-        .objects()
-        .expect("objects");
-    for form in 0..2 {
-        let id = crate::sound_bank::wwise_id(&format!("Bullet_Form{form}_Sound"));
-        assert!(
-            objects.iter().any(|o| o.kind == 4 && o.id == id),
-            "form {form} event"
-        );
-    }
+    assert!(
+        !root.join(BANK.to_ascii_lowercase()).exists(),
+        "the bank is not copied when the form switches would not fit it"
+    );
 
     let skin0 = generated_skin0(&mods_dir, &folder, "zed").expect("skin0");
     let skin = skin0
@@ -77,5 +71,8 @@ fn ctrl5_plays_the_forms_own_transformation_and_switches_the_skins_sounds_to_tha
         .and_then(|unit| tree::field(unit, h("events")))
         .and_then(Value::items)
         .map_or(0, <[Value]>::len);
-    assert_eq!(listed, 3, "the bank's own event plus one per form");
+    assert_eq!(
+        listed, 1,
+        "the bank keeps only the event the game ships; no form switch is added"
+    );
 }

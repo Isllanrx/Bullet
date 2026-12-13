@@ -225,13 +225,9 @@ pub(crate) fn rebase_slot0_identity(
             };
             let skin_key = skin_path.to_ascii_lowercase();
             let Some(base_path) = base_path_opt else {
-                if !shipped.contains_key(&skin_key)
-                    && wad.contains(wad_path_hash(&skin_key))
-                    && let Some(bytes) = read_source_asset(wad, wad_root, &skin_path)?
-                {
-                    write_rebuilt_asset(wad_root, &skin_path, &skin_path, bytes)?;
-                    shipped.insert(skin_key.clone(), skin_key);
-                }
+                // 官方 base 皮肤没有这个字段可以指向：保留 Skin<N> 原路径引用。
+                // 官方 WAD 的原槽本来就有这份资源，再往同一路径写一份副本只会多出一条 payload，
+                // 白白占用 donor 槽，对画面没有任何收益。
                 continue;
             };
             let base_key = base_path.to_ascii_lowercase();
@@ -256,6 +252,12 @@ pub(crate) fn rebase_slot0_identity(
                 shipped.insert(base_key, skin_key);
                 continue;
             }
+            // 官方 Skin<N> 原槽里已经有这份模型：直接引用原路径，不复制、不占 donor 槽。
+            // 复制会把几百 KB 到几 MB 的 skn 塞进只有几百 KB 的 base 槽，装不下就去借
+            // TFT 贴图槽并补零填满，skn 尾部的索引被零覆盖，模型必然损坏。
+            if wad.contains(wad_path_hash(&skin_key)) {
+                continue;
+            }
             if let Some(bytes) = read_source_asset(wad, wad_root, &skin_path)? {
                 write_rebuilt_asset(wad_root, &skin_path, base_path, bytes)?;
                 shipped.insert(base_key, skin_key);
@@ -276,6 +278,19 @@ pub(crate) fn rebase_slot0_identity(
         }
     }
 
+    // 皮肤自己的动画图还指向 Skin<N>（不是 base 的图）时，它的事件名、bank、图三方本来就一致，
+    // 音频不该被 base 化：改名只会让 bank 里多出 alias、体积涨过原槽装不进，事件反而对不上。
+    let graph_is_base = tree::field(&fields, h("skinAnimationProperties"))
+        .and_then(Value::fields)
+        .and_then(|props| tree::field(props, h("animationGraphData")))
+        .and_then(Value::as_u32)
+        .is_some_and(|graph| {
+            graph
+                == bullet_wad::hash::prop_key_hash(&format!(
+                    "Characters/{character}/Animations/Skin0"
+                ))
+        });
+
     if audio::rebase_skin_audio(
         wad,
         character,
@@ -283,6 +298,7 @@ pub(crate) fn rebase_slot0_identity(
         base.tag_event_list.as_deref(),
         wad_root,
         shipped,
+        graph_is_base,
     )? {
         changed = true;
     }

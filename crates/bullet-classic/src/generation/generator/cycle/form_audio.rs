@@ -29,11 +29,26 @@ impl StandardChampion {
                 .read(wad_path_hash(&path.to_ascii_lowercase()))
                 .map_err(ClassicError::from)
                 .and_then(|bank| match bank {
-                    Some(bank) => crate::form_sound::add_form_switches(&bank, forms),
+                    Some(bank) => crate::form_sound::add_form_switches(&bank, forms)
+                        .map(|sounds| sounds.map(|sounds| (bank.len(), sounds))),
                     None => Ok(None),
                 });
             match added {
-                Ok(Some(sounds)) => return Some((path, sounds)),
+                Ok(Some((slot, sounds))) => {
+                    // 加了 form 开关的 bank 只装得进它自己的槽：比原 bank 大一点就溢出，
+                    // donor 池里没有 .bnk 槽，借到贴图槽反而是「无事件」的静音 bank。
+                    // 这种情况保留官方 bank 原样，绝不把整条音效换成一个装不回去的副本。
+                    if sounds.bank.len() <= slot {
+                        return Some((path, sounds));
+                    }
+                    warn!(
+                        alias = %self.alias,
+                        bank = %path,
+                        grown = sounds.bank.len(),
+                        slot,
+                        "Form sound switches would not fit the shipped bank slot; the bank stays as the game ships it"
+                    );
+                }
                 Ok(None) => {}
                 Err(e) => {
                     warn!(alias = %self.alias, bank = %path, error = %e, "Sound bank left as the game ships it")

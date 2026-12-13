@@ -221,7 +221,8 @@ fn a_redirect_the_skin0_stub_will_point_at_survives_its_own_overflow() {
 }
 
 #[test]
-fn a_redirect_whose_bin_cannot_be_placed_is_dropped_whole() {
+fn a_redirect_survives_even_when_its_bin_cannot_be_placed() {
+    use super::super::pool::UNLOADED_DONOR_PATHS;
     let moved = wad_path_hash("ASSETS/Characters/Ahri/Skins/Skin01/mine.tex");
     let bin_hash = wad_path_hash("ASSETS/Characters/Ahri/Skins/Skin01/skin01.bin");
     let wad = std::path::PathBuf::from("Champions/Ahri.wad.client");
@@ -239,12 +240,18 @@ fn a_redirect_whose_bin_cannot_be_placed_is_dropped_whole() {
     let first = crate::build::wadalign::plan::compute(&hosts, &entries).expect("plan");
 
     let pass = run(&hosts, &mut entries, first).expect("borrow pass");
-    assert_eq!(pass.dropped, 1, "no placed BIN points at the borrowed slot");
-    assert!(
-        pass.borrowed.is_empty(),
-        "a half applied patch is never emitted"
+    // A rewritten BIN points at the borrowed slot even when that BIN itself did not fit,
+    // and writing a slot nothing reaches costs a few bytes. Dropping the redirect instead
+    // is what used to cost a multi-form skin its Ctrl+5 mesh and animation graph.
+    assert_eq!(
+        pass.dropped, 0,
+        "the redirect is kept: an unreferenced slot is harmless, a dropped pointer is not"
     );
-    assert!(pass.redirects.is_empty());
+    assert_eq!(pass.borrowed.len(), 1, "the asset keeps its borrowed slot");
+    assert_eq!(
+        pass.redirects.get(&moved).map(|t| t.path_hash),
+        Some(wad_path_hash(UNLOADED_DONOR_PATHS[0]))
+    );
 }
 
 #[test]

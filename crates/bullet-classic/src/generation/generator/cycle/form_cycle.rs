@@ -100,17 +100,6 @@ impl StandardChampion {
             .into_iter()
             .map(|name| name.to_ascii_lowercase())
             .collect();
-        let mut materials =
-            crate::form_gear::material_plan(&gear_bodies, &swaps, &initially_hidden)?;
-        materials
-            .copies
-            .retain(|copy| mesh_parts.contains(&copy.source.to_ascii_lowercase()));
-        let swaps = crate::form_gear::with_copies(&swaps, &materials.copies);
-        let copies: Vec<(String, String)> = materials
-            .copies
-            .iter()
-            .map(|c| (c.source.clone(), c.name.clone()))
-            .collect();
         let parsed = parse_prop_file(source).map_err(bin_error)?;
         let animations = self.animations(&parsed.links)?;
         let Some(super::form_steps::Markers {
@@ -120,6 +109,40 @@ impl StandardChampion {
         else {
             return Ok(None);
         };
+        let mut materials =
+            crate::form_gear::material_plan(&gear_bodies, &swaps, &initially_hidden)?;
+        materials
+            .copies
+            .retain(|copy| mesh_parts.contains(&copy.source.to_ascii_lowercase()));
+        // add_parts 会把每个 per-form 材质副本的 index buffer 再抄一份，模型因此比官方 Skin<N>
+        // 原槽大几十到几千字节。原槽就那么大，涨出去只能借 donor（池里 2 MB 以上的槽只有一条，
+        // 且常被前面的大条目先拿走），Ctrl+5 整条失效。形态切换比每形态独立材质更值钱：
+        // 装不下就放弃副本，只保留隐藏/显示那一套。
+        if !materials.copies.is_empty() {
+            let planned: Vec<(String, String)> = materials
+                .copies
+                .iter()
+                .map(|c| (c.source.clone(), c.name.clone()))
+                .collect();
+            if let Some(bytes) = crate::form_marker::add_parts(&skn, &names, &planned)
+                && bytes.len() > skn.len()
+            {
+                warn!(
+                    alias = %self.alias,
+                    needed = bytes.len(),
+                    slot = skn.len(),
+                    copies = planned.len(),
+                    "Ctrl+5 keeps the forms but not their own materials: the copied parts would not fit the shipped mesh slot"
+                );
+                materials.copies.clear();
+            }
+        }
+        let swaps = crate::form_gear::with_copies(&swaps, &materials.copies);
+        let copies: Vec<(String, String)> = materials
+            .copies
+            .iter()
+            .map(|c| (c.source.clone(), c.name.clone()))
+            .collect();
         let mesh = if names.is_empty() && copies.is_empty() {
             Some(skn)
         } else {

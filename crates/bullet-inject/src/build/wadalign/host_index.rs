@@ -16,6 +16,13 @@ pub struct HostSlot {
 
 pub type HostIndex = HashMap<String, Vec<HostSlot>>;
 const GLOBAL_WAD: &str = "Global.wad.client";
+/// UI 随界面一起挂载，里面各语言字体是中文客户端永远不打开的大块空闲槽。
+/// Bootstrap 不能借：客户端启动就读它，写进去的网格会被当字体解析，客户端起不来。
+const UI_WAD: &str = "UI.wad.client";
+/// Bootstrap 只参与**扫描**（找 UI 字体在其他 WAD 里的同名 twins），不进 donor 池：
+/// 它随启动挂载，单独写入会让客户端起不来；双写同一份字节才是一致状态。
+/// （Bocchi 的 `_FONT_WADS` 就是 UI + Bootstrap，`_write_twins` 两份都写。）
+const BOOTSTRAP_WAD: &str = "Bootstrap.windows.wad.client";
 
 pub fn scan_wad(wad_path: &Path) -> Result<Vec<HostSlot>, InjectError> {
     let wad = match WadFile::open_toc_only(wad_path) {
@@ -41,6 +48,8 @@ pub fn scan_wad(wad_path: &Path) -> Result<Vec<HostSlot>, InjectError> {
 
 fn lends_slots(name: &str) -> bool {
     name == bullet_wad::hash::mount_name(GLOBAL_WAD)
+        || name == bullet_wad::hash::mount_name(UI_WAD)
+        || name == bullet_wad::hash::mount_name(BOOTSTRAP_WAD)
 }
 
 pub fn build(game_dir: &Path) -> Result<HostIndex, InjectError> {
