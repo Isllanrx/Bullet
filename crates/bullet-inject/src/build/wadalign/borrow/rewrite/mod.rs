@@ -1,3 +1,4 @@
+mod hosted;
 mod pass;
 
 pub use pass::{BorrowPass, run};
@@ -87,7 +88,7 @@ pub fn repoint_mod_bins(
         for hash in by_string {
             let replaceable = original_paths
                 .get(&hash)
-                .is_some_and(|path| strings.contains_key(path.as_bytes()));
+                .is_some_and(|path| strings.contains_key(path.to_ascii_lowercase().as_bytes()));
             if replaceable {
                 named.push(hash);
             } else {

@@ -184,18 +184,22 @@ fn file_remap_works_for_a_donor_whose_path_text_is_unknown() {
 }
 
 #[test]
-fn string_remap_only_takes_a_donor_path_of_the_same_length() {
+fn string_remap_takes_a_donor_path_of_any_length_keyed_in_lower_case() {
     let mut redirects = Redirects::new();
     redirects.insert(0x11u64, target("data/host.tex"));
     redirects.insert(0x22u64, target("data/much_longer_host.tex"));
     let mut original = HashMap::new();
     original.insert(0x11u64, "data/mine.tex".to_string());
-    original.insert(0x22u64, "data/mine2.tex".to_string());
+    original.insert(0x22u64, "DATA/Mine2.tex".to_string());
     let remap = string_remap(&redirects, &original);
-    assert_eq!(remap.len(), 1);
+    assert_eq!(remap.len(), 2);
     assert_eq!(
         remap.get(b"data/mine.tex".as_slice()),
         Some(&b"data/host.tex".to_vec())
+    );
+    assert_eq!(
+        remap.get(b"data/mine2.tex".as_slice()),
+        Some(&b"data/much_longer_host.tex".to_vec())
     );
 }
 
