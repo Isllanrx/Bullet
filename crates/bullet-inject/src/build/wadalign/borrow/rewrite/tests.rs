@@ -67,7 +67,7 @@ fn a_bin_that_names_nothing_moved_is_left_alone() {
 }
 
 #[test]
-fn a_string_reference_without_a_same_length_donor_is_unreachable() {
+fn a_string_reference_follows_a_donor_of_any_length_and_needs_its_path() {
     let text = "data/mine.tex";
     let mut body = Vec::new();
     body.extend_from_slice(&1u16.to_le_bytes());
@@ -97,8 +97,25 @@ fn a_string_reference_without_a_same_length_donor_is_unreachable() {
     let mut paths = HashMap::new();
     paths.insert(moved, text.to_string());
     let outcome = repoint_mod_bins(&[entry(0xB3, &payload)], &redirects, &paths);
-    assert!(outcome.unreachable.contains(&moved));
-    assert!(!outcome.covered_by.contains_key(&moved));
+    assert!(!outcome.unreachable.contains(&moved));
+    assert_eq!(outcome.covered_by.get(&moved), Some(&vec![0xB3]));
+    let rewritten = outcome.entries[&0xB3].payload().expect("decodes");
+    assert!(
+        rewritten
+            .windows(b"data/a_much_longer_host_path.tex".len())
+            .any(|w| w == b"data/a_much_longer_host_path.tex")
+    );
+
+    redirects.insert(
+        moved,
+        BorrowTarget {
+            path_hash: 0xFEED,
+            path: None,
+        },
+    );
+    let nameless = repoint_mod_bins(&[entry(0xB3, &payload)], &redirects, &paths);
+    assert!(nameless.unreachable.contains(&moved));
+    assert!(!nameless.covered_by.contains_key(&moved));
 }
 
 fn donor_host(bin_hash: u64) -> crate::build::wadalign::host_index::HostIndex {
@@ -238,4 +255,85 @@ fn a_non_bin_entry_is_never_rewritten() {
         &HashMap::new(),
     );
     assert!(outcome.entries.is_empty());
+}
+
+fn noisy_object(class_hash: u32, key_hash: u32, len: usize, seed: u32) -> PropEntry {
+    let mut state = seed;
+    let text: Vec<u8> = (0..len)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            b'a' + (state >> 24) as u8 % 26
+        })
+        .collect();
+    let mut body = Vec::new();
+    body.extend_from_slice(&1u16.to_le_bytes());
+    body.extend_from_slice(&0xDDDD_DDDDu32.to_le_bytes());
+    body.push(16);
+    body.extend_from_slice(&(text.len() as u16).to_le_bytes());
+    body.extend_from_slice(&text);
+    PropEntry {
+        class_hash,
+        key_hash,
+        body,
+    }
+}
+
+#[test]
+fn a_bin_too_large_for_its_slot_links_its_particles_from_a_borrowed_slot() {
+    use super::super::pool::{CandidatePool, UNLOADED_DONOR_PATHS, unloaded_donors};
+    use super::hosted::{BinHoster, VFX_CLASS};
+    use bullet_wad::prop::parse_prop_file;
+
+    let bin_hash = wad_path_hash("ASSETS/Characters/Ahri/Skins/Skin01/skin01.bin");
+    let mut hosts = donor_host(bin_hash);
+    for slot in hosts.get_mut("Champions").expect("own wad") {
+        slot.spec.usz = 4096;
+        slot.spec.csz = 4096;
+    }
+    let file = PropFile {
+        version: 3,
+        links: vec!["DATA/Characters/Ahri/Ahri.bin".to_string()],
+        entries: vec![
+            noisy_object(VFX_CLASS, 0x0000_0A01, 6000, 7),
+            noisy_object(0x1234_5678, 0x0000_0B02, 120, 9),
+        ],
+    };
+    let payload = serialize_prop_file(&file).expect("serialize");
+    let mut bin = entry(bin_hash, &payload);
+    bin.path = "ASSETS/Characters/Ahri/Skins/Skin01/skin01.bin".to_string();
+    bin.game_wad = Some(std::path::PathBuf::from("Champions/Ahri.wad.client"));
+
+    let first =
+        crate::build::wadalign::plan::compute(&hosts, std::slice::from_ref(&bin)).expect("plan");
+    assert_eq!(
+        first.overflow,
+        vec![0],
+        "the whole BIN does not fit its slot"
+    );
+
+    let mut pool = CandidatePool::from_index(&hosts, &HashMap::new(), &unloaded_donors());
+    let hosted = BinHoster::new(&hosts)
+        .host(&mut pool, &bin, &first.used)
+        .expect("the particles move out and the rest fits");
+    assert_eq!(hosted.parts.len(), 1);
+    assert_eq!(
+        hosted.own.wad_path,
+        std::path::PathBuf::from("Champions/Ahri.wad.client")
+    );
+
+    let stub = zstd::stream::decode_all(hosted.own.chunk.as_slice()).expect("own chunk");
+    assert_eq!(stub.len(), 4096, "the stub fills its slot exactly");
+    let stub = parse_prop_file(&stub).expect("stub parses");
+    assert_eq!(stub.links.len(), 1);
+    assert!(stub.links[0].eq_ignore_ascii_case(UNLOADED_DONOR_PATHS[0]));
+    assert!(stub.entries.iter().any(|o| o.key_hash == 0x0000_0B02));
+    assert!(stub.entries.iter().all(|o| o.key_hash != 0x0000_0A01));
+
+    let part = zstd::stream::decode_all(hosted.parts[0].chunk.as_slice()).expect("part chunk");
+    let part = parse_prop_file(&part).expect("part parses");
+    assert_eq!(
+        part.links, file.links,
+        "the first part carries the BIN's own links"
+    );
+    assert!(part.entries.iter().any(|o| o.key_hash == 0x0000_0A01));
 }

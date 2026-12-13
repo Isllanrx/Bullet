@@ -25,8 +25,10 @@
   <a href="https://github.com/Isllanrx/Bullet/issues"><b>Issues</b></a>
 </p>
 
-> [!CAUTION]
-> **Bullet is currently non-functional due to the latest Vanguard Skin update.**
+> [!NOTE]
+> **Bullet is functional again.** Skins are applied by writing them into the game's own archives before the match
+> and restored when the game closes; verified in a live match on 2026-12-12. Some large custom skins may still load
+> with a few of their own assets left out. The Tencent (China) client is not verified yet.
 
 > [!WARNING]
 > **Educational Project & Disclaimer:** Bullet is developed strictly for **educational and research purposes**. It is provided as is, without warranty of any kind. The author takes **no responsibility** for any account penalties, bans, damages, or consequences resulting from using or misusing this software. You use it at your own risk.

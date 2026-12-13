@@ -82,7 +82,7 @@ pub fn host_overflow(pool: &mut CandidatePool, entries: &[&ModEntry]) -> BorrowO
                 .unwrap_or(0)
                 .wrapping_mul(bullet_wad::prop::DUMMY_INDEX_STRIDE),
         );
-        match host_payload(pool, entry, &payload, dummy_index)
+        match host_payload(pool, extension(&entry.path), &payload, dummy_index)
             .or_else(|| host_trimmed_mesh(pool, entry, &payload, dummy_index))
         {
             Some((slot, chunk)) => {
@@ -126,7 +126,7 @@ fn host_trimmed_mesh(
         return None;
     }
     let trimmed = bullet_wad::trim_skn_to_fit(payload, usize::MAX)?;
-    let hosted = host_payload(pool, entry, &trimmed, dummy_index);
+    let hosted = host_payload(pool, extension(&entry.path), &trimmed, dummy_index);
     if hosted.is_some() {
         warn!(
             path = %entry.path,
@@ -138,13 +138,16 @@ fn host_trimmed_mesh(
     hosted
 }
 
-fn host_payload(
+fn extension(path: &str) -> Option<&str> {
+    path.rsplit_once('.').map(|(_, ext)| ext)
+}
+
+pub(super) fn host_payload(
     pool: &mut CandidatePool,
-    entry: &ModEntry,
+    ext: Option<&str>,
     payload: &[u8],
     dummy_index: u32,
 ) -> Option<(BorrowSlot, Vec<u8>)> {
-    let ext = entry.path.rsplit_once('.').map(|(_, ext)| ext);
     let need = HostNeed {
         wad: None,
         payload_len: payload.len(),
@@ -199,10 +202,10 @@ pub fn string_remap(
         .filter_map(|(hash, target)| {
             let old_path = original_paths.get(hash)?;
             let new_path = target.path.as_deref()?;
-            if new_path.len() != old_path.len() {
-                return None;
-            }
-            Some((old_path.as_bytes().to_vec(), new_path.as_bytes().to_vec()))
+            Some((
+                old_path.to_ascii_lowercase().into_bytes(),
+                new_path.as_bytes().to_vec(),
+            ))
         })
         .collect()
 }

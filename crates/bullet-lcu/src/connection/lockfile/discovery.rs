@@ -218,19 +218,36 @@ pub(crate) fn discover_with_seen(
 
     let snapshot = ProcessFinder::running_processes().ok();
     if let Some(processes) = snapshot {
+        let mut ux_seen = 0usize;
+        let mut unreadable = 0usize;
+        let mut without_credentials = 0usize;
         for proc_entry in processes.iter().filter(|p| is_ux_exe_name(&p.name)) {
-            if let Some(cmd) = bullet_platform::process::query_process_cmdline(proc_entry.pid)
-                && let Some(found) = Lockfile::parse_ux_cmdline(&cmd, proc_entry.pid)
-            {
-                debug!(
-                    pid = found.pid,
-                    port = found.port,
-                    token_len = found.auth_token.len(),
-                    "LCU credentials recovered from LeagueClientUx command line"
-                );
-                clear_report();
-                return Ok(found);
-            }
+            ux_seen += 1;
+            let Some(cmd) = bullet_platform::process::query_process_cmdline(proc_entry.pid) else {
+                unreadable += 1;
+                continue;
+            };
+            let Some(found) = Lockfile::parse_ux_cmdline(&cmd, proc_entry.pid) else {
+                without_credentials += 1;
+                continue;
+            };
+            debug!(
+                pid = found.pid,
+                port = found.port,
+                token_len = found.auth_token.len(),
+                "LCU credentials recovered from LeagueClientUx command line"
+            );
+            clear_report();
+            return Ok(found);
+        }
+        if ux_seen > 0 {
+            warn_once!(
+                &format!("cmdline:{ux_seen}:{unreadable}:{without_credentials}"),
+                ux_seen,
+                unreadable,
+                without_credentials,
+                "LeagueClientUx is running but its command line gave no LCU credentials"
+            );
         }
     }
     Err(LcuError::LockfileNotFound)

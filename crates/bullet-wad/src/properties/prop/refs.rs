@@ -192,40 +192,98 @@ pub fn repoint_file_refs(
     files: &std::collections::BTreeMap<u64, u64>,
     strings: &std::collections::BTreeMap<Vec<u8>, Vec<u8>>,
 ) -> Result<Option<Vec<u8>>, WadError> {
-    let wide = tree::hash_widths(body)?;
-    let mut file_offsets = Vec::new();
-    let mut string_spans = Vec::new();
-    repoint_offsets_in_fields(
-        &mut Cursor::new(body, &wide),
-        0,
-        &mut file_offsets,
-        &mut string_spans,
-    )?;
+    let mut fields = tree::parse_fields(body)?;
+    let mut changed = false;
+    for field in &mut fields {
+        match repoint_value(&mut field.value, files, strings)? {
+            Some(hit) => changed |= hit,
+            None => return Ok(None),
+        }
+    }
+    if !changed {
+        return Ok(Some(body.to_vec()));
+    }
+    tree::write_fields(&fields).map(Some)
+}
 
-    let mut out = body.to_vec();
-    for at in file_offsets {
-        let current = u64::from_le_bytes(
-            body.get(at..at + 8)
-                .ok_or_else(|| WadError::InvalidProp(format!("truncated file ref at {at}")))?
-                .try_into()
-                .map_err(|_| WadError::InvalidProp(format!("file ref width at {at}")))?,
-        );
-        if let Some(&target) = files.get(&current) {
-            out[at..at + 8].copy_from_slice(&target.to_le_bytes());
-        }
-    }
-    for (at, len) in string_spans {
-        let text = body
-            .get(at + 2..at + 2 + len)
-            .ok_or_else(|| WadError::InvalidProp(format!("truncated string at {at}")))?;
-        if let Some(replacement) = strings.get(text) {
-            if replacement.len() != len {
-                return Ok(None);
+fn repoint_value(
+    value: &mut tree::Value,
+    files: &std::collections::BTreeMap<u64, u64>,
+    strings: &std::collections::BTreeMap<Vec<u8>, Vec<u8>>,
+) -> Result<Option<bool>, WadError> {
+    let mut hit = false;
+    match value {
+        tree::Value::Raw {
+            kind: FIELD_FILE,
+            bytes,
+        } => {
+            let current: [u8; 8] = bytes.as_slice().try_into().map_err(|_| {
+                WadError::InvalidProp(format!("file reference of {} bytes", bytes.len()))
+            })?;
+            if let Some(&target) = files.get(&u64::from_le_bytes(current)) {
+                *bytes = target.to_le_bytes().to_vec();
+                hit = true;
             }
-            out[at + 2..at + 2 + len].copy_from_slice(replacement);
+        }
+        tree::Value::Raw {
+            kind: FIELD_STRING,
+            bytes,
+        } => {
+            let text = bytes
+                .get(2..)
+                .ok_or_else(|| WadError::InvalidProp("string without its length".to_owned()))?;
+            let replacement = strings
+                .get(text)
+                .or_else(|| strings.get(&text.to_ascii_lowercase()));
+            if let Some(replacement) = replacement {
+                let Ok(len) = u16::try_from(replacement.len()) else {
+                    return Ok(None);
+                };
+                let mut encoded = Vec::with_capacity(2 + replacement.len());
+                encoded.extend_from_slice(&len.to_le_bytes());
+                encoded.extend_from_slice(replacement);
+                *bytes = encoded;
+                hit = true;
+            }
+        }
+        tree::Value::Raw { .. } => {}
+        tree::Value::List { items, .. } => {
+            for item in items {
+                let Some(inner) = repoint_value(item, files, strings)? else {
+                    return Ok(None);
+                };
+                hit |= inner;
+            }
+        }
+        tree::Value::Struct { fields, .. } => {
+            for field in fields {
+                let Some(inner) = repoint_value(&mut field.value, files, strings)? else {
+                    return Ok(None);
+                };
+                hit |= inner;
+            }
+        }
+        tree::Value::Optional { value, .. } => {
+            if let Some(inner) = value {
+                let Some(inner) = repoint_value(inner, files, strings)? else {
+                    return Ok(None);
+                };
+                hit |= inner;
+            }
+        }
+        tree::Value::Map { entries, .. } => {
+            for (key, item) in entries {
+                let (Some(a), Some(b)) = (
+                    repoint_value(key, files, strings)?,
+                    repoint_value(item, files, strings)?,
+                ) else {
+                    return Ok(None);
+                };
+                hit |= a | b;
+            }
         }
     }
-    Ok(Some(out))
+    Ok(Some(hit))
 }
 
 pub fn entry_references(body: &[u8]) -> Result<(Vec<u64>, Vec<Vec<u8>>), WadError> {
@@ -260,48 +318,5 @@ pub fn entry_references(body: &[u8]) -> Result<(Vec<u64>, Vec<Vec<u8>>), WadErro
 }
 
 #[cfg(test)]
-mod repoint_tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    fn field_blob() -> (Vec<u8>, usize) {
-        let mut body = Vec::new();
-        body.extend_from_slice(&2u16.to_le_bytes());
-        body.extend_from_slice(&0xAAAA_AAAAu32.to_le_bytes());
-        body.push(FIELD_FILE);
-        let file_at = body.len();
-        body.extend_from_slice(&0x1111_1111_1111_1111u64.to_le_bytes());
-        body.extend_from_slice(&0xBBBB_BBBBu32.to_le_bytes());
-        body.push(FIELD_STRING);
-        body.extend_from_slice(&(b"OldName".len() as u16).to_le_bytes());
-        body.extend_from_slice(b"OldName");
-        (body, file_at)
-    }
-
-    #[test]
-    fn repoints_file_hash_and_same_length_string_in_place() {
-        let (body, file_at) = field_blob();
-        let mut files = BTreeMap::new();
-        files.insert(0x1111_1111_1111_1111u64, 0x2222_2222_2222_2222u64);
-        let mut strings = BTreeMap::new();
-        strings.insert(b"OldName".to_vec(), b"NewName".to_vec());
-
-        let out = repoint_file_refs(&body, &files, &strings)
-            .expect("walk ok")
-            .expect("in place");
-        assert_eq!(
-            &out[file_at..file_at + 8],
-            &0x2222_2222_2222_2222u64.to_le_bytes()
-        );
-        assert!(out.windows(7).any(|w| w == b"NewName"));
-    }
-
-    #[test]
-    fn different_length_string_forces_reencode() {
-        let (body, _) = field_blob();
-        let mut strings = BTreeMap::new();
-        strings.insert(b"OldName".to_vec(), b"MuchLongerName".to_vec());
-        let result = repoint_file_refs(&body, &BTreeMap::new(), &strings).expect("walk ok");
-        assert!(result.is_none());
-    }
-}
+#[path = "tests/repoint.rs"]
+mod repoint_tests;
