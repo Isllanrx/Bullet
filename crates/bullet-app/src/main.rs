@@ -89,6 +89,9 @@ async fn run() -> Result<()> {
         warn!(error = %e, "Single-instance lock unavailable; a second launch will not be blocked");
     }
 
+    if !elevated && boot::relaunch_for_sealed_client(&args)? {
+        return Ok(());
+    }
     let mut paths = trigger::ResolvedPaths::discover();
 
     if !boot::star_gate::enforce_star_gate(&state_dir_path).await? {
