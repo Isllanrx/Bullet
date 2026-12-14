@@ -245,7 +245,6 @@ fn make_skin_bin_round_trips_mesh_and_audio_tags_and_sfx_bank() {
         Some(&["Neeko".to_string()]),
         &wad_dir,
         &mut shipped,
-        true,
     )
     .expect("rebase audio");
     assert!(changed);

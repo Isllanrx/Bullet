@@ -158,26 +158,40 @@ fn record_key_patch_preserves_length_and_is_case_insensitive() {
     assert!(rst::patch_record_key(b"unrelated", "Zed").is_none());
 }
 
+fn pick(
+    mod_folder: PathBuf,
+    skin_id: u32,
+    parent_skin_id: Option<u32>,
+    classic_slots: Vec<u32>,
+) -> LoadingNamePick {
+    LoadingNamePick {
+        mod_folder,
+        skin_id,
+        parent_skin_id,
+        classic_slots,
+    }
+}
+
 #[test]
 fn en_us_install_uses_string_overrides_and_repoints_champion_and_forms() {
     let root = temp_dir("en_us");
     let (game, mods, skin_mod) = setup_game(&root, &[("en_US", "Shockblade Zed")], Some("en_US"));
 
-    let built = build_loading_name_mod(
-        &game,
-        &mods,
-        &[LoadingNamePick {
-            mod_folder: skin_mod,
-            skin_id: 238_001,
-            parent_skin_id: None,
-            classic_slots: Vec::new(),
-        }],
-        &[],
-    );
+    let built = build_loading_name_mod(&game, &mods, &[pick(skin_mod, 238_001, None, vec![])], &[]);
     assert_eq!(built.as_deref(), Some(MOD_FOLDER));
 
     let out = mods.join(MOD_FOLDER);
-    assert!(!out.join("RAW/DATA/Menu/en_US/lol.stringtable").exists());
+    let table =
+        std::fs::read(out.join("WAD/Global.en_US.wad.client/data/menu/en_us/lol.stringtable"))
+            .expect("read en_us stringtable");
+    assert_eq!(
+        rst::read_text(&table, rst::key_hash("game_character_displayname_Zed")).as_deref(),
+        Some("Shockblade Zed")
+    );
+    assert_eq!(
+        rst::read_text(&table, rst::key_hash("bllt_character_displayname_Zed")).as_deref(),
+        Some("Zed")
+    );
     let info: serde_json::Value =
         serde_json::from_slice(&std::fs::read(out.join("META/info.json")).expect("read info.json"))
             .expect("parse info.json");
@@ -185,13 +199,11 @@ fn en_us_install_uses_string_overrides_and_repoints_champion_and_forms() {
         info["Layers"]["base"]["StringOverrides"]["en_us"]["game_character_displayname_Zed"],
         "Shockblade Zed"
     );
-    assert_eq!(
-        info["Layers"]["base"]["StringOverrides"]["en_us"]["bllt_character_displayname_Zed"],
-        "Zed"
-    );
-    let zed_bin = std::fs::read(out.join("RAW/data/characters/zed/zed.bin")).expect("read zed.bin");
-    let shadow_bin = std::fs::read(out.join("RAW/data/characters/zedshadow/zedshadow.bin"))
-        .expect("read zedshadow.bin");
+    let zed_bin = std::fs::read(out.join("WAD/Zed.wad.client/data/characters/zed/zed.bin"))
+        .expect("read zed.bin");
+    let shadow_bin =
+        std::fs::read(out.join("WAD/Zed.wad.client/data/characters/zedshadow/zedshadow.bin"))
+            .expect("read zedshadow.bin");
     assert!(zed_bin.windows(4).any(|w| w == b"bllt"));
     assert!(shadow_bin.windows(4).any(|w| w == b"bllt"));
     let _ = std::fs::remove_dir_all(&root); // ignore-ok: best-effort test temp cleanup
@@ -212,32 +224,17 @@ fn non_en_us_install_writes_loose_table_and_skips_when_other_mod_ships_table() {
         build_loading_name_mod(
             &game,
             &mods,
-            &[LoadingNamePick {
-                mod_folder: skin_mod.clone(),
-                skin_id: 238_001,
-                parent_skin_id: None,
-                classic_slots: Vec::new(),
-            }],
+            &[pick(skin_mod.clone(), 238_001, None, vec![])],
             std::slice::from_ref(&font),
         )
         .is_none()
     );
 
-    let built = build_loading_name_mod(
-        &game,
-        &mods,
-        &[LoadingNamePick {
-            mod_folder: skin_mod,
-            skin_id: 238_001,
-            parent_skin_id: None,
-            classic_slots: Vec::new(),
-        }],
-        &[],
-    );
+    let built = build_loading_name_mod(&game, &mods, &[pick(skin_mod, 238_001, None, vec![])], &[]);
     assert_eq!(built.as_deref(), Some(MOD_FOLDER));
     let table = std::fs::read(
         mods.join(MOD_FOLDER)
-            .join("RAW/DATA/Menu/en_US/lol.stringtable"),
+            .join("WAD/Global.pt_BR.wad.client/data/menu/en_us/lol.stringtable"),
     )
     .expect("read loose table");
     assert_eq!(
@@ -260,13 +257,8 @@ fn chroma_inherits_parent_skin_name_and_base_skin_builds_nothing() {
         build_loading_name_mod(
             &game,
             &mods,
-            &[LoadingNamePick {
-                mod_folder: skin_mod.clone(),
-                skin_id: 238_000,
-                parent_skin_id: None,
-                classic_slots: Vec::new(),
-            }],
-            &[],
+            &[pick(skin_mod.clone(), 238_000, None, vec![])],
+            &[]
         )
         .is_none()
     );
@@ -274,12 +266,7 @@ fn chroma_inherits_parent_skin_name_and_base_skin_builds_nothing() {
     let built = build_loading_name_mod(
         &game,
         &mods,
-        &[LoadingNamePick {
-            mod_folder: skin_mod,
-            skin_id: 238_004,
-            parent_skin_id: Some(238_001),
-            classic_slots: Vec::new(),
-        }],
+        &[pick(skin_mod, 238_004, Some(238_001), vec![])],
         &[],
     );
     assert_eq!(built.as_deref(), Some(MOD_FOLDER));
@@ -292,7 +279,7 @@ fn chroma_inherits_parent_skin_name_and_base_skin_builds_nothing() {
 }
 
 #[test]
-fn non_en_us_locale_alongside_en_us_wad_is_unsupported() {
+fn non_en_us_locale_alongside_en_us_wad_targets_the_active_locale_wad() {
     let root = temp_dir("mixed_locale");
     let (game, mods, skin_mod) = setup_game(
         &root,
@@ -302,20 +289,17 @@ fn non_en_us_locale_alongside_en_us_wad_is_unsupported() {
         ],
         Some("pt_BR"),
     );
-    assert_eq!(strategy_for(&game), Strategy::Unsupported);
-    assert!(
-        build_loading_name_mod(
-            &game,
-            &mods,
-            &[LoadingNamePick {
-                mod_folder: skin_mod,
-                skin_id: 238_001,
-                parent_skin_id: None,
-                classic_slots: Vec::new(),
-            }],
-            &[],
-        )
-        .is_none()
+    assert_eq!(strategy_for(&game), Strategy::LooseTable);
+    let built = build_loading_name_mod(&game, &mods, &[pick(skin_mod, 238_001, None, vec![])], &[]);
+    assert_eq!(built.as_deref(), Some(MOD_FOLDER));
+    let table = std::fs::read(
+        mods.join(MOD_FOLDER)
+            .join("WAD/Global.pt_BR.wad.client/data/menu/en_us/lol.stringtable"),
+    )
+    .expect("read pt_BR table");
+    assert_eq!(
+        rst::read_text(&table, rst::key_hash("game_character_displayname_Zed")).as_deref(),
+        Some("Zed Lâmina do Trovão")
     );
     let _ = std::fs::remove_dir_all(&root); // ignore-ok: best-effort test temp cleanup
 }
@@ -377,7 +361,7 @@ fn classic_chroma_and_pt_br_loose_table_override_jade_slots_without_touching_bas
     );
     let table = std::fs::read(
         mods.join(MOD_FOLDER)
-            .join("RAW/DATA/Menu/en_US/lol.stringtable"),
+            .join("WAD/Global.pt_BR.wad.client/data/menu/en_us/lol.stringtable"),
     )
     .expect("read loose table");
     for key in [

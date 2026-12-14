@@ -127,8 +127,12 @@ fn builds_tft_mod_remapping_tactician_boom_portal_and_arena() {
     let mod_root = mods_dir.join(TFT_MOD_FOLDER);
     assert!(mod_root.join("META/info.json").is_file());
 
-    let remapped = std::fs::read(mod_root.join("RAW").join(DEFAULT_TACTICIAN_DONOR))
-        .expect("remapped tactician bin");
+    let remapped = std::fs::read(
+        mod_root
+            .join("WAD/Companions.wad.client")
+            .join(DEFAULT_TACTICIAN_DONOR),
+    )
+    .expect("remapped tactician bin");
     let parsed = parse_prop_file(&remapped).expect("valid remapped prop");
     assert_eq!(
         parsed.entries[0].key_hash,
@@ -136,17 +140,17 @@ fn builds_tft_mod_remapping_tactician_boom_portal_and_arena() {
     );
     assert!(
         mod_root
-            .join("RAW/data/loadouts/tftdamageskins/base.bin")
+            .join("WAD/Global.wad.client/data/loadouts/tftdamageskins/base.bin")
             .is_file()
     );
     assert!(
         mod_root
-            .join("RAW/data/loadouts/tftzoomskins/base.bin")
+            .join("WAD/Global.wad.client/data/loadouts/tftzoomskins/base.bin")
             .is_file()
     );
     assert!(
         mod_root
-            .join("RAW/data/maps/shipping/map22/base.materials.bin")
+            .join("WAD/Map22.wad.client/data/maps/shipping/map22/base.materials.bin")
             .is_file()
     );
 }

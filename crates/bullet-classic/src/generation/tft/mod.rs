@@ -109,6 +109,52 @@ fn wad_path_for(game_dir: &Path, category: TftCategory) -> PathBuf {
     }
 }
 
+fn wad_name_for(category: TftCategory) -> &'static str {
+    match category {
+        TftCategory::Tactician => "Companions.wad.client",
+        TftCategory::Boom | TftCategory::Portal => "Global.wad.client",
+        TftCategory::Arena => "Map22.wad.client",
+    }
+}
+
+fn candidate_wads_for(game_dir: &Path, category: TftCategory) -> Vec<PathBuf> {
+    let final_dir = game_dir.join("DATA").join("FINAL");
+    let primary = wad_path_for(game_dir, category);
+    let mut out = vec![primary];
+    match category {
+        TftCategory::Tactician => {
+            out.push(final_dir.join("Global.wad.client"));
+            out.push(final_dir.join("TFTCommon.wad.client"));
+        }
+        TftCategory::Boom | TftCategory::Portal => {
+            out.push(final_dir.join("TFTCommon.wad.client"));
+            out.push(final_dir.join("Companions.wad.client"));
+        }
+        TftCategory::Arena => {
+            out.push(final_dir.join("TFTCommon.wad.client"));
+            out.push(final_dir.join("Global.wad.client"));
+        }
+    }
+    out
+}
+
+fn read_target_bytes(
+    game_dir: &Path,
+    category: TftCategory,
+    target_hash: u64,
+) -> Result<Option<Vec<u8>>, ClassicError> {
+    for wad_file_path in candidate_wads_for(game_dir, category) {
+        if !wad_file_path.is_file() {
+            continue;
+        }
+        let wad = WadFile::open(&wad_file_path)?;
+        if let Some(raw) = wad.read(target_hash)? {
+            return Ok(Some(raw));
+        }
+    }
+    Ok(None)
+}
+
 fn apply_swap(
     game_dir: &Path,
     partial_dir: &Path,
@@ -127,16 +173,9 @@ fn apply_swap(
         return Ok(false);
     }
 
-    let wad_file_path = wad_path_for(game_dir, category);
-    if !wad_file_path.is_file() {
-        debug!(wad = %wad_file_path.display(), ?category, "TFT WAD archive not present");
-        return Ok(false);
-    }
-
-    let wad = WadFile::open(&wad_file_path)?;
     let hash = wad_path_hash(&target);
-    let Some(raw) = wad.read(hash)? else {
-        warn!(target = %target, wad = %wad_file_path.display(), "TFT target entry missing in WAD");
+    let Some(raw) = read_target_bytes(game_dir, category, hash)? else {
+        debug!(target = %target, ?category, "TFT target entry missing in WAD");
         return Ok(false);
     };
 
@@ -146,7 +185,10 @@ fn apply_swap(
         raw
     };
 
-    let dst = partial_dir.join("RAW").join(&donor);
+    let dst = partial_dir
+        .join("WAD")
+        .join(wad_name_for(category))
+        .join(&donor);
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }

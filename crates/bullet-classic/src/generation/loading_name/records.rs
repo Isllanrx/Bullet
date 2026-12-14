@@ -227,7 +227,10 @@ pub(super) fn repoint_champion_records(
         let Some(patched) = rst::patch_record_key(&raw, alias) else {
             continue;
         };
-        let dst = partial_dir.join("RAW").join(record_rel_path(character));
+        let dst = partial_dir
+            .join("WAD")
+            .join(format!("{alias}.wad.client"))
+            .join(record_rel_path(character));
         if let Some(parent) = dst.parent()
             && std::fs::create_dir_all(parent).is_err()
         {

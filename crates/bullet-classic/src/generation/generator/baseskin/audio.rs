@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::tree::{self, Field, Value};
 use bullet_wad::wad::WadFile;
 use tracing::info;
@@ -28,18 +27,6 @@ struct Candidate {
 
 type SidecarMap = BTreeMap<String, (String, String, Vec<(u32, u32)>)>;
 
-/// 皮肤 `skinAudioProperties` 里声明的每个 events bank 都在游戏自带的 WAD 中。
-/// 有一条是自制或改写的，事件名就不能保证还对得上，仍走 base 化那条路。
-fn banks_are_shipped(wad: &WadFile, audio: &[Field]) -> bool {
-    snapshot_units(audio).iter().all(|unit| {
-        unit.events_bank.as_deref().is_none_or(|path| {
-            let lower = path.to_ascii_lowercase();
-            // 本地化 VO bank 落在 Vayne.en_US.wad.client，主 WAD 查不到；它本来就不会被改写。
-            lower.contains("/vo/") || wad.contains(wad_path_hash(&lower))
-        })
-    })
-}
-
 pub(super) fn rebase_skin_audio(
     wad: &WadFile,
     character: &str,
@@ -47,20 +34,12 @@ pub(super) fn rebase_skin_audio(
     game_base_tags: Option<&[String]>,
     wad_root: &Path,
     shipped: &mut BTreeMap<String, String>,
-    graph_is_base: bool,
 ) -> Result<bool, ClassicError> {
     let Some(Value::Struct { fields: audio, .. }) =
         tree::field_mut(fields, h("skinAudioProperties"))
     else {
         return Ok(false);
     };
-
-    // 皮肤自己带的 bank 在游戏里全都在，而且它的动画图仍是 Skin<N> 的图：
-    // 事件名、bank、图三方本来就是配好的，base 化只会让 bank 多出一条 alias、
-    // 体积涨出原槽（donor 池里没有 .bnk 槽），音效整条消失。原样保留即可。
-    if !graph_is_base && banks_are_shipped(wad, audio) {
-        return Ok(false);
-    }
 
     let current_tags = string_items(audio, "tagEventList");
     let base_tags: Vec<String> = match game_base_tags {
