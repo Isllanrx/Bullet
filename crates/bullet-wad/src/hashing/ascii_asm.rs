@@ -42,15 +42,18 @@ unsafe fn lower_chunks_avx2(src: *const u8, dst: *mut u8, chunks: usize) {
 
 pub fn lower_ascii_into(src: &[u8], dst: &mut [u8]) {
     let len = src.len().min(dst.len());
-    let mut offset = 0usize;
     #[cfg(target_arch = "x86_64")]
-    {
+    let offset = {
         let chunks = len / 32;
         if chunks > 0 && std::arch::is_x86_feature_detected!("avx2") {
             unsafe { lower_chunks_avx2(src.as_ptr(), dst.as_mut_ptr(), chunks) };
-            offset = chunks * 32;
+            chunks * 32
+        } else {
+            0
         }
-    }
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let offset = 0usize;
     for i in offset..len {
         dst[i] = src[i].to_ascii_lowercase();
     }
