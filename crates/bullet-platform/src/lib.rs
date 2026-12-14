@@ -6,7 +6,7 @@ mod ui;
 
 pub use league::{client_settings, client_window, game_version, paths, sealed_client};
 pub use os::{
-    activation, authenticode, autostart, disk, elevation, fs, preferences, process,
+    activation, authenticode, autostart, disk, elevation, fs, memory, preferences, process,
     single_instance, user_profile, vault, version, watch,
 };
 #[cfg(target_os = "macos")]

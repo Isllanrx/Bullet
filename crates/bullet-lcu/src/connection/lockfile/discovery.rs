@@ -201,7 +201,9 @@ pub(crate) fn discover_with_seen(
     explicit_path: Option<&Path>,
     seen_dir: Option<&Path>,
 ) -> Result<Lockfile, LcuError> {
+    let mut saw_lockfile = false;
     if let Some(path) = find_lockfile_path_with(explicit_path, seen_dir) {
+        saw_lockfile = true;
         remember_lockfile_dir(&path);
         if let Ok(lockfile) = Lockfile::from_file(&path) {
             if lockfile.is_client_alive() {
@@ -243,13 +245,22 @@ pub(crate) fn discover_with_seen(
             return Ok(found);
         }
         if ux_seen > 0 {
-            warn_once!(
-                &format!("cmdline:{ux_seen}:{unreadable}:{without_credentials}"),
-                ux_seen,
-                unreadable,
-                without_credentials,
-                "LeagueClientUx is running but its command line gave no LCU credentials"
-            );
+            if saw_lockfile {
+                warn_once!(
+                    &format!("cmdline:{ux_seen}:{unreadable}:{without_credentials}"),
+                    ux_seen,
+                    unreadable,
+                    without_credentials,
+                    "LeagueClientUx is running but its command line gave no LCU credentials"
+                );
+            } else {
+                debug!(
+                    ux_seen,
+                    unreadable,
+                    without_credentials,
+                    "LeagueClientUx is running without LCU credentials yet"
+                );
+            }
         }
     }
     Err(LcuError::LockfileNotFound)

@@ -225,13 +225,6 @@ pub(crate) fn rebase_slot0_identity(
             };
             let skin_key = skin_path.to_ascii_lowercase();
             let Some(base_path) = base_path_opt else {
-                if !shipped.contains_key(&skin_key)
-                    && wad.contains(wad_path_hash(&skin_key))
-                    && let Some(bytes) = read_source_asset(wad, wad_root, &skin_path)?
-                {
-                    write_rebuilt_asset(wad_root, &skin_path, &skin_path, bytes)?;
-                    shipped.insert(skin_key.clone(), skin_key);
-                }
                 continue;
             };
             let base_key = base_path.to_ascii_lowercase();
@@ -256,8 +249,15 @@ pub(crate) fn rebase_slot0_identity(
                 shipped.insert(base_key, skin_key);
                 continue;
             }
+            if wad.contains(wad_path_hash(&skin_key)) {
+                continue;
+            }
             if let Some(bytes) = read_source_asset(wad, wad_root, &skin_path)? {
                 write_rebuilt_asset(wad_root, &skin_path, base_path, bytes)?;
+                let local_src = wad_root.join(&skin_key);
+                if local_src.is_file() && skin_key != base_key {
+                    let _ = std::fs::remove_file(&local_src); // ignore-ok: remove duplicate generated mesh after relocating to base path
+                }
                 shipped.insert(base_key, skin_key);
                 updates.push((field_name, base_path.to_owned()));
             }

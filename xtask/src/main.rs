@@ -10,7 +10,7 @@ use std::process::ExitStatus;
 use audit::{client_audit, install_audit, mod_audit, skin_audit};
 use build::{check, package, signing, version};
 use lint::{adr008, comment_lexers, comments};
-use probes::{app, classic, mesh, wad};
+use probes::{app, classic, mesh, wad, wadalign};
 use testing::{fuzz, harness, smoke};
 
 fn main() {
@@ -37,6 +37,9 @@ fn main() {
         "wad-probe" => wad::run_wad_probe(&args[2..]),
         "wad-writer-probe" => wad::run_wad_writer_probe(&args[2..]),
         "wad-types" => wad::run_wad_types(&args[2..]),
+        "game-index" => wadalign::run_game_index(&args[2..]),
+        "wadalign-probe" => wadalign::run_wadalign_probe(&args[2..]),
+        "wadalign-audit" => wadalign::audit::run_wadalign_audit(&args[2..]),
         "install-audit" => install_audit::run_install_audit(&args[2..]),
         "skin-audit" => skin_audit::run_skin_audit(&args[2..]),
         "mod-audit" => mod_audit::run_mod_audit(&args[2..]),
@@ -80,6 +83,15 @@ fn print_help() {
     eprintln!("  wad-writer-probe - Copy real game WADs through WadWriter and check every entry");
     eprintln!(
         "  wad-types        - Count entry types from the tables of contents ([--root <folder>])"
+    );
+    eprintln!(
+        "  game-index       - Build read-only game WAD & dynamic donor inventory outside the League folder ([--root <game>] [--out <dir>])"
+    );
+    eprintln!(
+        "  wadalign-probe   - Generate skins and run in-memory WadAlign placement against the installed game ([--root <game>] [Alias:Skin ...])"
+    );
+    eprintln!(
+        "  wadalign-audit   - Audit all champions and skins through WadAlign + bit-for-bit integrity checks ([--root <game>] [--loading-name] [--out <json>] [Alias ...])"
     );
     eprintln!(
         "  install-audit    - After (un)install: files, hashes and registry as bullet.iss promises (installed | uninstalled [--kept-user-content])"

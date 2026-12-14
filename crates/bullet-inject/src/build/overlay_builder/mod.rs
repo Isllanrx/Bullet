@@ -16,7 +16,7 @@ use tracing::{debug, info, warn};
 
 use crate::error::InjectError;
 
-const TFT_MOUNTS: [&str; 2] = ["map21", "map22"];
+const TFT_MOUNTS: [&str; 3] = ["map21", "map22", "companions"];
 
 const BASE_STORE_DIR: &str = "overlay_base";
 
@@ -70,6 +70,7 @@ use store::*;
 #[derive(Debug, Clone)]
 struct ModMount {
     entries: BTreeMap<u64, WriterEntry>,
+    paths: BTreeMap<u64, String>,
 }
 
 #[derive(Debug)]
@@ -81,6 +82,7 @@ struct ModIndex {
 struct OverlayWad {
     relpath: PathBuf,
     writer: WadWriter,
+    paths: BTreeMap<u64, String>,
 }
 
 type Planned = (Arc<GameIndexMap>, BTreeMap<String, OverlayWad>, u128);
@@ -258,20 +260,6 @@ pub fn build(
     Ok(build)
 }
 
-#[derive(Debug, Default)]
-struct MountRoles {
-    bases: HashSet<String>,
-    shared: HashSet<String>,
-
-    identical: usize,
-}
-
-impl MountRoles {
-    fn shared_only(&self) -> impl Iterator<Item = &String> {
-        self.shared.difference(&self.bases)
-    }
-}
-
 fn add_overlay_mod(
     game: &BTreeMap<String, GameWad>,
     index: &ModIndex,
@@ -316,11 +304,15 @@ fn add_overlay_mod(
         let base = clone_into(overlay, game, &base_name)?;
         for (hash, entry) in &entries {
             base.writer.insert(*hash, entry.clone());
+            if let Some(p) = content.paths.get(hash) {
+                base.paths.entry(*hash).or_insert_with(|| p.clone());
+            }
         }
         mounts.bases.insert(base_name.clone());
 
+        let base_is_tft = is_tft_mount(&base_name);
         for (other_name, other) in game {
-            if *other_name == base_name {
+            if *other_name == base_name || (!base_is_tft && is_tft_mount(other_name)) {
                 continue;
             }
             let shared: Vec<(&u64, &WriterEntry)> = entries
@@ -339,6 +331,9 @@ fn add_overlay_mod(
             let copy = clone_into(overlay, game, other_name)?;
             for (hash, entry) in shared {
                 copy.writer.insert(*hash, entry.clone());
+                if let Some(p) = content.paths.get(hash) {
+                    copy.paths.entry(*hash).or_insert_with(|| p.clone());
+                }
             }
             mounts.shared.insert(other_name.clone());
         }
@@ -371,18 +366,13 @@ fn clone_into<'a>(
             OverlayWad {
                 relpath: source.relpath.clone(),
                 writer,
+                paths: BTreeMap::new(),
             },
         );
     }
     overlay
         .get_mut(name)
         .ok_or_else(|| InjectError::Overlay(format!("overlay mount '{name}' vanished")))
-}
-
-fn is_map(wad: &GameWad) -> bool {
-    wad.relpath
-        .components()
-        .any(|c| c.as_os_str().eq_ignore_ascii_case("Maps"))
 }
 
 #[cfg(test)]

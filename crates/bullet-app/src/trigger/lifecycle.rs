@@ -21,6 +21,7 @@ impl InjectionTrigger {
         let mut last_repair_epoch = bullet_app::control_panel::repair_epoch();
         let mut elevated_guard = support::ElevatedLeagueGuard::default();
         let mut leftover_games = LeftoverGames::default();
+        let mut wad_prefetcher = bullet_app::prefetch::WadPrefetcher::new();
 
         info!(
             tools = %self.paths.tools_dir.display(),
@@ -115,6 +116,7 @@ impl InjectionTrigger {
 
                     let state = state_rx.borrow().clone();
                     elevated_guard.observe(&state);
+                    self.update_wad_prefetch(&state, &mut wad_prefetcher);
 
                     if !ltf_warmed && state.lcu_connected && tools_ready(&self.paths) {
                         ltf_warmed = true;
@@ -154,6 +156,31 @@ impl InjectionTrigger {
                         let wanted = wanted_skin_when(&state, bullet_platform::preferences::INJECTION.is_enabled());
                         (armed, active_overlay) = resume_for_reconnect(active_overlay.take(), wanted);
                         info!(kept = ?armed.as_ref().map(|a| a.key.entry_id), "Game left for the reconnect screen; the skin can be changed before reconnecting");
+                    }
+
+                    if injected_session
+                        && !state.phase.is_in_game()
+                        && !matches!(
+                            state.phase,
+                            GamePhase::WaitingForStats | GamePhase::PreEndOfGame
+                        )
+                    {
+                        debug!(phase = ?state.phase, "Resetting previous match injection session");
+                        leftover_games.record_running();
+                        injected_session = false;
+                        tools_missing_reported = false;
+                        injection_off_reported = false;
+                        pending_arm = None;
+                        lcu_divergence_seen = None;
+                        failed_arm = None;
+                        last_wanted = None;
+                        if let Some(overlay) = active_overlay.take() {
+                            overlay.shutdown().await;
+                        }
+                        if let Some(stale) = armed.take() {
+                            stale.overlay.shutdown().await;
+                        }
+                        set_injection_status(&self.state_tx, InjectionStatus::Idle);
                     }
 
                     let reconnecting = state.phase == GamePhase::Reconnect;
@@ -348,6 +375,7 @@ impl InjectionTrigger {
             }
         }
 
+        wad_prefetcher.cancel();
         drop(arming);
         if let Some(running) = active_overlay.take() {
             running.shutdown().await;

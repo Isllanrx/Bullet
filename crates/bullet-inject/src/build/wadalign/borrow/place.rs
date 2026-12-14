@@ -1,14 +1,19 @@
 use super::super::plan::{ModEntry, Placement};
+use super::banks::{BankDonor, BankKind, bank_kind};
 use super::pool::{BorrowSlot, CandidatePool, HostNeed};
-use bullet_wad::align::{AlignError, align_zstd_chunk};
-use bullet_wad::prop::is_prop;
+use bullet_wad::CompressionType;
+use bullet_wad::align::{
+    AlignError, align_bnk_raw, align_bnk_zstd, align_raw_chunk, align_zstd_chunk, bank_stem,
+    is_bnk, raw_slot_takes,
+};
+use bullet_wad::hash::content_checksum;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use tracing::{debug, warn};
 
 const TEX_SIGNATURE: &[u8; 4] = b"TEX\0";
-
-const MAX_SLOT_TRIES: usize = 8;
+const DDS_SIGNATURE: &[u8; 4] = b"DDS ";
+const MAX_SLOT_TRIES: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BorrowTarget {
@@ -32,30 +37,113 @@ pub fn links_borrowed_files(wad: &Path) -> bool {
         .is_some_and(|name| name.to_ascii_lowercase().starts_with("ui."))
 }
 
+const SKN_MAGIC: [u8; 4] = [0x33, 0x22, 0x11, 0x00];
+const SKL_MAGIC: [u8; 4] = [0x74, 0x27, 0x00, 0x00];
+
+fn is_mesh_payload(payload: &[u8]) -> bool {
+    matches!(payload.get(..4), Some(magic) if magic == SKN_MAGIC || magic == SKL_MAGIC)
+}
+
+fn is_texture_payload(payload: &[u8]) -> bool {
+    payload.starts_with(TEX_SIGNATURE) || payload.starts_with(DDS_SIGNATURE)
+}
+
 fn align_into_slot(
     slot: &BorrowSlot,
     payload: &[u8],
     dummy_index: u32,
 ) -> Result<Vec<u8>, AlignError> {
-    let padded = super::super::plan::pad_to_slot(payload, slot.spec.usz, dummy_index).ok_or(
-        AlignError::UncompressedTooLarge {
+    if is_mesh_payload(payload) && payload.len() > slot.spec.usz {
+        return Err(AlignError::UncompressedTooLarge {
             payload: payload.len(),
             usz: slot.spec.usz,
-        },
-    )?;
-    align_zstd_chunk(&padded, slot.spec.csz, slot.spec.usz, slot.spec.checksum)
+        });
+    }
+    match slot.spec.kind {
+        CompressionType::Zstd => {
+            let padded = super::super::plan::pad_to_slot(payload, slot.spec.usz, dummy_index)
+                .ok_or(AlignError::UncompressedTooLarge {
+                    payload: payload.len(),
+                    usz: slot.spec.usz,
+                })?;
+            align_zstd_chunk(&padded, slot.spec.csz, slot.spec.usz, slot.spec.checksum)
+        }
+        CompressionType::Raw => {
+            if !raw_slot_takes(payload, slot.spec.usz) {
+                return Err(AlignError::RawTooLarge {
+                    data: payload.len(),
+                    csz: slot.spec.csz,
+                });
+            }
+            align_raw_chunk(payload, slot.spec.csz, slot.spec.checksum)
+        }
+        other => Err(AlignError::UnsupportedKind(other as u8)),
+    }
 }
 
-fn hostable_payload(entry: &ModEntry) -> Option<Vec<u8>> {
-    let payload = entry.payload()?;
-    if payload.starts_with(TEX_SIGNATURE) {
-        return bullet_wad::tex_to_dds(&payload).ok();
+fn align_bank_donor(donor: &BankDonor, payload: &[u8]) -> Result<Vec<u8>, AlignError> {
+    match donor.spec.kind {
+        CompressionType::Zstd => align_bnk_zstd(
+            payload,
+            Some(&donor.path),
+            donor.spec.csz,
+            donor.spec.usz,
+            donor.spec.checksum,
+        ),
+        CompressionType::Raw => align_bnk_raw(
+            payload,
+            Some(&donor.path),
+            donor.spec.csz,
+            donor.spec.checksum,
+        ),
+        other => Err(AlignError::UnsupportedKind(other as u8)),
     }
-    Some(payload)
+}
+
+fn host_bank(pool: &mut CandidatePool, path: &str, payload: &[u8]) -> Option<(BankDonor, Vec<u8>)> {
+    let kind = if path.is_empty() {
+        BankKind::Events
+    } else {
+        bank_kind(path)
+    };
+    let prefer_stem = (!path.is_empty()).then(|| bank_stem(path));
+    let mut rejected = Vec::new();
+    let mut hosted = None;
+    for _ in 0..MAX_SLOT_TRIES {
+        let Some(donor) = pool.take_bank(kind, payload.len(), prefer_stem) else {
+            break;
+        };
+        match align_bank_donor(&donor, payload) {
+            Ok(chunk) => {
+                hosted = Some((donor, chunk));
+                break;
+            }
+            Err(e) => {
+                debug!(
+                    donor = %donor.path,
+                    error = %e,
+                    "Borrowed bank slot does not take the payload; trying the next"
+                );
+                rejected.push(donor);
+            }
+        }
+    }
+    for donor in rejected {
+        pool.release_bank(donor);
+    }
+    hosted
+}
+
+fn hostable_payload(raw: &[u8]) -> Option<Vec<u8>> {
+    if raw.starts_with(TEX_SIGNATURE) {
+        return bullet_wad::tex_to_dds(raw).ok();
+    }
+    Some(raw.to_vec())
 }
 
 pub fn host_overflow(pool: &mut CandidatePool, entries: &[&ModEntry]) -> BorrowOutcome {
     let mut outcome = BorrowOutcome::default();
+    let mut by_content: HashMap<(u64, usize), BorrowTarget> = HashMap::new();
     for (index, entry) in entries.iter().enumerate() {
         let label = || {
             if entry.path.is_empty() {
@@ -69,22 +157,67 @@ pub fn host_overflow(pool: &mut CandidatePool, entries: &[&ModEntry]) -> BorrowO
             outcome.skipped.push(label());
             continue;
         }
-        let Some(payload) = hostable_payload(entry) else {
+        let Some(raw) = entry.payload() else {
             outcome.skipped.push(label());
             continue;
         };
-        if is_prop(&payload) {
-            outcome.skipped.push(label());
+        if is_bnk(&raw) {
+            match host_bank(pool, &entry.path, &raw) {
+                Some((donor, chunk)) => {
+                    outcome.placements.push((
+                        entry.hash,
+                        Placement {
+                            wad_path: donor.wad_path,
+                            data_offset: donor.data_offset,
+                            checksum: donor.spec.checksum,
+                            chunk,
+                        },
+                    ));
+                    outcome.redirects.insert(
+                        entry.hash,
+                        BorrowTarget {
+                            path_hash: donor.path_hash,
+                            path: Some(donor.path),
+                        },
+                    );
+                }
+                None => outcome.skipped.push(label()),
+            }
             continue;
         }
+        let content_key = (content_checksum(&raw), raw.len());
+        if let Some(existing) = by_content.get(&content_key) {
+            outcome.redirects.insert(entry.hash, existing.clone());
+            continue;
+        }
+        let Some(payload) = hostable_payload(&raw) else {
+            outcome.skipped.push(label());
+            continue;
+        };
         let dummy_index = bullet_wad::prop::DUMMY_INDEX_BASE.wrapping_add(
             u32::try_from(index)
                 .unwrap_or(0)
                 .wrapping_mul(bullet_wad::prop::DUMMY_INDEX_STRIDE),
         );
-        match host_payload(pool, extension(&entry.path), &payload, dummy_index)
-            .or_else(|| host_trimmed_mesh(pool, entry, &payload, dummy_index))
-        {
+        let hosted =
+            host_payload(pool, extension(&entry.path), &payload, dummy_index).or_else(|| {
+                if !is_texture_payload(&raw) {
+                    return None;
+                }
+                for (smaller, w, h) in bullet_wad::smaller_textures(&raw) {
+                    if let Some(placed) = host_payload(pool, Some("dds"), &smaller, dummy_index) {
+                        debug!(
+                            path = %label(),
+                            width = w,
+                            height = h,
+                            "Oversized texture hosted at lower mipmap resolution"
+                        );
+                        return Some(placed);
+                    }
+                }
+                None
+            });
+        match hosted {
             Some((slot, chunk)) => {
                 outcome.placements.push((
                     entry.hash,
@@ -95,13 +228,12 @@ pub fn host_overflow(pool: &mut CandidatePool, entries: &[&ModEntry]) -> BorrowO
                         chunk,
                     },
                 ));
-                outcome.redirects.insert(
-                    entry.hash,
-                    BorrowTarget {
-                        path_hash: slot.path_hash,
-                        path: slot.path.clone(),
-                    },
-                );
+                let target = BorrowTarget {
+                    path_hash: slot.path_hash,
+                    path: slot.path.clone(),
+                };
+                by_content.insert(content_key, target.clone());
+                outcome.redirects.insert(entry.hash, target);
             }
             None => outcome.skipped.push(label()),
         }
@@ -112,30 +244,6 @@ pub fn host_overflow(pool: &mut CandidatePool, entries: &[&ModEntry]) -> BorrowO
         "Borrow pool hosted the entries that do not fit their own slot"
     );
     outcome
-}
-
-const SKN_MAGIC: [u8; 4] = [0x33, 0x22, 0x11, 0x00];
-
-fn host_trimmed_mesh(
-    pool: &mut CandidatePool,
-    entry: &ModEntry,
-    payload: &[u8],
-    dummy_index: u32,
-) -> Option<(BorrowSlot, Vec<u8>)> {
-    if payload.get(..4)? != SKN_MAGIC {
-        return None;
-    }
-    let trimmed = bullet_wad::trim_skn_to_fit(payload, usize::MAX)?;
-    let hosted = host_payload(pool, extension(&entry.path), &trimmed, dummy_index);
-    if hosted.is_some() {
-        warn!(
-            path = %entry.path,
-            was = payload.len(),
-            now = trimmed.len(),
-            "A mesh did not fit any slot whole; its last part was dropped so the rest of the skin loads"
-        );
-    }
-    hosted
 }
 
 fn extension(path: &str) -> Option<&str> {
@@ -156,7 +264,12 @@ pub(super) fn host_payload(
     let mut rejected = Vec::new();
     let mut hosted = None;
     for _ in 0..MAX_SLOT_TRIES {
-        let Some(slot) = pool.take_host(&need) else {
+        let taken = if is_mesh_payload(payload) {
+            pool.take_host_big(&need)
+        } else {
+            pool.take_host(&need)
+        };
+        let Some(slot) = taken else {
             break;
         };
         match align_into_slot(&slot, payload, dummy_index) {

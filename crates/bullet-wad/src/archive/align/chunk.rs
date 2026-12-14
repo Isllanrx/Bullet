@@ -1,14 +1,29 @@
 use super::constructions::{SolveError, prefix_budget, solve_xxh3_64_suffix};
 use crate::wad::{CompressionType, WadFile};
 use std::collections::HashMap;
+use std::io::Write;
+use std::sync::{Mutex, OnceLock};
 use xxhash_rust::xxh3::xxh3_64;
 
 pub const SKIP_MAGIC: u32 = 0x184D_2A50;
 pub const SKIPPABLE_HEADER: usize = 8;
 
 const ZSTD_LEVELS: [i32; 6] = [3, 6, 9, 14, 19, 22];
+const ZSTD_LEVELS_LARGE: [i32; 4] = [3, 6, 9, 14];
+const ZSTD_LDM_FALLBACKS: [(i32, u32); 3] = [(19, 23), (19, 25), (22, 23)];
+const LARGE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+const MAX_LARGE_CACHE: usize = 4;
 const RAW_HEADROOM: usize = 2048;
 const MIN_SLOT_CSZ: usize = 241;
+
+type LargeCacheKey = (usize, usize, u64, u64);
+type LargeCacheEntry = (LargeCacheKey, Vec<u8>);
+
+static LARGE_CHUNK_CACHE: OnceLock<Mutex<Vec<LargeCacheEntry>>> = OnceLock::new();
+
+fn large_cache() -> &'static Mutex<Vec<LargeCacheEntry>> {
+    LARGE_CHUNK_CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
 
 #[derive(Debug)]
 pub enum AlignError {
@@ -31,6 +46,7 @@ pub enum AlignError {
     },
     DecodeMismatch,
     UnsupportedKind(u8),
+    InvalidBank(&'static str),
     Zstd(std::io::Error),
     Solve(SolveError),
 }
@@ -71,6 +87,7 @@ impl std::fmt::Display for AlignError {
                     "slot compression kind {kind} cannot host an aligned chunk"
                 )
             }
+            Self::InvalidBank(reason) => write!(f, "invalid Wwise sound bank: {reason}"),
             Self::Zstd(e) => write!(f, "zstd error: {e}"),
             Self::Solve(e) => write!(f, "{e}"),
         }
@@ -78,6 +95,23 @@ impl std::fmt::Display for AlignError {
 }
 
 impl std::error::Error for AlignError {}
+
+fn compress_ldm(payload: &[u8], level: i32, window_log: u32) -> Result<Vec<u8>, AlignError> {
+    let mut encoder = zstd::stream::Encoder::new(Vec::new(), level).map_err(AlignError::Zstd)?;
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 4) as u32)
+        .unwrap_or(2);
+    let _ = encoder.multithread(workers); // ignore-ok: single-threaded zstd fallback if multithread unavailable
+    encoder
+        .set_pledged_src_size(Some(payload.len() as u64))
+        .map_err(AlignError::Zstd)?;
+    encoder
+        .long_distance_matching(true)
+        .map_err(AlignError::Zstd)?;
+    encoder.window_log(window_log).map_err(AlignError::Zstd)?;
+    encoder.write_all(payload).map_err(AlignError::Zstd)?;
+    encoder.finish().map_err(AlignError::Zstd)
+}
 
 #[must_use = "the aligned chunk must be written into the slot"]
 pub fn align_zstd_chunk(
@@ -92,19 +126,45 @@ pub fn align_zstd_chunk(
             usz,
         });
     }
+    let is_large = payload.len() > LARGE_PAYLOAD_BYTES;
+    let large_key = is_large.then(|| (csz, usz, checksum, xxh3_64(payload)));
+    if let Some(key) = large_key
+        && let Ok(guard) = large_cache().lock()
+        && let Some((_, cached)) = guard.iter().find(|(k, _)| *k == key)
+    {
+        return Ok(cached.clone());
+    }
     let budget = prefix_budget(csz);
     let mut frame = None;
     let mut smallest = usize::MAX;
-    for level in ZSTD_LEVELS {
+    let levels: &[i32] = if is_large {
+        &ZSTD_LEVELS_LARGE
+    } else {
+        &ZSTD_LEVELS
+    };
+    for (idx, &level) in levels.iter().enumerate() {
         let candidate = zstd::bulk::compress(payload, level).map_err(AlignError::Zstd)?;
         smallest = smallest.min(candidate.len());
-        if candidate.len() + 8 <= budget {
+        if candidate.len() + SKIPPABLE_HEADER <= budget {
             frame = Some(candidate);
             break;
         }
+        if is_large && idx == 0 && candidate.len() > budget.saturating_add(budget / 6) {
+            break;
+        }
+    }
+    if frame.is_none() && is_large {
+        for &(level, window_log) in &ZSTD_LDM_FALLBACKS {
+            let candidate = compress_ldm(payload, level, window_log)?;
+            smallest = smallest.min(candidate.len());
+            if candidate.len() + SKIPPABLE_HEADER <= budget {
+                frame = Some(candidate);
+                break;
+            }
+        }
     }
     let frame = frame.ok_or(AlignError::PayloadTooLarge {
-        compressed: smallest + 8,
+        compressed: smallest + SKIPPABLE_HEADER,
         budget,
         csz,
     })?;
@@ -118,6 +178,14 @@ pub fn align_zstd_chunk(
     let aligned =
         solve_xxh3_64_suffix(&prefix, csz, checksum, &filler).map_err(AlignError::Solve)?;
     verify(&aligned, checksum, payload)?;
+    if let Some(key) = large_key
+        && let Ok(mut guard) = large_cache().lock()
+    {
+        if guard.len() >= MAX_LARGE_CACHE {
+            guard.remove(0);
+        }
+        guard.push((key, aligned.clone()));
+    }
     Ok(aligned)
 }
 

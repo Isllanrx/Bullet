@@ -1,3 +1,4 @@
+mod bnk;
 mod chunk;
 mod constructions;
 mod frame;
@@ -6,6 +7,10 @@ mod xxh3;
 #[cfg(test)]
 mod tests;
 
+pub use bnk::{
+    align_bnk_raw, align_bnk_zstd, bank_stem, bkhd_end, can_host_bnk_raw, is_bnk, pad_bnk_exact,
+    raw_slot_takes, retarget_bnk_id, same_empty_bank, wwise_hash,
+};
 pub use chunk::{
     AlignError, GameSlot, SKIP_MAGIC, SKIPPABLE_HEADER, SlotSpec, align_raw_chunk,
     align_zstd_chunk, align_zstd_compressed, slots_from_wad,

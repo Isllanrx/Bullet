@@ -44,11 +44,17 @@ static TABLE_CACHE: Mutex<Option<CachedTable>> = Mutex::new(None);
 
 #[must_use]
 pub fn client_locale(game_dir: &Path) -> Option<String> {
-    let settings = game_dir
-        .parent()?
-        .join("Config")
-        .join("LeagueClientSettings.yaml");
-    let text = std::fs::read_to_string(settings).ok()?;
+    let install = game_dir.parent()?;
+    let candidates = [
+        install.join("Config").join("LeagueClientSettings.yaml"),
+        install
+            .join("LeagueClient")
+            .join("Config")
+            .join("LeagueClientSettings.yaml"),
+    ];
+    let text = candidates
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())?;
     let mut in_globals = false;
     let mut globals_indent = 0usize;
     for line in text.lines() {
@@ -108,19 +114,8 @@ pub fn language_wad(game_dir: &Path) -> Option<PathBuf> {
 
 #[must_use]
 pub fn strategy_for(game_dir: &Path) -> Strategy {
-    let locale = client_locale(game_dir)
-        .unwrap_or_else(|| "en_us".to_owned())
-        .to_ascii_lowercase();
-    let has_en_us = records::language_wads(game_dir).iter().any(|p| {
-        p.file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case("global.en_us.wad.client"))
-    });
-    if !has_en_us {
-        return Strategy::LooseTable;
-    }
-    if locale == "en_us" {
-        Strategy::StringOverrides
+    if language_wad(game_dir).is_some() {
+        Strategy::LooseTable
     } else {
         Strategy::Unsupported
     }
@@ -315,33 +310,26 @@ pub fn build_loading_name_mod(
     }
 
     let description = descriptions.join(", ");
+    let lang_wad_name = wad_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Global.en_US.wad.client");
     let info_json = match strategy {
-        Strategy::StringOverrides => serde_json::json!({
-            "Author": "Bullet",
-            "Description": description,
-            "Name": "Loading screen name",
-            "Version": "1.0.0",
-            "Layers": {
-                "base": {
-                    "Name": "base",
-                    "Priority": 0,
-                    "StringOverrides": {
-                        "en_us": texts
-                    }
-                }
-            }
-        }),
-        Strategy::LooseTable => {
-            let updates: Vec<(String, String)> = texts.into_iter().collect();
-            let Some(patched_table) = rst::with_texts(&table, &updates) else {
+        Strategy::LooseTable | Strategy::StringOverrides => {
+            let updates: Vec<(String, String)> =
+                texts.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            let Some(patched_table) = rst::with_texts_compact(&table, &updates)
+                .or_else(|| rst::with_texts(&table, &updates))
+            else {
                 remove_dir_quiet(&partial);
                 return None;
             };
             let table_dst = partial
-                .join("RAW")
-                .join("DATA")
-                .join("Menu")
-                .join("en_US")
+                .join("WAD")
+                .join(lang_wad_name)
+                .join("data")
+                .join("menu")
+                .join("en_us")
                 .join("lol.stringtable");
             if let Some(parent) = table_dst.parent()
                 && std::fs::create_dir_all(parent).is_err()
@@ -353,12 +341,25 @@ pub fn build_loading_name_mod(
                 remove_dir_quiet(&partial);
                 return None;
             }
-            serde_json::json!({
+            let locale = client_locale(game_dir)
+                .unwrap_or_else(|| "en_us".to_owned())
+                .to_ascii_lowercase();
+            let mut root = serde_json::json!({
                 "Author": "Bullet",
                 "Description": description,
                 "Name": "Loading screen name",
                 "Version": "1.0.0"
-            })
+            });
+            if locale == "en_us" {
+                root["Layers"] = serde_json::json!({
+                    "base": {
+                        "Name": "base",
+                        "Priority": 0,
+                        "StringOverrides": { "en_us": texts }
+                    }
+                });
+            }
+            root
         }
         Strategy::Unsupported => {
             remove_dir_quiet(&partial);

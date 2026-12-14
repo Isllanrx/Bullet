@@ -4,6 +4,8 @@ use bullet_wad::align::SlotSpec;
 use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::{PropEntry, PropFile, parse_prop_file, serialize_prop_file};
 use bullet_wad::wad::CompressionType;
+use std::collections::HashSet;
+use std::path::PathBuf;
 
 const CHAMP_PATH: &str = "data/characters/ahri/skins/skin0.bin";
 const CHAMP_WAD: &str = "Champions/Ahri.wad.client";

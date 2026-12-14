@@ -171,6 +171,11 @@ const RIOT_STACK_EXES: &[&str] = &[
 
 #[must_use]
 pub fn league_process_elevated() -> Option<(String, u32)> {
+    if bullet_platform::paths::discover_game_dir()
+        .is_some_and(|dir| bullet_platform::sealed_client::is_tencent_game_dir(&dir))
+    {
+        return None;
+    }
     let list = bullet_platform::process::ProcessFinder::find_all_processes(&[
         "League of Legends.exe",
         "LeagueClient.exe",
@@ -178,8 +183,16 @@ pub fn league_process_elevated() -> Option<(String, u32)> {
         "RiotClientServices.exe",
     ])
     .ok()?;
-    list.into_iter()
-        .find(|(_, pid)| bullet_platform::elevation::is_process_elevated(*pid) == Some(true))
+    list.into_iter().find(|(_, pid)| {
+        if bullet_platform::elevation::is_process_elevated(*pid) != Some(true) {
+            return false;
+        }
+        let is_tencent = bullet_platform::process::ProcessFinder::get_process_path(*pid)
+            .ok()
+            .flatten()
+            .is_some_and(|p| bullet_platform::sealed_client::looks_tencent(&p));
+        !is_tencent
+    })
 }
 
 fn find_riot_client_services_exe(running: &[(String, u32)]) -> Option<PathBuf> {
