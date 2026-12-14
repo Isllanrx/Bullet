@@ -119,6 +119,7 @@ fn apply_then_restore_round_trips_a_slot_in_place() {
 
 #[test]
 fn scan_unrestored_no_state_file_returns_empty() {
+    let _sequence = one_patch_at_a_time();
     if let Some(p) = applied_json_path() {
         let _ = std::fs::remove_file(p); // ignore-ok: test temp cleanup, failure is harmless
     }
@@ -258,6 +259,7 @@ fn a_patch_a_newer_one_replaced_is_not_undone() {
 
 #[test]
 fn a_slot_the_recovery_pack_cannot_account_for_keeps_the_state_file() {
+    let _sequence = one_patch_at_a_time();
     let payload: Vec<u8> = (0..4500u32).map(|i| (i % 241) as u8).collect();
     let (wad_path, hash) = one_zstd_wad(&payload);
     let (data_offset, csz, usz, checksum) = {
@@ -355,4 +357,42 @@ fn an_empty_restore_never_erases_the_manifest_of_a_patch_still_on_disk() {
         "a restore that undid nothing must leave the earlier patch its way back"
     );
     let _ = std::fs::remove_file(&state); // ignore-ok: test cleanup
+}
+
+#[test]
+fn corrupt_recovery_pack_is_refused_and_leaves_state_for_repair() {
+    let _sequence = one_patch_at_a_time();
+    let payload: Vec<u8> = (0..4500u32).map(|i| (i % 241) as u8).collect();
+    let (wad_path, hash) = one_zstd_wad(&payload);
+    let slot = slots_from_wad(&WadFile::open(&wad_path).expect("open"))
+        .into_iter()
+        .find(|s| s.path_hash == hash)
+        .expect("slot");
+    let chunk = align_zstd_chunk(
+        &[0x7Eu8; 900],
+        slot.spec.csz,
+        slot.spec.usz,
+        slot.spec.checksum,
+    )
+    .expect("align");
+    let json_p = applied_json_path().expect("state path");
+    let pack_p = json_p.with_file_name("wadalign_originals.pack");
+    let game_dir = wad_path.parent().expect("parent").to_path_buf();
+    let manifest = serde_json::json!([{"wad": wad_path.to_string_lossy(), "slots": [{"offset": slot.data_offset, "len": chunk.len(), "pack_at": 0, "checksum": slot.spec.checksum}]}]);
+    {
+        let _serialized = hold_patch_lock();
+        std::fs::create_dir_all(json_p.parent().expect("state dir")).expect("dir");
+        std::fs::write(&pack_p, vec![0xFFu8; chunk.len()]).expect("corrupt pack");
+        std::fs::write(&json_p, serde_json::to_vec(&manifest).expect("json")).expect("manifest");
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&wad_path)
+            .expect("open");
+        f.seek(SeekFrom::Start(slot.data_offset)).expect("seek");
+        f.write_all(&chunk).expect("write");
+    }
+    assert_eq!(restore_from_disk(&game_dir).expect("restore"), 0);
+    assert!(json_p.exists());
+    clear_recovery_state();
+    let _ = std::fs::remove_file(&wad_path); // ignore-ok: test cleanup
 }

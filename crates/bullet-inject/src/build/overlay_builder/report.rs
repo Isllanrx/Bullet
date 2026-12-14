@@ -124,3 +124,22 @@ pub(super) fn write_overlay_manifest(
         Err(e) => warn!(error = %e, "Overlay manifest not serialized"),
     }
 }
+
+#[derive(Debug, Default)]
+pub(super) struct MountRoles {
+    pub(super) bases: HashSet<String>,
+    pub(super) shared: HashSet<String>,
+    pub(super) identical: usize,
+}
+
+impl MountRoles {
+    pub(super) fn shared_only(&self) -> impl Iterator<Item = &String> {
+        self.shared.difference(&self.bases)
+    }
+}
+
+pub(super) fn is_map(wad: &GameWad) -> bool {
+    wad.relpath
+        .components()
+        .any(|c| c.as_os_str().eq_ignore_ascii_case("Maps"))
+}

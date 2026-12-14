@@ -240,9 +240,6 @@ fn a_redirect_survives_even_when_its_bin_cannot_be_placed() {
     let first = crate::build::wadalign::plan::compute(&hosts, &entries).expect("plan");
 
     let pass = run(&hosts, &mut entries, first).expect("borrow pass");
-    // A rewritten BIN points at the borrowed slot even when that BIN itself did not fit,
-    // and writing a slot nothing reaches costs a few bytes. Dropping the redirect instead
-    // is what used to cost a multi-form skin its Ctrl+5 mesh and animation graph.
     assert_eq!(
         pass.dropped, 0,
         "the redirect is kept: an unreferenced slot is harmless, a dropped pointer is not"
@@ -323,12 +320,13 @@ fn a_bin_too_large_for_its_slot_links_its_particles_from_a_borrowed_slot() {
         .host(&mut pool, &bin, &first.used)
         .expect("the particles move out and the rest fits");
     assert_eq!(hosted.parts.len(), 1);
+    assert_eq!(hosted.own.len(), 1);
     assert_eq!(
-        hosted.own.wad_path,
+        hosted.own[0].wad_path,
         std::path::PathBuf::from("Champions/Ahri.wad.client")
     );
 
-    let stub = zstd::stream::decode_all(hosted.own.chunk.as_slice()).expect("own chunk");
+    let stub = zstd::stream::decode_all(hosted.own[0].chunk.as_slice()).expect("own chunk");
     assert_eq!(stub.len(), 4096, "the stub fills its slot exactly");
     let stub = parse_prop_file(&stub).expect("stub parses");
     assert_eq!(stub.links.len(), 1);
@@ -343,4 +341,22 @@ fn a_bin_too_large_for_its_slot_links_its_particles_from_a_borrowed_slot() {
         "the first part carries the BIN's own links"
     );
     assert!(part.entries.iter().any(|o| o.key_hash == 0x0000_0A01));
+}
+
+#[test]
+fn repoint_mod_bins_rewrites_linked_bin_paths_in_prop_links() {
+    let anim = "DATA/Characters/Viego/Animations/Skin43.bin";
+    let anim_hash = wad_path_hash(anim);
+    let file = PropFile {
+        version: 3,
+        links: vec![anim.to_owned()],
+        entries: Vec::new(),
+    };
+    let payload = serialize_prop_file(&file).expect("serialize");
+    let bin = entry(0xBEEF, &payload);
+    let outcome = repoint_mod_bins(&[bin], &redirects_for(anim_hash), &HashMap::new());
+    assert_eq!(outcome.covered_by.get(&anim_hash), Some(&vec![0xBEEFu64]));
+    let rewritten = outcome.entries.get(&0xBEEF).expect("rewritten");
+    let parsed = parse_prop_file(&rewritten.payload().expect("payload")).expect("parse");
+    assert_eq!(parsed.links, vec![HOST_PATH.to_owned()]);
 }

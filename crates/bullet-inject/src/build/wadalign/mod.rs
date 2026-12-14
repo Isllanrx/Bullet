@@ -10,18 +10,33 @@ pub use write::{apply, restore, restore_from_disk, scan_unrestored};
 
 use crate::error::InjectError;
 use bullet_wad::hash::wad_path_hash;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 
 pub struct WadAlignInput {
     pub path: String,
     pub data: Vec<u8>,
     pub path_hash: Option<u64>,
-    pub wad_relpath: Option<std::path::PathBuf>,
+    pub wad_relpath: Option<PathBuf>,
     pub compression: bullet_wad::wad::CompressionType,
     pub uncompressed_size: usize,
     pub checksum: u64,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct PatchStats {
+    pub entries: usize,
+    pub placed: usize,
+    pub own: usize,
+    pub borrowed: usize,
+    pub redirects: usize,
+    pub skin0_slots: usize,
+    pub rewritten: usize,
+    pub dropped: usize,
+    pub unplaced: Vec<String>,
+    pub outcomes: Vec<String>,
 }
 
 pub fn build_patch(
@@ -29,10 +44,18 @@ pub fn build_patch(
     entries: &[WadAlignInput],
     cancel: &AtomicBool,
 ) -> Result<WadAlignPatch, InjectError> {
+    build_patch_with_stats(game_dir, entries, cancel).map(|(patch, _)| patch)
+}
+
+pub fn build_patch_with_stats(
+    game_dir: &Path,
+    entries: &[WadAlignInput],
+    cancel: &AtomicBool,
+) -> Result<(WadAlignPatch, PatchStats), InjectError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }
-    let wanted: std::collections::HashSet<std::path::PathBuf> = entries
+    let wanted: HashSet<PathBuf> = entries
         .iter()
         .filter_map(|e| e.wad_relpath.as_ref())
         .map(|rel| game_dir.join(rel))
@@ -57,51 +80,30 @@ pub fn build_patch(
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }
-    let pass = borrow::run(&hosts, &mut mod_entries, first)?;
+    let pass = borrow::run_in(Some(game_dir), &hosts, &mut mod_entries, first)?;
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }
+    if pass.abandoned {
+        return Ok((WadAlignPatch::default(), PatchStats::default()));
+    }
     let own = pass.plan.placements.len();
     let borrowed = pass.borrowed.len();
+    let skin0_slots = pass.skin0_slots;
+    let placed_entries = pass.plan.placed_entries;
     let mut placements = pass.plan.placements;
     placements.extend(pass.borrowed);
-    let mut used: std::collections::HashSet<(std::path::PathBuf, u64)> = pass.plan.used;
-    for placement in &placements {
-        used.insert((placement.wad_path.clone(), placement.data_offset));
-    }
-    let skin0 = skin0::apply(&hosts, &mod_entries, &used)?;
-    let skin0_slots = skin0.as_ref().map_or(0, |s| s.global_slots);
-    if skin0.is_none()
-        && borrowed > 0
-        && mod_entries
-            .iter()
-            .any(|e| skin0::skin0_path_of(e).is_some())
-    {
-        error!(
-            borrowed,
-            "The skin0 stub found no host slot, so the borrowed assets would have nothing pointing at them; the patch is abandoned"
-        );
-        return Ok(WadAlignPatch::default());
-    }
-    if let Some(hosted) = skin0 {
-        let own_skin0: std::collections::HashSet<(std::path::PathBuf, u64)> = hosted
-            .placements
-            .iter()
-            .map(|p| (p.wad_path.clone(), p.data_offset))
-            .collect();
-        placements.retain(|p| !own_skin0.contains(&(p.wad_path.clone(), p.data_offset)));
-        placements.extend(hosted.placements);
-    }
     if placements.is_empty() {
         warn!(
             entries = entries.len(),
             satisfied = pass.plan.satisfied,
             "No mod entries placed in game WAD host slots"
         );
-        return Ok(WadAlignPatch::default());
+        return Ok((WadAlignPatch::default(), PatchStats::default()));
     }
     mirror_twins(&hosts, &mut placements);
-    report_unplaced(&hosts, &mod_entries, &pass.plan.overflow, &placements);
+    let unplaced = report_unplaced(&mod_entries, &pass.plan.overflow, &placed_entries);
+    let outcomes = entry_outcomes(&mod_entries, &placed_entries);
     debug!(
         slots = ?placements
             .iter()
@@ -115,7 +117,7 @@ pub fn build_patch(
         "Slots the patch actually writes"
     );
     debug!(
-        outcomes = ?entry_outcomes(&hosts, &mod_entries, &placements),
+        outcomes = ?outcomes,
         "Mod entry outcomes: in = its bytes reached a slot, OUT = the game keeps its own asset"
     );
     let placed = placements.len();
@@ -123,7 +125,7 @@ pub fn build_patch(
     let wad_patches = write::build_wad_patches(placements)?;
     let mut patch = WadAlignPatch {
         key,
-        wads: std::collections::HashMap::new(),
+        wads: HashMap::new(),
     };
     for (wad_path, patches) in wad_patches {
         patch.wads.insert(wad_path, patches);
@@ -141,28 +143,30 @@ pub fn build_patch(
         wads = patch.wads.len(),
         "WadAlign patch computed"
     );
-    Ok(patch)
+    let stats = PatchStats {
+        entries: entries.len(),
+        placed,
+        own,
+        borrowed,
+        redirects: pass.redirects.len(),
+        skin0_slots,
+        rewritten: pass.rewritten,
+        dropped: pass.dropped,
+        unplaced,
+        outcomes,
+    };
+    Ok((patch, stats))
 }
 
-/// 同一路径在多个 WAD 里各有一份（Global 和 UI 都带部分 UX 资源、字体也在两处发货）。
-/// 客户端读哪一份都可能，所以借到的槽必须把同一份字节写进它的 twins，
-/// 否则会读到另一边没改过的原件（网格当字体解析，或皮肤找不到网格）。
-fn mirror_twins(
-    hosts: &host_index::HostIndex,
-    placements: &mut Vec<plan::Placement>,
-) {
-    use std::collections::{HashMap, HashSet};
-    let mut by_key: HashMap<(std::path::PathBuf, u64), u64> = HashMap::new();
-    let mut by_hash: HashMap<u64, Vec<(std::path::PathBuf, u64, u64)>> = HashMap::new();
+fn mirror_twins(hosts: &host_index::HostIndex, placements: &mut Vec<plan::Placement>) {
+    let mut by_key: HashMap<(PathBuf, u64), u64> = HashMap::new();
+    let mut by_hash: HashMap<u64, Vec<(PathBuf, u64, u64)>> = HashMap::new();
     for slots in hosts.values() {
         for slot in slots {
             if slot.shared {
                 continue;
             }
-            by_key.insert(
-                (slot.wad_path.clone(), slot.data_offset),
-                slot.path_hash,
-            );
+            by_key.insert((slot.wad_path.clone(), slot.data_offset), slot.path_hash);
             by_hash.entry(slot.path_hash).or_default().push((
                 slot.wad_path.clone(),
                 slot.data_offset,
@@ -170,7 +174,7 @@ fn mirror_twins(
             ));
         }
     }
-    let mut have: HashSet<(std::path::PathBuf, u64)> = placements
+    let mut have: HashSet<(PathBuf, u64)> = placements
         .iter()
         .map(|p| (p.wad_path.clone(), p.data_offset))
         .collect();
@@ -186,7 +190,6 @@ fn mirror_twins(
             if *wad == p.wad_path && *offset == p.data_offset {
                 continue;
             }
-            // 只有槽规格完全一致（同一份 checksum）才镜像，尺寸不同写进去就是错的。
             if *checksum != p.checksum || have.contains(&(wad.clone(), *offset)) {
                 continue;
             }
@@ -202,32 +205,7 @@ fn mirror_twins(
     placements.extend(extra);
 }
 
-/// 哪些 mod 条目的字节真的落进了某个槽（自己的、借的、切片都算）。
-/// 只按「是否在 placements 里」判定，不再拿借槽前的 overflow 列表当结论：
-/// 那份列表里混着后来已经借到槽的条目，读日志会误以为它们没进游戏。
-fn placed_hashes(
-    hosts: &host_index::HostIndex,
-    placements: &[plan::Placement],
-) -> std::collections::HashSet<u64> {
-    use std::collections::{HashMap, HashSet};
-    let mut by_key: HashMap<(std::path::PathBuf, u64), u64> = HashMap::new();
-    for slots in hosts.values() {
-        for slot in slots {
-            by_key.insert((slot.wad_path.clone(), slot.data_offset), slot.path_hash);
-        }
-    }
-    placements
-        .iter()
-        .filter_map(|p| by_key.get(&(p.wad_path.clone(), p.data_offset)).copied())
-        .collect::<HashSet<u64>>()
-}
-
-fn entry_outcomes(
-    hosts: &host_index::HostIndex,
-    entries: &[plan::ModEntry],
-    placements: &[plan::Placement],
-) -> Vec<String> {
-    let in_game = placed_hashes(hosts, placements);
+fn entry_outcomes(entries: &[plan::ModEntry], in_game: &HashSet<u64>) -> Vec<String> {
     entries
         .iter()
         .map(|e| {
@@ -236,22 +214,24 @@ fn entry_outcomes(
             } else {
                 e.path.clone()
             };
-            let state = if in_game.contains(&e.hash) { "in" } else { "OUT" };
+            let state = if in_game.contains(&e.hash) {
+                "in"
+            } else {
+                "OUT"
+            };
             format!("{state} {name} ({} B)", e.uncompressed_size)
         })
         .collect()
 }
 
 fn report_unplaced(
-    hosts: &host_index::HostIndex,
     entries: &[plan::ModEntry],
     overflow: &[usize],
-    placements: &[plan::Placement],
-) {
+    in_game: &HashSet<u64>,
+) -> Vec<String> {
     if overflow.is_empty() {
-        return;
+        return Vec::new();
     }
-    let in_game = placed_hashes(hosts, placements);
     let mut unplaced: Vec<(usize, String)> = overflow
         .iter()
         .filter_map(|i| entries.get(*i))
@@ -266,19 +246,20 @@ fn report_unplaced(
         })
         .collect();
     if unplaced.is_empty() {
-        return;
+        return Vec::new();
     }
     unplaced.sort_unstable_by_key(|(size, _)| std::cmp::Reverse(*size));
-    let biggest: Vec<String> = unplaced
+    let all: Vec<String> = unplaced
         .iter()
-        .take(8)
         .map(|(size, name)| format!("{name} ({size} B)"))
         .collect();
+    let biggest: Vec<String> = all.iter().take(8).cloned().collect();
     warn!(
         unplaced = unplaced.len(),
         biggest = ?biggest,
         "Mod entries found no host slot large enough; the game keeps its own asset for each of them"
     );
+    all
 }
 
 fn patch_key(entries: &[WadAlignInput]) -> u64 {
@@ -365,15 +346,15 @@ mod tests {
 
     #[test]
     fn build_patch_cancel_returns_cancelled() {
-        let dir = std::path::Path::new("/nonexistent");
+        let dir = Path::new("/nonexistent");
         let cancel = AtomicBool::new(true);
         let result = build_patch(dir, &[], &cancel);
-        assert!(matches!(result, Err(crate::error::InjectError::Cancelled)));
+        assert!(matches!(result, Err(InjectError::Cancelled)));
     }
 
     #[test]
     fn build_patch_missing_dir_returns_empty_or_error() {
-        let dir = std::path::Path::new("/nonexistent/game/that/does/not/exist");
+        let dir = Path::new("/nonexistent/game/that/does/not/exist");
         let cancel = AtomicBool::new(false);
         let result = build_patch(dir, &[inp("a.wad", &[42])], &cancel);
         if let Ok(p) = result {

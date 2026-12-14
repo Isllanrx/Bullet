@@ -1,9 +1,130 @@
 use crate::error::InjectError;
-use bullet_wad::WadFile;
 use bullet_wad::align::{SlotSpec, slots_from_wad};
+use bullet_wad::hash::wad_path_hash;
+use bullet_wad::{CompressionType, WadFile};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
 use tracing::debug;
+
+const MAX_CACHED_WADS: usize = 256;
+const CACHE_MAGIC: &[u8; 4] = b"BWS1";
+const CACHE_HEADER_LEN: usize = 4 + 8 + 16 + 4;
+const CACHE_RECORD_LEN: usize = 8 + 8 + 4 + 4 + 8 + 1 + 1;
+
+type CachedWadSlots = (u64, u128, Vec<HostSlot>);
+
+static WAD_SLOTS_CACHE: std::sync::OnceLock<Mutex<HashMap<PathBuf, CachedWadSlots>>> =
+    std::sync::OnceLock::new();
+
+fn slot_cache() -> &'static Mutex<HashMap<PathBuf, CachedWadSlots>> {
+    WAD_SLOTS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn disk_cache_path(wad_path: &Path) -> Option<PathBuf> {
+    let base = std::env::var("LOCALAPPDATA").ok()?;
+    let key = wad_path_hash(&wad_path.to_string_lossy().to_ascii_lowercase());
+    Some(
+        PathBuf::from(base)
+            .join("Bullet")
+            .join("cache")
+            .join("wad_slots")
+            .join(format!("{key:016x}.bin")),
+    )
+}
+
+fn encode_disk_slots(len: u64, modified: u128, slots: &[HostSlot]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(CACHE_HEADER_LEN + slots.len() * CACHE_RECORD_LEN);
+    out.extend_from_slice(CACHE_MAGIC);
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&modified.to_le_bytes());
+    out.extend_from_slice(&(slots.len() as u32).to_le_bytes());
+    for slot in slots {
+        out.extend_from_slice(&slot.path_hash.to_le_bytes());
+        out.extend_from_slice(&slot.data_offset.to_le_bytes());
+        out.extend_from_slice(&(slot.spec.csz as u32).to_le_bytes());
+        out.extend_from_slice(&(slot.spec.usz as u32).to_le_bytes());
+        out.extend_from_slice(&slot.spec.checksum.to_le_bytes());
+        out.push(slot.spec.kind as u8);
+        out.push(u8::from(slot.shared));
+    }
+    out
+}
+
+fn decode_disk_slots(
+    bytes: &[u8],
+    wad_path: &Path,
+    expected_len: u64,
+    expected_mod: u128,
+) -> Option<Vec<HostSlot>> {
+    if bytes.len() < CACHE_HEADER_LEN || &bytes[..4] != CACHE_MAGIC {
+        return None;
+    }
+    let len = u64::from_le_bytes(bytes[4..12].try_into().ok()?);
+    let modified = u128::from_le_bytes(bytes[12..28].try_into().ok()?);
+    if len != expected_len || modified != expected_mod {
+        return None;
+    }
+    let count = u32::from_le_bytes(bytes[28..32].try_into().ok()?) as usize;
+    let body = bytes.get(CACHE_HEADER_LEN..)?;
+    if body.len() != count.checked_mul(CACHE_RECORD_LEN)? {
+        return None;
+    }
+    let mut slots = Vec::with_capacity(count);
+    for rec in body.chunks_exact(CACHE_RECORD_LEN) {
+        let path_hash = u64::from_le_bytes(rec[0..8].try_into().ok()?);
+        let data_offset = u64::from_le_bytes(rec[8..16].try_into().ok()?);
+        let csz = u32::from_le_bytes(rec[16..20].try_into().ok()?) as usize;
+        let usz = u32::from_le_bytes(rec[20..24].try_into().ok()?) as usize;
+        let checksum = u64::from_le_bytes(rec[24..32].try_into().ok()?);
+        let kind = CompressionType::from_type_byte(rec[32]).ok()?;
+        let shared = rec[33] != 0;
+        slots.push(HostSlot {
+            wad_path: wad_path.to_path_buf(),
+            path_hash,
+            data_offset,
+            spec: SlotSpec {
+                csz,
+                usz,
+                checksum,
+                kind,
+            },
+            shared,
+        });
+    }
+    Some(slots)
+}
+
+fn read_disk_cache(wad_path: &Path, len: u64, modified: u128) -> Option<Vec<HostSlot>> {
+    let path = disk_cache_path(wad_path)?;
+    let bytes = std::fs::read(path).ok()?;
+    decode_disk_slots(&bytes, wad_path, len, modified)
+}
+
+fn write_disk_cache(wad_path: &Path, len: u64, modified: u128, slots: &[HostSlot]) {
+    let Some(path) = disk_cache_path(wad_path) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent); // ignore-ok: best-effort persistent TOC slot cache
+    }
+    let bytes = encode_disk_slots(len, modified, slots);
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp); // ignore-ok: best-effort cleanup of temp cache file
+    }
+}
+
+fn wad_stamp(wad_path: &Path) -> Option<(u64, u128)> {
+    let meta = std::fs::metadata(wad_path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    Some((meta.len(), modified))
+}
 
 #[derive(Debug, Clone)]
 pub struct HostSlot {
@@ -15,16 +136,37 @@ pub struct HostSlot {
 }
 
 pub type HostIndex = HashMap<String, Vec<HostSlot>>;
-const GLOBAL_WAD: &str = "Global.wad.client";
-/// UI 随界面一起挂载，里面各语言字体是中文客户端永远不打开的大块空闲槽。
-/// Bootstrap 不能借：客户端启动就读它，写进去的网格会被当字体解析，客户端起不来。
-const UI_WAD: &str = "UI.wad.client";
-/// Bootstrap 只参与**扫描**（找 UI 字体在其他 WAD 里的同名 twins），不进 donor 池：
-/// 它随启动挂载，单独写入会让客户端起不来；双写同一份字节才是一致状态。
-/// （Bocchi 的 `_FONT_WADS` 就是 UI + Bootstrap，`_write_twins` 两份都写。）
-const BOOTSTRAP_WAD: &str = "Bootstrap.windows.wad.client";
+
+const LENDER_WADS: [&str; 7] = [
+    "Global.wad.client",
+    "UI.wad.client",
+    "Bootstrap.windows.wad.client",
+    "Map11.wad.client",
+    "Map12.wad.client",
+    "Map30.wad.client",
+    "Map453.wad.client",
+];
 
 pub fn scan_wad(wad_path: &Path) -> Result<Vec<HostSlot>, InjectError> {
+    let stamp = wad_stamp(wad_path);
+    if let Some((len, modified)) = stamp {
+        if let Ok(guard) = slot_cache().lock()
+            && let Some((c_len, c_mod, cached)) = guard.get(wad_path)
+            && *c_len == len
+            && *c_mod == modified
+        {
+            return Ok(cached.clone());
+        }
+        if let Some(cached) = read_disk_cache(wad_path, len, modified) {
+            if let Ok(mut guard) = slot_cache().lock() {
+                if guard.len() >= MAX_CACHED_WADS && !guard.contains_key(wad_path) {
+                    guard.clear();
+                }
+                guard.insert(wad_path.to_path_buf(), (len, modified, cached.clone()));
+            }
+            return Ok(cached);
+        }
+    }
     let wad = match WadFile::open_toc_only(wad_path) {
         Ok(w) => w,
         Err(e) => {
@@ -42,14 +184,23 @@ pub fn scan_wad(wad_path: &Path) -> Result<Vec<HostSlot>, InjectError> {
             shared: s.shared,
         })
         .collect::<Vec<_>>();
+    if let Some((len, modified)) = stamp {
+        write_disk_cache(wad_path, len, modified, &slots);
+        if let Ok(mut guard) = slot_cache().lock() {
+            if guard.len() >= MAX_CACHED_WADS && !guard.contains_key(wad_path) {
+                guard.clear();
+            }
+            guard.insert(wad_path.to_path_buf(), (len, modified, slots.clone()));
+        }
+    }
     debug!(wad = %wad_path.display(), slots = slots.len(), "WAD scanned for host slots");
     Ok(slots)
 }
 
 fn lends_slots(name: &str) -> bool {
-    name == bullet_wad::hash::mount_name(GLOBAL_WAD)
-        || name == bullet_wad::hash::mount_name(UI_WAD)
-        || name == bullet_wad::hash::mount_name(BOOTSTRAP_WAD)
+    LENDER_WADS
+        .iter()
+        .any(|wad| name == bullet_wad::hash::mount_name(wad))
 }
 
 pub fn build(game_dir: &Path) -> Result<HostIndex, InjectError> {
@@ -85,9 +236,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_archive_that_lends_slots_is_named_as_the_game_index_keys_it() {
-        assert!(lends_slots(&bullet_wad::hash::mount_name(GLOBAL_WAD)));
-        assert!(!lends_slots(GLOBAL_WAD));
+    fn the_archives_that_lend_slots_match_the_game_index_keys() {
+        for wad in LENDER_WADS {
+            assert!(lends_slots(&bullet_wad::hash::mount_name(wad)));
+            assert!(!lends_slots(wad));
+        }
         assert!(!lends_slots("champions/missfortune"));
+    }
+
+    #[test]
+    fn disk_slot_cache_roundtrips_and_rejects_stale_stamp() {
+        let wad = Path::new("Global.wad.client");
+        let slots = vec![HostSlot {
+            wad_path: wad.to_path_buf(),
+            path_hash: 0x1234_5678_9abc_def0,
+            data_offset: 4096,
+            spec: SlotSpec {
+                csz: 1024,
+                usz: 4096,
+                checksum: 0xfedc_ba98_7654_3210,
+                kind: CompressionType::Zstd,
+            },
+            shared: false,
+        }];
+        let encoded = encode_disk_slots(100_000, 999_999, &slots);
+        let decoded = decode_disk_slots(&encoded, wad, 100_000, 999_999).expect("decode");
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].path_hash, slots[0].path_hash);
+        assert_eq!(decoded[0].spec, slots[0].spec);
+        assert!(decode_disk_slots(&encoded, wad, 100_001, 999_999).is_none());
+        assert!(decode_disk_slots(&encoded, wad, 100_000, 888_888).is_none());
     }
 }

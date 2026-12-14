@@ -245,7 +245,10 @@ fn to_align_inputs(
                 entry.path_hash, entry.uncompressed_size
             ))
         })?;
-        let named = known_paths.get(&entry.path_hash).cloned();
+        let named = entry
+            .path
+            .filter(|p| !p.is_empty())
+            .or_else(|| known_paths.get(&entry.path_hash).cloned());
         if named.is_none() {
             unnamed += 1;
         }
@@ -307,6 +310,7 @@ mod tests {
         crate::overlay_builder::OverlayEntry {
             wad_relpath: std::path::PathBuf::from("Champions\\Vayne.wad.client"),
             path_hash,
+            path: None,
             data: vec![1, 2, 3, 4],
             kind,
             uncompressed_size: 4,

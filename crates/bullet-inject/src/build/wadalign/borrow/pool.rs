@@ -1,19 +1,15 @@
+use super::banks::{BankDonor, BankKind};
+use super::fonts::discover_font_donors;
 use crate::build::wadalign::host_index::HostIndex;
 use bullet_wad::CompressionType;
-use bullet_wad::align::SlotSpec;
+use bullet_wad::align::{SlotSpec, bank_stem, holds_patch};
 use std::collections::{HashMap, HashSet};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const GLOBAL_WAD: &str = "global.wad.client";
-/// UI.wad.client 随界面一起挂载，里面装着各语言字体；中文客户端只用自己那几套，
-/// 其余语言的字体永远不打开，是 3.7–14.4 MB 的整块空闲槽。
-/// Bootstrap.windows.wad.client 不能用：客户端启动就读它，写进去的网格会被当字体解析，
-/// 客户端直接起不来（实测维耶戈 / 卡特琳娜都卡在重连）。
 const UI_WAD: &str = "ui.wad.client";
 
-/// 借槽只发生在「客户端无论玩什么都挂载」的 WAD 里：Global 和 UI。
-/// 别的 WAD 只在对应英雄/地图/模式上场时才挂载，注入进去的 BIN，
-/// 换成本模式就读不到，皮肤会直接加载失败。
 #[must_use]
 pub fn is_global_wad(wad: &Path) -> bool {
     wad.file_name()
@@ -54,13 +50,19 @@ impl BorrowSlot {
                 return false;
             }
         }
-        self.spec.can_host_zstd(need.payload_len)
+        match self.spec.kind {
+            CompressionType::Zstd => self.spec.can_host_zstd(need.payload_len),
+            CompressionType::Raw => self.spec.can_host_raw(need.payload_len),
+            _ => false,
+        }
     }
 }
 
 #[derive(Debug, Default, Clone)]
 pub struct CandidatePool {
     slots: Vec<BorrowSlot>,
+    banks: Vec<BankDonor>,
+    verify_clean_on_take: bool,
 }
 
 pub const UNLOADED_DONOR_PATHS: [&str; 40] = [
@@ -106,37 +108,33 @@ pub const UNLOADED_DONOR_PATHS: [&str; 40] = [
     "ASSETS/UX/TFT/RotationalShop/Content/ArenaCelebrationTomorrow/MythicStore_CelebrationOfTomorrow_Arena.tex",
 ];
 
-/// UI.wad.client 里中文客户端**永远不加载**的字体槽。不是照名字猜的：按游戏自己的
-/// `ux/fonts` 描述（每个字体按 localeTypes/localeName 列语言）筛出「所有提及都在
-/// 非中文语言下」的那些，默认字体、字族字体、以及被任何中文条目提到的都排除——
-/// 与 Bocchi 的 `other_language_fonts()` 同一套判定，本机实测 14 个：
-/// NotoSansCJK 14.4 MB、BeaufortforLOLJa 4.2/4.19 MB、ArialJa 4.08 MB、
-/// SpiegelJa 3.95/3.75 MB、GillSansJa 3.44 MB、FZXHYSZK 2.19 MB 等。
-/// 多形态皮肤的合并 skn（2.1–2.6 MB）和改写后的 bank 只有这些槽放得下。
-pub const FONT_DONOR_PATHS: [&str; 14] = [
-    "ASSETS/UX/Fonts/NotoSansCJK-Regular.ttf",
-    "ASSETS/UX/Fonts/BeaufortforLOLJa-Bold.ttf",
-    "ASSETS/UX/Fonts/BeaufortforLOLJa-Regular.ttf",
-    "ASSETS/UX/Fonts/ArialJa-Regular.ttf",
-    "ASSETS/UX/Fonts/SpiegelJa-Regular.ttf",
-    "ASSETS/UX/Fonts/SpiegelJa-Bold.ttf",
-    "ASSETS/UX/Fonts/GillSansJa-Regular.ttf",
-    "ASSETS/UX/Fonts/FZXHYSZK.ttf",
-    "ASSETS/UX/Fonts/DejaVuSans.ttf",
-    "ASSETS/UX/Fonts/DejaVuSans-Bold.ttf",
-    "ASSETS/UX/Fonts/tahoma.ttf",
-    "ASSETS/UX/Fonts/Cairo-VariableFont_wght.ttf",
-    "ASSETS/UX/Fonts/GillSansMTProCyr-Medium.otf",
-    "ASSETS/UX/Fonts/GillSansMTProGrk-Medium.otf",
-];
-
 #[must_use]
 pub fn unloaded_donors() -> HashMap<u64, String> {
     UNLOADED_DONOR_PATHS
         .iter()
-        .chain(FONT_DONOR_PATHS.iter())
         .map(|path| (bullet_wad::hash::wad_path_hash(path), (*path).to_string()))
         .collect()
+}
+
+#[must_use]
+pub fn unloaded_donors_for(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, String> {
+    let mut donors = unloaded_donors();
+    donors.extend(discover_font_donors(game_dir, hosts));
+    donors
+}
+
+fn slot_already_patched(wad: &Path, offset: u64, csz: usize) -> bool {
+    let Ok(mut file) = std::fs::File::open(wad) else {
+        return false;
+    };
+    if file.seek(SeekFrom::Start(offset)).is_err() {
+        return false;
+    }
+    let mut buf = vec![0u8; csz];
+    if file.read_exact(&mut buf).is_err() {
+        return false;
+    }
+    holds_patch(&buf)
 }
 
 impl CandidatePool {
@@ -146,7 +144,7 @@ impl CandidatePool {
         donors: &HashMap<u64, String>,
     ) -> Self {
         let mut slots = Vec::new();
-        let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        let mut seen: HashSet<u64> = HashSet::new();
         for host_slots in hosts.values() {
             for slot in host_slots {
                 if slot.shared || !is_global_wad(slot.wad_path.as_path()) {
@@ -155,11 +153,9 @@ impl CandidatePool {
                 let Some(donor_path) = donors.get(&slot.path_hash) else {
                     continue;
                 };
-                if slot.spec.kind != CompressionType::Zstd {
+                if !matches!(slot.spec.kind, CompressionType::Zstd | CompressionType::Raw) {
                     continue;
                 }
-                // 同一路径可能同时出现在 Global 和 UI（两处各一份）。只收一份，
-                // 另一份由写入阶段的 twins 镜像成同样字节，避免两份内容不一致。
                 if !seen.insert(slot.path_hash) {
                     continue;
                 }
@@ -173,20 +169,46 @@ impl CandidatePool {
             }
         }
         slots.sort_by_key(|s| (s.spec.usz, s.spec.csz, s.path_hash, s.data_offset));
-        Self { slots }
+        Self {
+            slots,
+            banks: Vec::new(),
+            verify_clean_on_take: false,
+        }
+    }
+
+    pub fn with_banks(mut self, banks: Vec<BankDonor>) -> Self {
+        self.banks = banks;
+        self
+    }
+
+    pub fn enable_lazy_patch_guard(&mut self) {
+        self.verify_clean_on_take = true;
+    }
+
+    fn is_clean_slot(&self, wad: &Path, offset: u64, spec: SlotSpec) -> bool {
+        !self.verify_clean_on_take
+            || spec.kind != CompressionType::Zstd
+            || !slot_already_patched(wad, offset, spec.csz)
     }
 
     pub fn exclude_hashes(&mut self, hashes: &HashSet<u64>) {
         self.slots.retain(|s| !hashes.contains(&s.path_hash));
+        self.banks.retain(|b| !hashes.contains(&b.path_hash));
     }
 
     pub fn exclude_slots(&mut self, used: &HashSet<(PathBuf, u64)>) {
         self.slots
             .retain(|s| !used.contains(&(s.wad_path.clone(), s.data_offset)));
+        self.banks
+            .retain(|b| !used.contains(&(b.wad_path.clone(), b.data_offset)));
     }
 
     pub fn len(&self) -> usize {
         self.slots.len()
+    }
+
+    pub fn bank_len(&self) -> usize {
+        self.banks.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -206,273 +228,81 @@ impl CandidatePool {
         self.slots.insert(at, slot);
     }
 
+    pub fn release_bank(&mut self, bank: BankDonor) {
+        let key = (bank.tier, bank.spec.usz, bank.spec.csz, bank.path_hash);
+        let at = self
+            .banks
+            .partition_point(|b| (b.tier, b.spec.usz, b.spec.csz, b.path_hash) < key);
+        self.banks.insert(at, bank);
+    }
+
+    pub fn take_bank(
+        &mut self,
+        kind: BankKind,
+        payload_len: usize,
+        prefer_stem: Option<&str>,
+    ) -> Option<BankDonor> {
+        loop {
+            let best = self
+                .banks
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.kind == kind && b.spec.usz >= payload_len)
+                .min_by_key(|(_, b)| {
+                    let same_stem = prefer_stem
+                        .is_some_and(|stem| bank_stem(&b.path).eq_ignore_ascii_case(stem));
+                    (!same_stem, b.tier, b.spec.usz, b.spec.csz)
+                })
+                .map(|(index, _)| index)?;
+            let candidate = self.banks.remove(best);
+            if self.is_clean_slot(&candidate.wad_path, candidate.data_offset, candidate.spec) {
+                return Some(candidate);
+            }
+        }
+    }
+
     pub fn take_fitting(&mut self, min_usz: usize, min_csz: usize) -> Option<BorrowSlot> {
-        let index = self.slots.iter().position(|slot| {
-            slot.spec.kind == CompressionType::Zstd
-                && slot.spec.usz >= min_usz
-                && slot.spec.csz >= min_csz
-        })?;
-        Some(self.slots.remove(index))
+        loop {
+            let index = self.slots.iter().position(|slot| {
+                slot.spec.kind == CompressionType::Zstd
+                    && slot.spec.usz >= min_usz
+                    && slot.spec.csz >= min_csz
+            })?;
+            let candidate = self.slots.remove(index);
+            if self.is_clean_slot(&candidate.wad_path, candidate.data_offset, candidate.spec) {
+                return Some(candidate);
+            }
+        }
     }
 
     pub fn take_host(&mut self, need: &HostNeed<'_>) -> Option<BorrowSlot> {
-        if let Some(ext) = need.prefer_ext {
-            if let Some(index) = self
-                .slots
-                .iter()
-                .position(|s| s.can_host(need) && s.extension() == Some(ext))
-            {
-                return Some(self.slots.remove(index));
+        loop {
+            let index = need
+                .prefer_ext
+                .and_then(|ext| {
+                    self.slots
+                        .iter()
+                        .position(|s| s.can_host(need) && s.extension() == Some(ext))
+                })
+                .or_else(|| self.slots.iter().position(|s| s.can_host(need)))?;
+            let candidate = self.slots.remove(index);
+            if self.is_clean_slot(&candidate.wad_path, candidate.data_offset, candidate.spec) {
+                return Some(candidate);
             }
         }
-        let index = self.slots.iter().position(|s| s.can_host(need))?;
-        Some(self.slots.remove(index))
     }
 
-    /// 最大的那个能装下的槽。网格（skn）靠「文件头计数 + 尾部补零」放进去，
-    /// 槽越大压缩预算越宽；按从小到大挑会先在 csz 卡死，轮不到 14 MB 的槽。
     pub fn take_host_big(&mut self, need: &HostNeed<'_>) -> Option<BorrowSlot> {
-        let index = self.slots.iter().rposition(|s| s.can_host(need))?;
-        Some(self.slots.remove(index))
+        loop {
+            let index = self.slots.iter().rposition(|s| s.can_host(need))?;
+            let candidate = self.slots.remove(index);
+            if self.is_clean_slot(&candidate.wad_path, candidate.data_offset, candidate.spec) {
+                return Some(candidate);
+            }
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::build::wadalign::host_index::HostSlot;
-
-    fn spec(csz: usize, usz: usize, kind: CompressionType) -> SlotSpec {
-        SlotSpec {
-            csz,
-            usz,
-            checksum: 0,
-            kind,
-        }
-    }
-
-    fn host(path_hash: u64, shared: bool, spec: SlotSpec) -> HostSlot {
-        HostSlot {
-            wad_path: PathBuf::from("Global.wad.client"),
-            path_hash,
-            data_offset: path_hash,
-            spec,
-            shared,
-        }
-    }
-
-    fn allow(hashes: &[u64]) -> HashMap<u64, String> {
-        hashes
-            .iter()
-            .map(|h| (*h, format!("data/donor_{h}.tex")))
-            .collect()
-    }
-
-    fn index(slots: Vec<HostSlot>) -> HostIndex {
-        let mut index = HostIndex::new();
-        index.insert("Global".to_string(), slots);
-        index
-    }
-
-    /// BULLET_GAME_DIR 既可以给联盟根目录，也可以给 Game 目录；统一成 Game。
-    fn game_dir() -> std::path::PathBuf {
-        let base = std::env::var("BULLET_GAME_DIR").expect("set BULLET_GAME_DIR");
-        let p = std::path::PathBuf::from(base);
-        if p.join("Game").is_dir() {
-            p.join("Game")
-        } else {
-            p
-        }
-    }
-
-    #[test]
-    #[ignore = "reads the live game install"]
-    fn a_real_install_hands_the_font_slots_to_the_pool() {
-        if std::env::var("BULLET_GAME_DIR").is_err() {
-            return;
-        }
-        let game = game_dir();
-        let game = game.as_path();
-        let hosts = crate::build::wadalign::host_index::build_for(game, &HashSet::new())
-            .expect("host index");
-        let pool = CandidatePool::from_index(&hosts, &HashMap::new(), &unloaded_donors());
-        let mut sizes: Vec<usize> = pool.slots.iter().map(|slot| slot.spec.usz).collect();
-        sizes.sort_unstable_by(|a, b| b.cmp(a));
-        println!(
-            "hosts={:?} pool={} top={:?}",
-            hosts.keys().collect::<Vec<_>>(),
-            pool.len(),
-            &sizes[..sizes.len().min(8)]
-        );
-        assert!(
-            sizes.first().is_some_and(|usz| *usz > 4_000_000),
-            "the font slots must reach past 4 MB for a merged multi-form skin"
-        );
-        assert_eq!(
-            pool.len(),
-            UNLOADED_DONOR_PATHS.len() + FONT_DONOR_PATHS.len(),
-            "every curated donor must exist in this install"
-        );
-    }
-
-    #[test]
-    fn a_slot_outside_the_donor_list_never_enters_the_pool() {
-        let slots = vec![host(1, false, spec(4096, 65536, CompressionType::Zstd))];
-        let pool = CandidatePool::from_index(&index(slots), &HashMap::new(), &HashMap::new());
-        assert!(
-            pool.is_empty(),
-            "with no proven-unloaded donor the pool must stay closed"
-        );
-        assert_eq!(
-            unloaded_donors().len(),
-            UNLOADED_DONOR_PATHS.len() + FONT_DONOR_PATHS.len(),
-            "only the curated unloaded assets may ever lend a slot"
-        );
-    }
-
-    #[test]
-    fn pool_excludes_shared_slots_and_keeps_pathless_ones() {
-        let slots = vec![
-            host(1, false, spec(4096, 65536, CompressionType::Zstd)),
-            host(2, true, spec(4096, 65536, CompressionType::Zstd)),
-            host(3, false, spec(4096, 65536, CompressionType::Zstd)),
-        ];
-        let mut paths = HashMap::new();
-        paths.insert(1u64, "data/a.tex".to_string());
-        paths.insert(2u64, "data/b.tex".to_string());
-        let pool = CandidatePool::from_index(&index(slots), &paths, &allow(&[1, 2, 3]));
-        assert_eq!(pool.len(), 2);
-    }
-
-    fn need(payload_len: usize, prefer_ext: Option<&str>) -> HostNeed<'_> {
-        HostNeed {
-            wad: None,
-            payload_len,
-            prefer_ext,
-        }
-    }
-
-    #[test]
-    fn take_host_prefers_extension_then_smallest() {
-        let slots = vec![
-            host(1, false, spec(8192, 262144, CompressionType::Zstd)),
-            host(2, false, spec(4096, 262144, CompressionType::Zstd)),
-        ];
-        let mut paths = HashMap::new();
-        paths.insert(1u64, "data/model.dds".to_string());
-        paths.insert(2u64, "data/other.bin".to_string());
-        let mut pool = CandidatePool::from_index(&index(slots), &paths, &allow(&[1, 2, 3]));
-        let picked = pool.take_host(&need(1024, Some("dds"))).expect("dds host");
-        assert_eq!(picked.path.as_deref(), Some("data/model.dds"));
-        assert_eq!(pool.len(), 1);
-    }
-
-    #[test]
-    fn take_host_returns_none_when_nothing_fits() {
-        let slots = vec![host(1, false, spec(64, 128, CompressionType::Zstd))];
-        let mut paths = HashMap::new();
-        paths.insert(1u64, "data/a.tex".to_string());
-        let mut pool = CandidatePool::from_index(&index(slots), &paths, &allow(&[1, 2, 3]));
-        assert!(pool.take_host(&need(1_000_000, None)).is_none());
-    }
-
-    #[test]
-    fn released_slot_is_offered_again() {
-        let slots = vec![host(1, false, spec(4096, 262144, CompressionType::Zstd))];
-        let mut paths = HashMap::new();
-        paths.insert(1u64, "data/a.tex".to_string());
-        let mut pool = CandidatePool::from_index(&index(slots), &paths, &allow(&[1, 2, 3]));
-        let taken = pool.take_host(&need(1024, None)).expect("host");
-        assert!(pool.is_empty());
-        pool.release(taken);
-        assert_eq!(pool.len(), 1);
-        assert!(pool.take_host(&need(1024, None)).is_some());
-    }
-
-    #[test]
-    fn excluded_hashes_and_slots_never_lend() {
-        let slots = vec![
-            host(1, false, spec(4096, 262144, CompressionType::Zstd)),
-            host(2, false, spec(4096, 262144, CompressionType::Zstd)),
-        ];
-        let mut paths = HashMap::new();
-        paths.insert(1u64, "data/a.tex".to_string());
-        paths.insert(2u64, "data/b.tex".to_string());
-        let mut pool = CandidatePool::from_index(&index(slots), &paths, &allow(&[1, 2, 3]));
-        let mut hashes = HashSet::new();
-        hashes.insert(1u64);
-        pool.exclude_hashes(&hashes);
-        let mut used = HashSet::new();
-        used.insert((PathBuf::from("Global.wad.client"), 2u64));
-        pool.exclude_slots(&used);
-        assert!(pool.is_empty());
-    }
-
-    #[test]
-    fn take_host_honours_the_wanted_wad() {
-        let slots = vec![host(1, false, spec(4096, 262144, CompressionType::Zstd))];
-        let mut paths = HashMap::new();
-        paths.insert(1u64, "data/a.tex".to_string());
-        let mut pool = CandidatePool::from_index(&index(slots), &paths, &allow(&[1, 2, 3]));
-        let other = PathBuf::from("Other.wad.client");
-        assert!(
-            pool.take_host(&HostNeed {
-                wad: Some(&other),
-                payload_len: 1024,
-                prefer_ext: None,
-            })
-            .is_none()
-        );
-        let same = PathBuf::from("Global.wad.client");
-        assert!(
-            pool.take_host(&HostNeed {
-                wad: Some(&same),
-                payload_len: 1024,
-                prefer_ext: None,
-            })
-            .is_some()
-        );
-    }
-
-    #[test]
-    #[ignore = "reads the installed game; set BULLET_GAME_DIR"]
-    fn global_donor_slots_exist_in_the_installed_game() {
-        if std::env::var("BULLET_GAME_DIR").is_err() {
-            panic!("set BULLET_GAME_DIR to the League of Legends folder");
-        }
-        let wad = game_dir()
-            .join("DATA")
-            .join("FINAL")
-            .join("Global.wad.client");
-        let file = bullet_wad::WadFile::open_toc_only(&wad).expect("open Global.wad.client");
-        let mut offsets: HashMap<usize, usize> = HashMap::new();
-        for entry in file.toc() {
-            *offsets.entry(entry.offset).or_default() += 1;
-        }
-        let by_hash: HashMap<u64, &bullet_wad::wad::WadEntry> =
-            file.toc().map(|e| (e.path_hash, e)).collect();
-        let mut present = 0usize;
-        for path in UNLOADED_DONOR_PATHS {
-            let hash = bullet_wad::hash::wad_path_hash(path);
-            match by_hash.get(&hash) {
-                Some(e) => {
-                    present += 1;
-                    println!(
-                        "PRESENT {hash:016x} kind={:?} usz={} csz={} subchunks={} shared={} {path}",
-                        e.compression,
-                        e.uncompressed_size,
-                        e.compressed_size,
-                        e.subchunk_count,
-                        offsets.get(&e.offset).copied().unwrap_or(0) > 1,
-                    );
-                }
-                None => println!("ABSENT  {hash:016x} {path}"),
-            }
-        }
-        println!(
-            "donors present {present}/{} in {}",
-            UNLOADED_DONOR_PATHS.len(),
-            wad.display()
-        );
-    }
-}
+#[path = "pool_tests/mod.rs"]
+mod tests;

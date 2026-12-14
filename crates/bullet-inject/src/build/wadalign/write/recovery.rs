@@ -4,6 +4,7 @@ use crate::error::InjectError;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use tracing::{error, info, warn};
+use xxhash_rust::xxh3::xxh3_64;
 
 fn state_dir() -> Option<PathBuf> {
     std::env::var("LOCALAPPDATA")
@@ -31,6 +32,18 @@ struct AppliedSlot {
 struct AppliedWad {
     wad: String,
     slots: Vec<AppliedSlot>,
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) {
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, bytes).is_ok() {
+        if std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::write(path, bytes); // ignore-ok: best-effort fallback when rename fails
+            let _ = std::fs::remove_file(&tmp); // ignore-ok: best-effort cleanup of temp recovery file
+        }
+    } else {
+        let _ = std::fs::write(path, bytes); // ignore-ok: best-effort crash recovery write
+    }
 }
 
 pub(super) fn write_recovery_state(game_dir: &Path, patch: &WadAlignPatch) {
@@ -62,8 +75,8 @@ pub(super) fn write_recovery_state(game_dir: &Path, patch: &WadAlignPatch) {
     }
     match serde_json::to_vec(&manifest) {
         Ok(json) => {
-            let _ = std::fs::write(&pack_p, &pack); // ignore-ok: best-effort crash recovery pack
-            let _ = std::fs::write(&json_p, json); // ignore-ok: best-effort crash recovery manifest
+            write_atomic(&pack_p, &pack);
+            write_atomic(&json_p, &json);
         }
         Err(e) => warn!(error = %e, "Could not serialize wadalign recovery manifest"),
     }
@@ -136,7 +149,29 @@ pub fn restore_from_disk(_game_dir: &Path) -> Result<usize, InjectError> {
     let pack = match originals_pack_path().map(std::fs::read) {
         Some(Ok(p)) => p,
         _ => {
-            warn!("wadalign recovery pack missing; cannot restore patched WADs from disk");
+            let still_dirty = manifest.iter().any(|wad| {
+                let Ok(mut file) = std::fs::File::open(&wad.wad) else {
+                    return false;
+                };
+                wad.slots.iter().any(|s| {
+                    matches!(
+                        slot_still_patched(&mut file, s.offset, s.len as usize, s.checksum),
+                        Ok(true)
+                    ) && super::slot_holds_patch(&mut file, s.offset, s.len as usize)
+                })
+            });
+            if still_dirty {
+                error!(
+                    "wadalign recovery pack is missing while patched WAD slots remain on disk; Riot Client repair is required"
+                );
+                return Err(InjectError::Overlay(
+                    "WadAlign recovery pack is missing while patched WAD slots remain on disk; run Riot Client repair".into(),
+                ));
+            }
+            warn!(
+                "wadalign recovery pack missing and no patched slots remain; clearing stale manifest"
+            );
+            clear_recovery_state();
             return Ok(0);
         }
     };
@@ -156,14 +191,30 @@ pub fn restore_from_disk(_game_dir: &Path) -> Result<usize, InjectError> {
                 continue;
             }
         };
+        let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
         let stamp = super::original_times(&file);
         for s in &wad.slots {
-            let (start, end) = (s.pack_at as usize, (s.pack_at + s.len) as usize);
-            let Some(original) = pack.get(start..end) else {
-                warn!(wad = %path.display(), "recovery pack too short for slot; skipping");
+            let slot_end = s.offset.checked_add(s.len);
+            if slot_end.is_none_or(|end| end > file_len) {
+                warn!(wad = %path.display(), offset = s.offset, "WAD shrank past recorded slot; skipping");
+                unaccounted += 1;
+                continue;
+            }
+            let original = s.pack_at.checked_add(s.len).and_then(|end| {
+                let start = usize::try_from(s.pack_at).ok()?;
+                let end = usize::try_from(end).ok()?;
+                pack.get(start..end)
+            });
+            let Some(original) = original else {
+                warn!(wad = %path.display(), "recovery pack bounds invalid for slot; skipping");
                 unaccounted += 1;
                 continue;
             };
+            if xxh3_64(original) != s.checksum {
+                warn!(wad = %path.display(), offset = s.offset, "recovery pack checksum mismatch; refusing to write corrupt backup");
+                unaccounted += 1;
+                continue;
+            }
             if !slot_still_patched(&mut file, s.offset, s.len as usize, s.checksum)? {
                 if super::slot_holds_patch(&mut file, s.offset, s.len as usize) {
                     unaccounted += 1;

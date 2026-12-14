@@ -1,7 +1,7 @@
 mod hosted;
 mod pass;
 
-pub use pass::{BorrowPass, run};
+pub use pass::{BorrowPass, run, run_in};
 
 use super::super::plan::ModEntry;
 use super::index::prop_file_references;
@@ -21,9 +21,18 @@ pub struct RewriteOutcome {
     pub unreachable: HashSet<u64>,
 }
 
-fn named_redirects(payload: &[u8], redirects: &Redirects) -> (Vec<u64>, Vec<u64>) {
+fn named_redirects(payload: &[u8], redirects: &Redirects) -> (Vec<u64>, Vec<u64>, Vec<u64>) {
+    let mut by_link = Vec::new();
+    if let Ok(file) = parse_prop_file(payload) {
+        for link in &file.links {
+            let hash = wad_path_hash(link);
+            if redirects.contains_key(&hash) {
+                by_link.push(hash);
+            }
+        }
+    }
     let Ok((files, strings)) = prop_file_references(payload) else {
-        return (Vec::new(), Vec::new());
+        return (by_link, Vec::new(), Vec::new());
     };
     let by_file = files
         .into_iter()
@@ -34,18 +43,22 @@ fn named_redirects(payload: &[u8], redirects: &Redirects) -> (Vec<u64>, Vec<u64>
         .map(|text| wad_path_hash(&String::from_utf8_lossy(&text)))
         .filter(|hash| redirects.contains_key(hash))
         .collect();
-    (by_file, by_string)
+    (by_link, by_file, by_string)
 }
 
 fn rewritten_bin(
     payload: &[u8],
+    redirects: &Redirects,
     files: &std::collections::BTreeMap<u64, u64>,
     strings: &std::collections::BTreeMap<Vec<u8>, Vec<u8>>,
 ) -> Option<Vec<u8>> {
     let mut file = parse_prop_file(payload).ok()?;
-    // 逐个对象尽力改写：某个字段装不下新路径（字符串定长）时保留它原来的 body，
-    // 而不是让整条 BIN 作废。以前这里是 `ok()??`，一个字段失败就把整条 BIN 判成
-    // unreachable，连带它引用的网格 / 动画图一起被 dropped —— 正是 Ctrl+5 失效的原因。
+    for link in &mut file.links {
+        let hash = wad_path_hash(link);
+        if let Some(new_path) = redirects.get(&hash).and_then(|t| t.path.as_deref()) {
+            *link = new_path.to_owned();
+        }
+    }
     for object in &mut file.entries {
         if let Ok(Some(body)) = repoint_file_refs(&object.body, files, strings) {
             object.body = body;
@@ -85,11 +98,22 @@ pub fn repoint_mod_bins(
         if !is_prop(&payload) {
             continue;
         }
-        let (by_file, by_string) = named_redirects(&payload, redirects);
-        if by_file.is_empty() && by_string.is_empty() {
+        let (by_link, by_file, by_string) = named_redirects(&payload, redirects);
+        if by_link.is_empty() && by_file.is_empty() && by_string.is_empty() {
             continue;
         }
         let mut named: Vec<u64> = by_file;
+        for hash in by_link {
+            if redirects
+                .get(&hash)
+                .and_then(|t| t.path.as_deref())
+                .is_some()
+            {
+                named.push(hash);
+            } else {
+                outcome.unreachable.insert(hash);
+            }
+        }
         for hash in by_string {
             let replaceable = original_paths
                 .get(&hash)
@@ -100,8 +124,8 @@ pub fn repoint_mod_bins(
                 outcome.unreachable.insert(hash);
             }
         }
-        let rewritten =
-            rewritten_bin(&payload, &files, &strings).and_then(|payload| as_entry(entry, &payload));
+        let rewritten = rewritten_bin(&payload, redirects, &files, &strings)
+            .and_then(|payload| as_entry(entry, &payload));
         let Some(new_entry) = rewritten else {
             outcome.unreachable.extend(named);
             continue;

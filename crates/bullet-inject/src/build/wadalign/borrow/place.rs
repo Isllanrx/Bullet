@@ -1,12 +1,18 @@
 use super::super::plan::{ModEntry, Placement};
+use super::banks::{BankDonor, BankKind, bank_kind};
 use super::pool::{BorrowSlot, CandidatePool, HostNeed};
-use bullet_wad::align::{AlignError, align_zstd_chunk};
+use bullet_wad::CompressionType;
+use bullet_wad::align::{
+    AlignError, align_bnk_raw, align_bnk_zstd, align_raw_chunk, align_zstd_chunk, bank_stem,
+    is_bnk, raw_slot_takes,
+};
+use bullet_wad::hash::content_checksum;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use tracing::{debug, warn};
 
 const TEX_SIGNATURE: &[u8; 4] = b"TEX\0";
-
+const DDS_SIGNATURE: &[u8; 4] = b"DDS ";
 const MAX_SLOT_TRIES: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,54 +44,106 @@ fn is_mesh_payload(payload: &[u8]) -> bool {
     matches!(payload.get(..4), Some(magic) if magic == SKN_MAGIC || magic == SKL_MAGIC)
 }
 
+fn is_texture_payload(payload: &[u8]) -> bool {
+    payload.starts_with(TEX_SIGNATURE) || payload.starts_with(DDS_SIGNATURE)
+}
+
 fn align_into_slot(
     slot: &BorrowSlot,
     payload: &[u8],
     dummy_index: u32,
-    want_ext: Option<&str>,
 ) -> Result<Vec<u8>, AlignError> {
-    // Wwise bank 只有在 .bnk 槽里、按原路径加载时才有事件表；借到贴图槽后客户端读出来
-    // 是「无事件」，整条音效静音，比不注入还差。类型不对就换下一个槽，全不对就保留官方 bank。
-    if want_ext.is_some_and(|want| want.eq_ignore_ascii_case("bnk"))
-        && !slot
-            .path
-            .as_deref()
-            .and_then(|path| path.rsplit_once('.').map(|(_, ext)| ext))
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("bnk"))
-    {
-        return Err(AlignError::UncompressedTooLarge {
-            payload: payload.len(),
-            usz: slot.spec.usz,
-        });
-    }
-    // 网格按文件头的 parts/顶点/索引计数读取，payload 之后补的零不会被读到，
-    // 所以「槽比 payload 大」是安全的（Bocchi 的 Battle Queen Katarina 就是这么放进字体槽的）。
-    // 只有装不下时才必须换槽；截断尾部那条路始终不做，截断才是坏网格的原因。
     if is_mesh_payload(payload) && payload.len() > slot.spec.usz {
         return Err(AlignError::UncompressedTooLarge {
             payload: payload.len(),
             usz: slot.spec.usz,
         });
     }
-    let padded = super::super::plan::pad_to_slot(payload, slot.spec.usz, dummy_index).ok_or(
-        AlignError::UncompressedTooLarge {
-            payload: payload.len(),
-            usz: slot.spec.usz,
-        },
-    )?;
-    align_zstd_chunk(&padded, slot.spec.csz, slot.spec.usz, slot.spec.checksum)
+    match slot.spec.kind {
+        CompressionType::Zstd => {
+            let padded = super::super::plan::pad_to_slot(payload, slot.spec.usz, dummy_index)
+                .ok_or(AlignError::UncompressedTooLarge {
+                    payload: payload.len(),
+                    usz: slot.spec.usz,
+                })?;
+            align_zstd_chunk(&padded, slot.spec.csz, slot.spec.usz, slot.spec.checksum)
+        }
+        CompressionType::Raw => {
+            if !raw_slot_takes(payload, slot.spec.usz) {
+                return Err(AlignError::RawTooLarge {
+                    data: payload.len(),
+                    csz: slot.spec.csz,
+                });
+            }
+            align_raw_chunk(payload, slot.spec.csz, slot.spec.checksum)
+        }
+        other => Err(AlignError::UnsupportedKind(other as u8)),
+    }
 }
 
-fn hostable_payload(entry: &ModEntry) -> Option<Vec<u8>> {
-    let payload = entry.payload()?;
-    if payload.starts_with(TEX_SIGNATURE) {
-        return bullet_wad::tex_to_dds(&payload).ok();
+fn align_bank_donor(donor: &BankDonor, payload: &[u8]) -> Result<Vec<u8>, AlignError> {
+    match donor.spec.kind {
+        CompressionType::Zstd => align_bnk_zstd(
+            payload,
+            Some(&donor.path),
+            donor.spec.csz,
+            donor.spec.usz,
+            donor.spec.checksum,
+        ),
+        CompressionType::Raw => align_bnk_raw(
+            payload,
+            Some(&donor.path),
+            donor.spec.csz,
+            donor.spec.checksum,
+        ),
+        other => Err(AlignError::UnsupportedKind(other as u8)),
     }
-    Some(payload)
+}
+
+fn host_bank(pool: &mut CandidatePool, path: &str, payload: &[u8]) -> Option<(BankDonor, Vec<u8>)> {
+    let kind = if path.is_empty() {
+        BankKind::Events
+    } else {
+        bank_kind(path)
+    };
+    let prefer_stem = (!path.is_empty()).then(|| bank_stem(path));
+    let mut rejected = Vec::new();
+    let mut hosted = None;
+    for _ in 0..MAX_SLOT_TRIES {
+        let Some(donor) = pool.take_bank(kind, payload.len(), prefer_stem) else {
+            break;
+        };
+        match align_bank_donor(&donor, payload) {
+            Ok(chunk) => {
+                hosted = Some((donor, chunk));
+                break;
+            }
+            Err(e) => {
+                debug!(
+                    donor = %donor.path,
+                    error = %e,
+                    "Borrowed bank slot does not take the payload; trying the next"
+                );
+                rejected.push(donor);
+            }
+        }
+    }
+    for donor in rejected {
+        pool.release_bank(donor);
+    }
+    hosted
+}
+
+fn hostable_payload(raw: &[u8]) -> Option<Vec<u8>> {
+    if raw.starts_with(TEX_SIGNATURE) {
+        return bullet_wad::tex_to_dds(raw).ok();
+    }
+    Some(raw.to_vec())
 }
 
 pub fn host_overflow(pool: &mut CandidatePool, entries: &[&ModEntry]) -> BorrowOutcome {
     let mut outcome = BorrowOutcome::default();
+    let mut by_content: HashMap<(u64, usize), BorrowTarget> = HashMap::new();
     for (index, entry) in entries.iter().enumerate() {
         let label = || {
             if entry.path.is_empty() {
@@ -99,19 +157,67 @@ pub fn host_overflow(pool: &mut CandidatePool, entries: &[&ModEntry]) -> BorrowO
             outcome.skipped.push(label());
             continue;
         }
-        let Some(payload) = hostable_payload(entry) else {
+        let Some(raw) = entry.payload() else {
             outcome.skipped.push(label());
             continue;
         };
-        // prop（动画图 / 皮肤 bin）同样能借槽：pad_to_slot 会用 pad_prop_exact 补一个
-        // dummy 对象，引用由 repoint_mod_bins 改写。以前在这里直接跳过，导致
-        // 190 KB / 857 KB 的动画图在 14 MB 空槽还空着的情况下被报成 OUT，Ctrl+5 失效。
+        if is_bnk(&raw) {
+            match host_bank(pool, &entry.path, &raw) {
+                Some((donor, chunk)) => {
+                    outcome.placements.push((
+                        entry.hash,
+                        Placement {
+                            wad_path: donor.wad_path,
+                            data_offset: donor.data_offset,
+                            checksum: donor.spec.checksum,
+                            chunk,
+                        },
+                    ));
+                    outcome.redirects.insert(
+                        entry.hash,
+                        BorrowTarget {
+                            path_hash: donor.path_hash,
+                            path: Some(donor.path),
+                        },
+                    );
+                }
+                None => outcome.skipped.push(label()),
+            }
+            continue;
+        }
+        let content_key = (content_checksum(&raw), raw.len());
+        if let Some(existing) = by_content.get(&content_key) {
+            outcome.redirects.insert(entry.hash, existing.clone());
+            continue;
+        }
+        let Some(payload) = hostable_payload(&raw) else {
+            outcome.skipped.push(label());
+            continue;
+        };
         let dummy_index = bullet_wad::prop::DUMMY_INDEX_BASE.wrapping_add(
             u32::try_from(index)
                 .unwrap_or(0)
                 .wrapping_mul(bullet_wad::prop::DUMMY_INDEX_STRIDE),
         );
-        match host_payload(pool, extension(&entry.path), &payload, dummy_index) {
+        let hosted =
+            host_payload(pool, extension(&entry.path), &payload, dummy_index).or_else(|| {
+                if !is_texture_payload(&raw) {
+                    return None;
+                }
+                for (smaller, w, h) in bullet_wad::smaller_textures(&raw) {
+                    if let Some(placed) = host_payload(pool, Some("dds"), &smaller, dummy_index) {
+                        debug!(
+                            path = %label(),
+                            width = w,
+                            height = h,
+                            "Oversized texture hosted at lower mipmap resolution"
+                        );
+                        return Some(placed);
+                    }
+                }
+                None
+            });
+        match hosted {
             Some((slot, chunk)) => {
                 outcome.placements.push((
                     entry.hash,
@@ -122,13 +228,12 @@ pub fn host_overflow(pool: &mut CandidatePool, entries: &[&ModEntry]) -> BorrowO
                         chunk,
                     },
                 ));
-                outcome.redirects.insert(
-                    entry.hash,
-                    BorrowTarget {
-                        path_hash: slot.path_hash,
-                        path: slot.path.clone(),
-                    },
-                );
+                let target = BorrowTarget {
+                    path_hash: slot.path_hash,
+                    path: slot.path.clone(),
+                };
+                by_content.insert(content_key, target.clone());
+                outcome.redirects.insert(entry.hash, target);
             }
             None => outcome.skipped.push(label()),
         }
@@ -159,8 +264,6 @@ pub(super) fn host_payload(
     let mut rejected = Vec::new();
     let mut hosted = None;
     for _ in 0..MAX_SLOT_TRIES {
-        // 网格按文件头计数读取，后面补的零不会被读；所以对网格优先挑最大的槽，
-        // 压缩预算最宽，不会因为 8 次都撞在小槽的 csz 上限上而放弃。
         let taken = if is_mesh_payload(payload) {
             pool.take_host_big(&need)
         } else {
@@ -169,7 +272,7 @@ pub(super) fn host_payload(
         let Some(slot) = taken else {
             break;
         };
-        match align_into_slot(&slot, payload, dummy_index, ext) {
+        match align_into_slot(&slot, payload, dummy_index) {
             Ok(chunk) => {
                 hosted = Some((slot, chunk));
                 break;
