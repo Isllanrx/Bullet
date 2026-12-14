@@ -284,6 +284,34 @@ impl InjectionTrigger {
         }
     }
 
+    pub(super) fn update_wad_prefetch(
+        &self,
+        state: &bullet_core::state::AppState,
+        prefetcher: &mut bullet_app::prefetch::WadPrefetcher,
+    ) {
+        if state.phase.is_in_game() || !state.lcu_connected || state.phase == GamePhase::None {
+            prefetcher.cancel();
+            return;
+        }
+        if !state.phase.is_before_champ_select() && !state.phase.is_champ_select() {
+            return;
+        }
+        let game_dir = self.effective_game_dir(None);
+        let champion_alias = state.champion_id.and_then(|id| {
+            bullet_classic::client_data::champion_alias(
+                &game_dir,
+                bullet_classic::builder::normalize_champion_id(id),
+            )
+        });
+        prefetcher.warm_for(
+            &game_dir,
+            bullet_app::prefetch::PrefetchTarget {
+                map_id: state.queue.as_ref().map(|q| q.map_id),
+                champion_alias,
+            },
+        );
+    }
+
     pub(super) fn spawn_map_prewarm(
         &self,
         selection: bullet_core::mods::ModSelection,

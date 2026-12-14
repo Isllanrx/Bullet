@@ -7,7 +7,19 @@ const INDENT: &str = "    ";
 
 #[must_use]
 pub fn settings_path(game_dir: &Path) -> Option<PathBuf> {
-    Some(game_dir.parent()?.join("Config").join(SETTINGS_FILE))
+    let install = game_dir.parent()?;
+    let riot = install.join("Config").join(SETTINGS_FILE);
+    if riot.is_file() {
+        return Some(riot);
+    }
+    let wegame = install
+        .join("LeagueClient")
+        .join("Config")
+        .join(SETTINGS_FILE);
+    if wegame.is_file() {
+        return Some(wegame);
+    }
+    Some(riot)
 }
 
 pub fn disable_crash_reporting(game_dir: &Path) -> Result<bool, PlatformError> {

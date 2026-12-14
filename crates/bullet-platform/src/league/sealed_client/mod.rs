@@ -20,8 +20,35 @@ impl SealedClient {
 
 #[must_use]
 pub fn looks_tencent(path: &Path) -> bool {
-    let text = path.to_string_lossy().to_ascii_lowercase();
-    text.contains("wegame") || text.contains("tencent")
+    let text = path.to_string_lossy();
+    let lower = text.to_ascii_lowercase();
+    lower.contains("wegame")
+        || lower.contains("tencent")
+        || lower.contains("rail_apps")
+        || lower.contains("\\tcls")
+        || lower.contains("/tcls")
+        || text.contains("英雄联盟")
+        || path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("LeagueClient"))
+}
+
+#[must_use]
+pub fn is_tencent_game_dir(game_dir: &Path) -> bool {
+    looks_tencent(game_dir)
+        || game_dir
+            .join("DATA")
+            .join("FINAL")
+            .join("Localized")
+            .join("Global.zh_CN.wad.client")
+            .is_file()
+        || game_dir.parent().is_some_and(|root| {
+            root.join("LeagueClient")
+                .join("LeagueClientUx.exe")
+                .is_file()
+        })
 }
 
 #[must_use]
@@ -89,8 +116,35 @@ mod tests {
     fn the_tencent_install_is_recognised_by_path_alone() {
         assert!(looks_tencent(Path::new(r"D:\WeGameApps\LeagueClient")));
         assert!(looks_tencent(Path::new(r"C:\Tencent\LOL")));
+        assert!(looks_tencent(Path::new(r"D:\rail_apps\LOL\Game")));
+        assert!(looks_tencent(Path::new(r"E:\Game\TCLS\Client.exe")));
+        assert!(looks_tencent(Path::new(r"D:\Games\英雄联盟\Game")));
+        assert!(looks_tencent(Path::new(
+            r"D:\CustomDir\LeagueClient\lockfile"
+        )));
         assert!(!looks_tencent(Path::new(
             r"C:\Riot Games\League of Legends"
         )));
+    }
+
+    #[test]
+    fn tencent_game_dir_recognises_zh_cn_wad_and_league_client_sibling() {
+        let root = std::env::temp_dir().join(format!("bullet-cn-detect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root); // ignore-ok: test cleanup
+        let game = root.join("Game");
+        assert!(!is_tencent_game_dir(&game));
+
+        let loc = game.join("DATA").join("FINAL").join("Localized");
+        std::fs::create_dir_all(&loc).unwrap();
+        std::fs::write(loc.join("Global.zh_CN.wad.client"), b"RW").unwrap();
+        assert!(is_tencent_game_dir(&game));
+
+        let _ = std::fs::remove_dir_all(&loc); // ignore-ok: test cleanup
+        let lc = root.join("LeagueClient");
+        std::fs::create_dir_all(&lc).unwrap();
+        std::fs::write(lc.join("LeagueClientUx.exe"), b"MZ").unwrap();
+        assert!(is_tencent_game_dir(&game));
+
+        let _ = std::fs::remove_dir_all(&root); // ignore-ok: test cleanup
     }
 }
