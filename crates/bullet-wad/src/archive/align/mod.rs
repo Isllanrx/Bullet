@@ -3,6 +3,7 @@ mod chunk;
 mod constructions;
 mod frame;
 mod xxh3;
+mod xxh3_asm;
 
 #[cfg(test)]
 mod tests;

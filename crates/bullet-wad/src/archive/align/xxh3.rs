@@ -40,7 +40,7 @@ pub fn acc_init() -> [u64; 8] {
     ]
 }
 
-pub fn acc_512(acc: &mut [u64; 8], data: &[u8], sec: &[u8], start_lane: usize) {
+pub(crate) fn acc_512_scalar(acc: &mut [u64; 8], data: &[u8], sec: &[u8], start_lane: usize) {
     for i in start_lane..8 {
         let dv = le64(data, i * 8);
         let sk = le64(sec, i * 8);
@@ -50,7 +50,14 @@ pub fn acc_512(acc: &mut [u64; 8], data: &[u8], sec: &[u8], start_lane: usize) {
     }
 }
 
-pub fn scramble(acc: &mut [u64; 8], sec: &[u8]) {
+pub fn acc_512(acc: &mut [u64; 8], data: &[u8], sec: &[u8], start_lane: usize) {
+    if start_lane == 0 && super::xxh3_asm::try_acc_512_full(acc, data, sec) {
+        return;
+    }
+    acc_512_scalar(acc, data, sec, start_lane);
+}
+
+pub(crate) fn scramble_scalar(acc: &mut [u64; 8], sec: &[u8]) {
     for (i, lane) in acc.iter_mut().enumerate() {
         let sk = le64(sec, i * 8);
         *lane ^= *lane >> 47;
@@ -59,16 +66,30 @@ pub fn scramble(acc: &mut [u64; 8], sec: &[u8]) {
     }
 }
 
-pub fn accumulate_blocks(acc: &mut [u64; 8], buf: &[u8], first: usize, last: usize) {
+pub fn scramble(acc: &mut [u64; 8], sec: &[u8]) {
+    if super::xxh3_asm::try_scramble(acc, sec) {
+        return;
+    }
+    scramble_scalar(acc, sec);
+}
+
+pub(crate) fn accumulate_blocks_scalar(acc: &mut [u64; 8], buf: &[u8], first: usize, last: usize) {
     let mut block = first;
     while block < last {
         let base = block * 1024;
         for s in 0..16 {
-            acc_512(acc, &buf[base + s * 64..], &SECRET[s * 8..], 0);
+            acc_512_scalar(acc, &buf[base + s * 64..], &SECRET[s * 8..], 0);
         }
-        scramble(acc, &SECRET[128..192]);
+        scramble_scalar(acc, &SECRET[128..192]);
         block += 1;
     }
+}
+
+pub fn accumulate_blocks(acc: &mut [u64; 8], buf: &[u8], first: usize, last: usize) {
+    if super::xxh3_asm::try_accumulate_blocks(acc, buf, first, last) {
+        return;
+    }
+    accumulate_blocks_scalar(acc, buf, first, last);
 }
 
 pub fn scramble_lane(mut x: u64, sk: u64) -> u64 {
