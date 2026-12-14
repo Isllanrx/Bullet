@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tracing::warn;
 
 use crate::error::WadError;
-use crate::hash::content_checksum;
+use crate::hash::{content_checksum, wad_path_hash};
 use crate::wad::CompressionType;
 use crate::writer::{Payload, WriterEntry};
 
@@ -38,6 +38,8 @@ struct Record {
 
 #[derive(Debug)]
 pub struct ModPkg {
+    layers: Vec<(String, u32)>,
+    paths: Vec<String>,
     wads: Vec<String>,
     base: u32,
     records: Vec<Record>,
@@ -127,19 +129,24 @@ impl ModPkg {
         let mut offset = 20 + signature;
 
         let mut base = None;
+        let mut layers = Vec::new();
         for index in 0..count(&mut reader, "layers")? {
             let name = counted_string(&mut reader)?;
-            take::<4>(&mut reader)?;
+            let priority = u32_le(&mut reader)?;
             offset += 8 + name.len() as u64;
             if name.eq_ignore_ascii_case(BASE_LAYER) {
                 base = Some(index);
             }
+            layers.push((name, priority));
         }
         let base = base.ok_or_else(|| invalid("no base layer"))?;
         offset += 4;
 
+        let mut paths = Vec::new();
         for _ in 0..count(&mut reader, "paths")? {
-            offset += nul_string(&mut reader)?.len() as u64 + 1;
+            let p = nul_string(&mut reader)?;
+            offset += p.len() as u64 + 1;
+            paths.push(p);
         }
         offset += 4;
 
@@ -184,20 +191,17 @@ impl ModPkg {
                 wad,
             });
         }
-        let other_layers = records.iter().filter(|r| r.layer != base).count();
-        let loose = records
-            .iter()
-            .filter(|r| r.layer == base && r.wad == NONE)
-            .count();
-        if other_layers > 0 || loose > 0 {
+        let loose = records.iter().filter(|r| r.wad == NONE).count();
+        if loose > 0 {
             warn!(
-                other_layers,
                 loose,
                 chunks = records.len(),
-                "Mod package chunks outside the base layer's WADs are ignored"
+                "Mod package chunks without a target WAD are ignored"
             );
         }
         Ok(Self {
+            layers,
+            paths,
             wads,
             base,
             records,
@@ -205,8 +209,24 @@ impl ModPkg {
     }
 
     #[must_use]
+    pub fn layer_names(&self) -> Vec<String> {
+        self.layers.iter().map(|(name, _)| name.clone()).collect()
+    }
+
+    #[must_use]
+    pub fn path_map(&self) -> BTreeMap<u64, String> {
+        self.paths
+            .iter()
+            .filter(|p| !p.is_empty())
+            .map(|p| (wad_path_hash(p), p.clone()))
+            .collect()
+    }
+
+    #[must_use]
     pub fn wad_names(&self) -> BTreeSet<String> {
-        self.base_records()
+        self.records
+            .iter()
+            .filter(|record| record.wad != NONE)
             .map(|record| self.wads[record.wad as usize].clone())
             .collect()
     }
@@ -214,6 +234,15 @@ impl ModPkg {
     #[must_use]
     pub fn base_size(&self) -> u64 {
         self.base_records()
+            .map(|record| record.uncompressed_size)
+            .fold(0, u64::saturating_add)
+    }
+
+    #[must_use]
+    pub fn total_size(&self) -> u64 {
+        self.records
+            .iter()
+            .filter(|record| record.wad != NONE)
             .map(|record| record.uncompressed_size)
             .fold(0, u64::saturating_add)
     }
@@ -226,13 +255,42 @@ impl ModPkg {
 
     pub fn base_wads(
         &self,
+        reader: impl Read + Seek,
+    ) -> Result<BTreeMap<String, BTreeMap<u64, WriterEntry>>, WadError> {
+        let recs: Vec<&Record> = self.base_records().collect();
+        self.read_records(reader, &recs)
+    }
+
+    pub fn all_wads(
+        &self,
+        reader: impl Read + Seek,
+    ) -> Result<BTreeMap<String, BTreeMap<u64, WriterEntry>>, WadError> {
+        let mut recs: Vec<&Record> = self
+            .records
+            .iter()
+            .filter(|record| record.wad != NONE)
+            .collect();
+        recs.sort_by_key(|record| {
+            let is_extra = record.layer != self.base;
+            let prio = self
+                .layers
+                .get(record.layer as usize)
+                .map_or(0, |(_, p)| *p);
+            (is_extra, prio, record.layer)
+        });
+        self.read_records(reader, &recs)
+    }
+
+    fn read_records(
+        &self,
         mut reader: impl Read + Seek,
+        recs: &[&Record],
     ) -> Result<BTreeMap<String, BTreeMap<u64, WriterEntry>>, WadError> {
         let file_len = reader.seek(SeekFrom::End(0)).map_err(io)?;
         let mut wads: BTreeMap<String, BTreeMap<u64, WriterEntry>> = BTreeMap::new();
         let mut duplicates = 0usize;
         let mut first_duplicate = None;
-        for record in self.base_records() {
+        for &record in recs {
             let end = record
                 .data_offset
                 .checked_add(record.compressed_size)

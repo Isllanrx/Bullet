@@ -334,6 +334,26 @@ fn sidecar_extracts_matching_actions_and_aliases() {
         ),
         "ASSETS/Sounds/Wwise2016/VO/Characters/Neeko/Skins/Skin10/Neeko_Skin10_VO_basetag_events.bnk"
     );
+    assert_eq!(
+        banks::localized_bank_path(
+            "assets/sounds/wwise2016/vo/en_us/characters/viego/skins/skin43/viego_skin43_vo_events.bnk",
+            "pt_BR"
+        )
+        .as_deref(),
+        Some(
+            "assets/sounds/wwise2016/vo/pt_br/characters/viego/skins/skin43/viego_skin43_vo_events.bnk"
+        )
+    );
+    assert_eq!(
+        banks::localized_bank_path(
+            "assets/sounds/wwise2016/vo/en_us/characters/viego/skins/skin43/viego_skin43_vo_events.bnk",
+            "zh_CN"
+        )
+        .as_deref(),
+        Some(
+            "assets/sounds/wwise2016/vo/zh_cn/characters/viego/skins/skin43/viego_skin43_vo_events.bnk"
+        )
+    );
 }
 
 #[test]

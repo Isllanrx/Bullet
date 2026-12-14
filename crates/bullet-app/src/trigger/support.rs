@@ -268,6 +268,9 @@ impl InjectionTrigger {
             "Pipeline provider resolved"
         );
 
+        let active_map = self.state_rx.borrow().queue.as_ref().map(|q| q.map_id);
+        bullet_inject::wadalign::set_active_map_id(active_map);
+
         PipelineConfig {
             provider_kind,
             native_host_exe,
@@ -289,7 +292,10 @@ impl InjectionTrigger {
         state: &bullet_core::state::AppState,
         prefetcher: &mut bullet_app::prefetch::WadPrefetcher,
     ) {
-        if state.phase.is_in_game() || !state.lcu_connected || state.phase == GamePhase::None {
+        if state.phase.is_in_game()
+            || !state.lcu_connected
+            || matches!(state.phase, GamePhase::None | GamePhase::Finalization)
+        {
             prefetcher.cancel();
             return;
         }

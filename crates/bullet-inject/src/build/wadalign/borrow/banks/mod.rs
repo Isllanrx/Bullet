@@ -8,13 +8,16 @@ use std::path::PathBuf;
 pub enum BankKind {
     Events,
     Audio,
+    Wpk,
     Other,
 }
 
 #[must_use]
 pub fn bank_kind(path: &str) -> BankKind {
     let lower = path.to_ascii_lowercase();
-    if lower.ends_with("_events.bnk") {
+    if lower.ends_with(".wpk") {
+        BankKind::Wpk
+    } else if lower.ends_with("_events.bnk") {
         BankKind::Events
     } else if lower.ends_with("_audio.bnk") {
         BankKind::Audio
@@ -25,7 +28,8 @@ pub fn bank_kind(path: &str) -> BankKind {
 
 #[must_use]
 pub fn is_bank_path(path: &str) -> bool {
-    path.to_ascii_lowercase().ends_with(".bnk")
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".bnk") || lower.ends_with(".wpk")
 }
 
 #[derive(Debug, Clone)]
@@ -39,6 +43,11 @@ pub struct BankDonor {
     pub tier: u8,
 }
 
+pub const SHARED_MAP_EVENTS_DONORS: [&str; 2] = [
+    "assets/sounds/wwise2016/sfx/shared/items_sightward_skin09_events.bnk",
+    "assets/sounds/wwise2016/sfx/shared/env_map11_bloom2025_events.bnk",
+];
+
 pub const MAP11_EVENTS_DONORS: [&str; 3] = [
     "assets/sounds/wwise2016/sfx/shared/mode_ruby_global_sfx_events.bnk",
     "assets/sounds/wwise2016/sfx/shared/items_sightward_skin09_events.bnk",
@@ -50,6 +59,15 @@ pub const MAP12_EVENTS_DONORS: [&str; 5] = [
     "assets/sounds/wwise2016/sfx/shared/mode_slime2018_sfx_events.bnk",
     "assets/sounds/wwise2016/sfx/shared/items_sightward_skin09_events.bnk",
     "assets/sounds/wwise2016/sfx/shared/env_map11_bloom2025_events.bnk",
+    "assets/sounds/wwise2016/sfx/shared/env_map14_sfx_events.bnk",
+];
+
+const MAP11_ONLY_EVENTS_DONORS: [&str; 1] =
+    ["assets/sounds/wwise2016/sfx/shared/mode_ruby_global_sfx_events.bnk"];
+
+const MAP12_ONLY_EVENTS_DONORS: [&str; 3] = [
+    "assets/sounds/wwise2016/sfx/shared/mode_jade_sfx_events.bnk",
+    "assets/sounds/wwise2016/sfx/shared/mode_slime2018_sfx_events.bnk",
     "assets/sounds/wwise2016/sfx/shared/env_map14_sfx_events.bnk",
 ];
 
@@ -79,21 +97,42 @@ fn add_donor(
     });
 }
 
-fn champion_bank_candidates(champion: &str) -> Vec<String> {
+fn skin_tokens() -> Vec<String> {
+    std::iter::once("base".to_owned())
+        .chain((1..=99).flat_map(|n| {
+            if n < 10 {
+                vec![format!("skin0{n}"), format!("skin{n}")]
+            } else {
+                vec![format!("skin{n}")]
+            }
+        }))
+        .collect()
+}
+
+fn champion_bank_candidates(champion: &str, locale: Option<&str>) -> Vec<String> {
     let mut paths = Vec::new();
     let lower = champion.to_ascii_lowercase();
-    let skins = std::iter::once("base".to_owned()).chain((1..=99).flat_map(|n| {
-        if n < 10 {
-            vec![format!("skin0{n}"), format!("skin{n}")]
+    for skin in skin_tokens() {
+        if let Some(loc) = locale {
+            let loc_low = loc.to_ascii_lowercase();
+            paths.push(format!(
+                "assets/sounds/wwise2016/vo/{loc_low}/characters/{lower}/skins/{skin}/{lower}_{skin}_vo_events.bnk"
+            ));
+            paths.push(format!(
+                "assets/sounds/wwise2016/vo/{loc_low}/characters/{lower}/skins/{skin}/{lower}_{skin}_vo_audio.bnk"
+            ));
+            paths.push(format!(
+                "assets/sounds/wwise2016/vo/{loc_low}/characters/{lower}/skins/{skin}/{lower}_{skin}_vo_audio.wpk"
+            ));
         } else {
-            vec![format!("skin{n}")]
-        }
-    }));
-    for skin in skins {
-        for bus in ["sfx", "mus"] {
-            for suffix in ["events", "audio"] {
+            for bus in ["sfx", "mus"] {
+                for suffix in ["events", "audio"] {
+                    paths.push(format!(
+                        "assets/sounds/wwise2016/sfx/characters/{lower}/skins/{skin}/{lower}_{skin}_{bus}_{suffix}.bnk"
+                    ));
+                }
                 paths.push(format!(
-                    "assets/sounds/wwise2016/sfx/characters/{lower}/skins/{skin}/{lower}_{skin}_{bus}_{suffix}.bnk"
+                    "assets/sounds/wwise2016/sfx/characters/{lower}/skins/{skin}/{lower}_{skin}_{bus}_audio.wpk"
                 ));
             }
         }
@@ -101,62 +140,39 @@ fn champion_bank_candidates(champion: &str) -> Vec<String> {
     paths
 }
 
-fn champion_mount_names(hosts: &HostIndex) -> Vec<String> {
-    hosts
-        .iter()
-        .filter(|(_, slots)| {
-            slots.first().is_some_and(|s| {
-                s.wad_path
-                    .parent()
-                    .and_then(|p| p.file_name())
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.eq_ignore_ascii_case("Champions"))
-            })
-        })
-        .map(|(mount, _)| mount.clone())
-        .filter(|mount| !mount.contains('.'))
-        .collect()
-}
-
-#[must_use]
-pub fn discover_bank_donors(
-    hosts: &HostIndex,
-    referenced_lower: &HashSet<String>,
-    replaced: &HashSet<u64>,
-    used: &HashSet<(PathBuf, u64)>,
-) -> Vec<BankDonor> {
-    let mut donors = Vec::new();
-    let mut seen: HashSet<(PathBuf, u64)> = used.clone();
-
-    for champion in champion_mount_names(hosts) {
-        let Some(slots) = hosts.get(&champion) else {
+fn champion_mounts(hosts: &HostIndex) -> Vec<(String, String, Option<String>)> {
+    let mut out = Vec::new();
+    for (mount, slots) in hosts {
+        let is_champ = slots.first().is_some_and(|s| {
+            s.wad_path
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("Champions"))
+        });
+        if !is_champ {
             continue;
-        };
-        let by_hash: HashMap<u64, &HostSlot> = slots
-            .iter()
-            .filter(|s| !s.shared)
-            .map(|s| (s.path_hash, s))
-            .collect();
-        for path in champion_bank_candidates(&champion) {
-            if referenced_lower.contains(&path) {
-                continue;
-            }
-            let hash = wad_path_hash(&path);
-            if replaced.contains(&hash) {
-                continue;
-            }
-            if let Some(slot) = by_hash.get(&hash) {
-                add_donor(&mut donors, &mut seen, slot, path, 1);
-            }
+        }
+        match mount.split_once('.') {
+            Some((champ, loc)) => out.push((mount.clone(), champ.to_owned(), Some(loc.to_owned()))),
+            None => out.push((mount.clone(), mount.clone(), None)),
         }
     }
+    out
+}
 
-    for (mount, list) in [
-        ("map11", MAP11_EVENTS_DONORS.as_slice()),
-        ("map12", MAP12_EVENTS_DONORS.as_slice()),
-    ] {
-        let Some(slots) = hosts.get(mount) else {
-            continue;
+struct BankCollector<'a> {
+    hosts: &'a HostIndex,
+    referenced_lower: &'a HashSet<String>,
+    replaced: &'a HashSet<u64>,
+    seen: HashSet<(PathBuf, u64)>,
+    out: Vec<BankDonor>,
+}
+
+impl<'a> BankCollector<'a> {
+    fn collect_map_list(&mut self, mount: &str, list: &[&str], tier: u8) {
+        let Some(slots) = self.hosts.get(mount) else {
+            return;
         };
         let by_hash: HashMap<u64, &HostSlot> = slots
             .iter()
@@ -167,23 +183,98 @@ pub fn discover_bank_donors(
             for candidate in [
                 (*events_path).to_owned(),
                 events_path.replace("_events.bnk", "_audio.bnk"),
+                events_path.replace("_events.bnk", "_audio.wpk"),
             ] {
-                if referenced_lower.contains(&candidate) {
+                if self.referenced_lower.contains(&candidate) {
                     continue;
                 }
                 let hash = wad_path_hash(&candidate);
-                if replaced.contains(&hash) {
+                if self.replaced.contains(&hash) {
                     continue;
                 }
                 if let Some(slot) = by_hash.get(&hash) {
-                    add_donor(&mut donors, &mut seen, slot, candidate, 2);
+                    add_donor(&mut self.out, &mut self.seen, slot, candidate, tier);
                 }
             }
         }
     }
+}
 
-    donors.sort_by_key(|d| (d.tier, d.spec.usz, d.spec.csz, d.path_hash));
-    donors
+#[must_use]
+pub fn discover_bank_donors(
+    hosts: &HostIndex,
+    referenced_lower: &HashSet<String>,
+    replaced: &HashSet<u64>,
+    used: &HashSet<(PathBuf, u64)>,
+) -> Vec<BankDonor> {
+    discover_bank_donors_for_map(hosts, None, referenced_lower, replaced, used)
+}
+
+#[must_use]
+pub fn discover_bank_donors_for_map(
+    hosts: &HostIndex,
+    map_id: Option<u32>,
+    referenced_lower: &HashSet<String>,
+    replaced: &HashSet<u64>,
+    used: &HashSet<(PathBuf, u64)>,
+) -> Vec<BankDonor> {
+    let mut collector = BankCollector {
+        hosts,
+        referenced_lower,
+        replaced,
+        seen: used.clone(),
+        out: Vec::new(),
+    };
+
+    for (mount, champion, locale) in champion_mounts(hosts) {
+        let Some(slots) = hosts.get(&mount) else {
+            continue;
+        };
+        let by_hash: HashMap<u64, &HostSlot> = slots
+            .iter()
+            .filter(|s| !s.shared)
+            .map(|s| (s.path_hash, s))
+            .collect();
+        for path in champion_bank_candidates(&champion, locale.as_deref()) {
+            if referenced_lower.contains(&path) {
+                continue;
+            }
+            let hash = wad_path_hash(&path);
+            if replaced.contains(&hash) {
+                continue;
+            }
+            if let Some(slot) = by_hash.get(&hash) {
+                add_donor(&mut collector.out, &mut collector.seen, slot, path, 1);
+            }
+        }
+    }
+
+    let primary_map = match map_id {
+        Some(12) => "map12",
+        Some(30) => "map30",
+        Some(453) => "map453",
+        _ => "map11",
+    };
+
+    if hosts.contains_key(primary_map) {
+        collector.collect_map_list(primary_map, &SHARED_MAP_EVENTS_DONORS, 2);
+    } else {
+        for fallback in ["map11", "map12"] {
+            collector.collect_map_list(fallback, &SHARED_MAP_EVENTS_DONORS, 2);
+        }
+    }
+
+    match map_id {
+        Some(12) => collector.collect_map_list("map12", &MAP12_ONLY_EVENTS_DONORS, 3),
+        Some(453) => collector.collect_map_list("map453", &MAP12_ONLY_EVENTS_DONORS, 3),
+        Some(30) => collector.collect_map_list("map30", &SHARED_MAP_EVENTS_DONORS, 3),
+        _ => collector.collect_map_list("map11", &MAP11_ONLY_EVENTS_DONORS, 3),
+    }
+
+    collector
+        .out
+        .sort_by_key(|d| (d.tier, d.spec.usz, d.spec.csz, d.path_hash));
+    collector.out
 }
 
 #[cfg(test)]

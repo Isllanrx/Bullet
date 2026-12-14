@@ -165,5 +165,6 @@ pub fn required_tool_files(paths: &ResolvedPaths) -> Vec<PathBuf> {
 }
 
 pub fn tools_ready(paths: &ResolvedPaths) -> bool {
-    required_tool_files(paths).iter().all(|file| file.is_file())
+    paths.game_dir.join("DATA").join("FINAL").is_dir()
+        || required_tool_files(paths).iter().all(|file| file.is_file())
 }

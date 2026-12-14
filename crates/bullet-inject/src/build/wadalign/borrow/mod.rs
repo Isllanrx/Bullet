@@ -6,7 +6,10 @@ mod place;
 pub mod pool;
 mod rewrite;
 
-pub use banks::{BankDonor, BankKind, bank_kind, discover_bank_donors, is_bank_path};
+pub use banks::{
+    BankDonor, BankKind, bank_kind, discover_bank_donors, discover_bank_donors_for_map,
+    is_bank_path,
+};
 pub use fonts::{client_locales, discover_font_donors, other_language_fonts};
 pub use freed::{freed_slots, reachable};
 pub use index::{

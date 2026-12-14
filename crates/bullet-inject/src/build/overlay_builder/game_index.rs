@@ -11,7 +11,7 @@ static GAME_INDEX_CACHE: Mutex<BTreeMap<PathBuf, CachedIndex>> = Mutex::new(BTre
 
 static INDEX_CACHE_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-const INDEX_CACHE_MAGIC: &[u8; 8] = b"BIDX0001";
+const INDEX_CACHE_MAGIC: &[u8; 8] = b"BIDX0002";
 
 pub fn persist_game_index_in(dir: &Path) {
     let _ = INDEX_CACHE_FILE.set(dir.join("game_index.bin")); // ignore-ok: the first caller decides where the index lives for the whole run
@@ -36,14 +36,16 @@ pub fn get_or_index_game(game_dir: &Path) -> Result<Arc<GameIndexMap>, InjectErr
         .canonicalize()
         .unwrap_or_else(|_| game_dir.to_path_buf());
 
-    let mut cache = GAME_INDEX_CACHE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(cached) = cache.get(&key) {
-        if cached.fingerprint == fingerprint {
-            return Ok(Arc::clone(&cached.index));
+    {
+        let cache = GAME_INDEX_CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(cached) = cache.get(&key) {
+            if cached.fingerprint == fingerprint {
+                return Ok(Arc::clone(&cached.index));
+            }
+            info!(game = %game_dir.display(), "Game WAD files changed since they were indexed; indexing again");
         }
-        info!(game = %game_dir.display(), "Game WAD files changed since they were indexed; indexing again");
     }
     let saved = INDEX_CACHE_FILE.get();
     let index = match saved.and_then(|file| load_index(file, fingerprint, game_dir)) {
@@ -59,6 +61,9 @@ pub fn get_or_index_game(game_dir: &Path) -> Result<Arc<GameIndexMap>, InjectErr
             Arc::new(index)
         }
     };
+    let mut cache = GAME_INDEX_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.insert(
         key,
         CachedIndex {
@@ -287,9 +292,6 @@ pub(super) fn index_game(
                 names,
             },
         );
-    }
-    for tft in TFT_MOUNTS {
-        index.remove(tft);
     }
     if skipped > 0 || unreadable > 0 {
         warn!(

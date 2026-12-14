@@ -1,5 +1,6 @@
 mod hosted;
 mod pass;
+mod stage;
 
 pub use pass::{BorrowPass, run, run_in};
 

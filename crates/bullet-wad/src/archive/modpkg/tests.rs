@@ -159,3 +159,39 @@ fn a_damaged_or_hostile_package_is_refused() {
     assert!(ModPkg::read_index(Cursor::new(b"PK\x03\x04 not a modpkg")).is_err());
     assert!(is_modpkg(&good) && !is_modpkg(b"PK\x03\x04"));
 }
+
+#[test]
+fn all_wads_merges_higher_priority_layers_over_base_and_preserves_paths() {
+    let bytes = package(
+        &["base", "chroma"],
+        &["zed.wad.client"],
+        &[
+            chunk(1, b"base skin", true, 0, 0),
+            chunk(2, b"base only", false, 0, 0),
+            chunk(1, b"chroma override", true, 1, 0),
+            chunk(3, b"chroma extra", true, 1, 0),
+        ],
+    );
+    let pkg = ModPkg::read_index(Cursor::new(&bytes)).expect("index");
+    assert_eq!(pkg.layer_names(), vec!["base", "chroma"]);
+    assert_eq!(
+        pkg.path_map()
+            .get(&wad_path_hash("0000000000000001.bin"))
+            .map(String::as_str),
+        Some("0000000000000001.bin")
+    );
+    assert!(pkg.total_size() > 0);
+
+    let merged = pkg.all_wads(Cursor::new(&bytes)).expect("merged");
+    let zed = &merged["zed"];
+    assert_eq!(zed.keys().copied().collect::<Vec<_>>(), vec![1, 2, 3]);
+    assert_eq!(
+        zstd::decode_all(stored(&zed[&1])).expect("frame"),
+        b"chroma override"
+    );
+    assert_eq!(stored(&zed[&2]), b"base only");
+    assert_eq!(
+        zstd::decode_all(stored(&zed[&3])).expect("frame"),
+        b"chroma extra"
+    );
+}

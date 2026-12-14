@@ -24,7 +24,7 @@ pub(crate) const STAGING_HEADROOM: u64 = 512 * 1024 * 1024;
 pub(crate) fn unpacked_size(path: &Path) -> u64 {
     let on_disk = std::fs::metadata(path).map_or(0, |m| m.len());
     let declared = if is_modpkg_file(path) {
-        read_modpkg(path).ok().map(|package| package.base_size())
+        read_modpkg(path).ok().map(|package| package.total_size())
     } else {
         std::fs::File::open(path)
             .ok()
@@ -60,7 +60,7 @@ pub(crate) fn unpack_modpkg(path: &Path, name: &str, into: &Path) -> Result<usiz
     let package = read_modpkg(path).map_err(|e| failed(&e))?;
     let file = std::fs::File::open(path).map_err(|e| failed(&e))?;
     let wads = package
-        .base_wads(std::io::BufReader::new(file))
+        .all_wads(std::io::BufReader::new(file))
         .map_err(|e| failed(&e))?;
     let wad_dir = into.join("WAD");
     std::fs::create_dir_all(&wad_dir).map_err(|e| failed(&e))?;
