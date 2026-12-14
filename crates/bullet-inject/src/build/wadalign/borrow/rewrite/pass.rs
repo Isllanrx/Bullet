@@ -41,7 +41,10 @@ fn pool_for(
 }
 
 fn host(pool: &mut CandidatePool, entries: &[ModEntry], overflow: &[usize]) -> BorrowOutcome {
-    let picked: Vec<&ModEntry> = overflow.iter().filter_map(|i| entries.get(*i)).collect();
+    // 大的先借：形态三件套（合并 skn 2.5 MB、含 form 状态的 bin、动画图）只有最大的槽放得下，
+    // 让几百 KB 的 skin0.bin 先挑走 2 MB 槽，大件就只能落空、Ctrl+5 随之失效。
+    let mut picked: Vec<&ModEntry> = overflow.iter().filter_map(|i| entries.get(*i)).collect();
+    picked.sort_by_key(|e| std::cmp::Reverse(e.uncompressed_size));
     host_overflow(pool, &picked)
 }
 
@@ -103,8 +106,14 @@ pub fn run(
         let Some(entry) = entries.get(index) else {
             continue;
         };
+        // 路径为空（只有 hash）的条目以前一律不算 BIN，于是永远进不了 BinHoster，
+        // 还被留在 unplaced_bins 里，连带把它引用到的网格/动画图的 redirect 判成不可达。
+        // 按内容判断才不会漏。
         let is_bin = rewrite.entries.contains_key(&entry.hash)
-            || entry.path.to_ascii_lowercase().ends_with(".bin");
+            || entry.path.to_ascii_lowercase().ends_with(".bin")
+            || entry
+                .payload()
+                .is_some_and(|payload| bullet_wad::prop::is_prop(&payload));
         let linkable = entry.game_wad.as_deref().is_some_and(links_borrowed_files);
         if !is_bin || !linkable || !unplaced_bins.contains(&entry.hash) {
             continue;
@@ -121,17 +130,16 @@ pub fn run(
             .get(*i)
             .is_none_or(|e| !placed_bins.contains(&e.hash))
     });
-    let unplaced_bins: HashSet<u64> = unplaced_bins.difference(&placed_bins).copied().collect();
-
     let mut dropped = Vec::new();
     for hash in hosted.redirects.keys().copied().collect::<Vec<_>>() {
+        // 只要有一条被改写过的 BIN 引用了这个借来的文件，指针就成立。
+        // 以前还要求「引用它的那条 BIN 本身已经放进槽」，但 BIN 走借槽时不会登记
+        // 进 placed_bins，于是网格尽管已借到 14 MB 槽，仍被当成没人引用而丢掉。
+        // 多写一个没人引用的槽是无害的，丢指针才会让皮肤退回官方资源。
         let same_donor = hosted.redirects.get(&hash) == probe.redirects.get(&hash);
         let reachable = same_donor
             && !rewrite.unreachable.contains(&hash)
-            && rewrite
-                .covered_by
-                .get(&hash)
-                .is_some_and(|bins| bins.iter().any(|bin| !unplaced_bins.contains(bin)));
+            && rewrite.covered_by.contains_key(&hash);
         if !reachable {
             dropped.push(hash);
         }

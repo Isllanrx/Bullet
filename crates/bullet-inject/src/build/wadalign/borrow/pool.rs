@@ -5,12 +5,23 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const GLOBAL_WAD: &str = "global.wad.client";
+/// UI.wad.client 随界面一起挂载，里面装着各语言字体；中文客户端只用自己那几套，
+/// 其余语言的字体永远不打开，是 3.7–14.4 MB 的整块空闲槽。
+/// Bootstrap.windows.wad.client 不能用：客户端启动就读它，写进去的网格会被当字体解析，
+/// 客户端直接起不来（实测维耶戈 / 卡特琳娜都卡在重连）。
+const UI_WAD: &str = "ui.wad.client";
 
+/// 借槽只发生在「客户端无论玩什么都挂载」的 WAD 里：Global 和 UI。
+/// 别的 WAD 只在对应英雄/地图/模式上场时才挂载，注入进去的 BIN，
+/// 换成本模式就读不到，皮肤会直接加载失败。
 #[must_use]
 pub fn is_global_wad(wad: &Path) -> bool {
     wad.file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.to_ascii_lowercase() == GLOBAL_WAD)
+        .is_some_and(|name| {
+            let name = name.to_ascii_lowercase();
+            name == GLOBAL_WAD || name == UI_WAD
+        })
 }
 
 #[derive(Debug, Clone)]
@@ -95,10 +106,35 @@ pub const UNLOADED_DONOR_PATHS: [&str; 40] = [
     "ASSETS/UX/TFT/RotationalShop/Content/ArenaCelebrationTomorrow/MythicStore_CelebrationOfTomorrow_Arena.tex",
 ];
 
+/// UI.wad.client 里中文客户端**永远不加载**的字体槽。不是照名字猜的：按游戏自己的
+/// `ux/fonts` 描述（每个字体按 localeTypes/localeName 列语言）筛出「所有提及都在
+/// 非中文语言下」的那些，默认字体、字族字体、以及被任何中文条目提到的都排除——
+/// 与 Bocchi 的 `other_language_fonts()` 同一套判定，本机实测 14 个：
+/// NotoSansCJK 14.4 MB、BeaufortforLOLJa 4.2/4.19 MB、ArialJa 4.08 MB、
+/// SpiegelJa 3.95/3.75 MB、GillSansJa 3.44 MB、FZXHYSZK 2.19 MB 等。
+/// 多形态皮肤的合并 skn（2.1–2.6 MB）和改写后的 bank 只有这些槽放得下。
+pub const FONT_DONOR_PATHS: [&str; 14] = [
+    "ASSETS/UX/Fonts/NotoSansCJK-Regular.ttf",
+    "ASSETS/UX/Fonts/BeaufortforLOLJa-Bold.ttf",
+    "ASSETS/UX/Fonts/BeaufortforLOLJa-Regular.ttf",
+    "ASSETS/UX/Fonts/ArialJa-Regular.ttf",
+    "ASSETS/UX/Fonts/SpiegelJa-Regular.ttf",
+    "ASSETS/UX/Fonts/SpiegelJa-Bold.ttf",
+    "ASSETS/UX/Fonts/GillSansJa-Regular.ttf",
+    "ASSETS/UX/Fonts/FZXHYSZK.ttf",
+    "ASSETS/UX/Fonts/DejaVuSans.ttf",
+    "ASSETS/UX/Fonts/DejaVuSans-Bold.ttf",
+    "ASSETS/UX/Fonts/tahoma.ttf",
+    "ASSETS/UX/Fonts/Cairo-VariableFont_wght.ttf",
+    "ASSETS/UX/Fonts/GillSansMTProCyr-Medium.otf",
+    "ASSETS/UX/Fonts/GillSansMTProGrk-Medium.otf",
+];
+
 #[must_use]
 pub fn unloaded_donors() -> HashMap<u64, String> {
     UNLOADED_DONOR_PATHS
         .iter()
+        .chain(FONT_DONOR_PATHS.iter())
         .map(|path| (bullet_wad::hash::wad_path_hash(path), (*path).to_string()))
         .collect()
 }
@@ -110,6 +146,7 @@ impl CandidatePool {
         donors: &HashMap<u64, String>,
     ) -> Self {
         let mut slots = Vec::new();
+        let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
         for host_slots in hosts.values() {
             for slot in host_slots {
                 if slot.shared || !is_global_wad(slot.wad_path.as_path()) {
@@ -119,6 +156,11 @@ impl CandidatePool {
                     continue;
                 };
                 if slot.spec.kind != CompressionType::Zstd {
+                    continue;
+                }
+                // 同一路径可能同时出现在 Global 和 UI（两处各一份）。只收一份，
+                // 另一份由写入阶段的 twins 镜像成同样字节，避免两份内容不一致。
+                if !seen.insert(slot.path_hash) {
                     continue;
                 }
                 slots.push(BorrowSlot {
@@ -186,6 +228,13 @@ impl CandidatePool {
         let index = self.slots.iter().position(|s| s.can_host(need))?;
         Some(self.slots.remove(index))
     }
+
+    /// 最大的那个能装下的槽。网格（skn）靠「文件头计数 + 尾部补零」放进去，
+    /// 槽越大压缩预算越宽；按从小到大挑会先在 csz 卡死，轮不到 14 MB 的槽。
+    pub fn take_host_big(&mut self, need: &HostNeed<'_>) -> Option<BorrowSlot> {
+        let index = self.slots.iter().rposition(|s| s.can_host(need))?;
+        Some(self.slots.remove(index))
+    }
 }
 
 #[cfg(test)]
@@ -225,6 +274,47 @@ mod tests {
         index
     }
 
+    /// BULLET_GAME_DIR 既可以给联盟根目录，也可以给 Game 目录；统一成 Game。
+    fn game_dir() -> std::path::PathBuf {
+        let base = std::env::var("BULLET_GAME_DIR").expect("set BULLET_GAME_DIR");
+        let p = std::path::PathBuf::from(base);
+        if p.join("Game").is_dir() {
+            p.join("Game")
+        } else {
+            p
+        }
+    }
+
+    #[test]
+    #[ignore = "reads the live game install"]
+    fn a_real_install_hands_the_font_slots_to_the_pool() {
+        if std::env::var("BULLET_GAME_DIR").is_err() {
+            return;
+        }
+        let game = game_dir();
+        let game = game.as_path();
+        let hosts = crate::build::wadalign::host_index::build_for(game, &HashSet::new())
+            .expect("host index");
+        let pool = CandidatePool::from_index(&hosts, &HashMap::new(), &unloaded_donors());
+        let mut sizes: Vec<usize> = pool.slots.iter().map(|slot| slot.spec.usz).collect();
+        sizes.sort_unstable_by(|a, b| b.cmp(a));
+        println!(
+            "hosts={:?} pool={} top={:?}",
+            hosts.keys().collect::<Vec<_>>(),
+            pool.len(),
+            &sizes[..sizes.len().min(8)]
+        );
+        assert!(
+            sizes.first().is_some_and(|usz| *usz > 4_000_000),
+            "the font slots must reach past 4 MB for a merged multi-form skin"
+        );
+        assert_eq!(
+            pool.len(),
+            UNLOADED_DONOR_PATHS.len() + FONT_DONOR_PATHS.len(),
+            "every curated donor must exist in this install"
+        );
+    }
+
     #[test]
     fn a_slot_outside_the_donor_list_never_enters_the_pool() {
         let slots = vec![host(1, false, spec(4096, 65536, CompressionType::Zstd))];
@@ -235,7 +325,7 @@ mod tests {
         );
         assert_eq!(
             unloaded_donors().len(),
-            UNLOADED_DONOR_PATHS.len(),
+            UNLOADED_DONOR_PATHS.len() + FONT_DONOR_PATHS.len(),
             "only the curated unloaded assets may ever lend a slot"
         );
     }
@@ -347,11 +437,10 @@ mod tests {
     #[test]
     #[ignore = "reads the installed game; set BULLET_GAME_DIR"]
     fn global_donor_slots_exist_in_the_installed_game() {
-        let Ok(game_dir) = std::env::var("BULLET_GAME_DIR") else {
+        if std::env::var("BULLET_GAME_DIR").is_err() {
             panic!("set BULLET_GAME_DIR to the League of Legends folder");
-        };
-        let wad = std::path::Path::new(&game_dir)
-            .join("Game")
+        }
+        let wad = game_dir()
             .join("DATA")
             .join("FINAL")
             .join("Global.wad.client");

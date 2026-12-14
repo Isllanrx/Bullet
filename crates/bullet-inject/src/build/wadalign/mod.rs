@@ -12,7 +12,7 @@ use crate::error::InjectError;
 use bullet_wad::hash::wad_path_hash;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 pub struct WadAlignInput {
     pub path: String,
@@ -100,7 +100,24 @@ pub fn build_patch(
         );
         return Ok(WadAlignPatch::default());
     }
-    report_unplaced(&mod_entries, &pass.plan.overflow);
+    mirror_twins(&hosts, &mut placements);
+    report_unplaced(&hosts, &mod_entries, &pass.plan.overflow, &placements);
+    debug!(
+        slots = ?placements
+            .iter()
+            .map(|p| format!(
+                "{}@{}:{}B",
+                p.wad_path.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+                p.data_offset,
+                p.chunk.len()
+            ))
+            .collect::<Vec<_>>(),
+        "Slots the patch actually writes"
+    );
+    debug!(
+        outcomes = ?entry_outcomes(&hosts, &mod_entries, &placements),
+        "Mod entry outcomes: in = its bytes reached a slot, OUT = the game keeps its own asset"
+    );
     let placed = placements.len();
     let key = patch_key(entries);
     let wad_patches = write::build_wad_patches(placements)?;
@@ -127,13 +144,118 @@ pub fn build_patch(
     Ok(patch)
 }
 
-fn report_unplaced(entries: &[plan::ModEntry], overflow: &[usize]) {
+/// 同一路径在多个 WAD 里各有一份（Global 和 UI 都带部分 UX 资源、字体也在两处发货）。
+/// 客户端读哪一份都可能，所以借到的槽必须把同一份字节写进它的 twins，
+/// 否则会读到另一边没改过的原件（网格当字体解析，或皮肤找不到网格）。
+fn mirror_twins(
+    hosts: &host_index::HostIndex,
+    placements: &mut Vec<plan::Placement>,
+) {
+    use std::collections::{HashMap, HashSet};
+    let mut by_key: HashMap<(std::path::PathBuf, u64), u64> = HashMap::new();
+    let mut by_hash: HashMap<u64, Vec<(std::path::PathBuf, u64, u64)>> = HashMap::new();
+    for slots in hosts.values() {
+        for slot in slots {
+            if slot.shared {
+                continue;
+            }
+            by_key.insert(
+                (slot.wad_path.clone(), slot.data_offset),
+                slot.path_hash,
+            );
+            by_hash.entry(slot.path_hash).or_default().push((
+                slot.wad_path.clone(),
+                slot.data_offset,
+                slot.spec.checksum,
+            ));
+        }
+    }
+    let mut have: HashSet<(std::path::PathBuf, u64)> = placements
+        .iter()
+        .map(|p| (p.wad_path.clone(), p.data_offset))
+        .collect();
+    let mut extra = Vec::new();
+    for p in placements.iter() {
+        let Some(hash) = by_key.get(&(p.wad_path.clone(), p.data_offset)).copied() else {
+            continue;
+        };
+        let Some(twins) = by_hash.get(&hash) else {
+            continue;
+        };
+        for (wad, offset, checksum) in twins {
+            if *wad == p.wad_path && *offset == p.data_offset {
+                continue;
+            }
+            // 只有槽规格完全一致（同一份 checksum）才镜像，尺寸不同写进去就是错的。
+            if *checksum != p.checksum || have.contains(&(wad.clone(), *offset)) {
+                continue;
+            }
+            extra.push(plan::Placement {
+                wad_path: wad.clone(),
+                data_offset: *offset,
+                checksum: *checksum,
+                chunk: p.chunk.clone(),
+            });
+            have.insert((wad.clone(), *offset));
+        }
+    }
+    placements.extend(extra);
+}
+
+/// 哪些 mod 条目的字节真的落进了某个槽（自己的、借的、切片都算）。
+/// 只按「是否在 placements 里」判定，不再拿借槽前的 overflow 列表当结论：
+/// 那份列表里混着后来已经借到槽的条目，读日志会误以为它们没进游戏。
+fn placed_hashes(
+    hosts: &host_index::HostIndex,
+    placements: &[plan::Placement],
+) -> std::collections::HashSet<u64> {
+    use std::collections::{HashMap, HashSet};
+    let mut by_key: HashMap<(std::path::PathBuf, u64), u64> = HashMap::new();
+    for slots in hosts.values() {
+        for slot in slots {
+            by_key.insert((slot.wad_path.clone(), slot.data_offset), slot.path_hash);
+        }
+    }
+    placements
+        .iter()
+        .filter_map(|p| by_key.get(&(p.wad_path.clone(), p.data_offset)).copied())
+        .collect::<HashSet<u64>>()
+}
+
+fn entry_outcomes(
+    hosts: &host_index::HostIndex,
+    entries: &[plan::ModEntry],
+    placements: &[plan::Placement],
+) -> Vec<String> {
+    let in_game = placed_hashes(hosts, placements);
+    entries
+        .iter()
+        .map(|e| {
+            let name = if e.path.is_empty() {
+                format!("{:016x}", e.hash)
+            } else {
+                e.path.clone()
+            };
+            let state = if in_game.contains(&e.hash) { "in" } else { "OUT" };
+            format!("{state} {name} ({} B)", e.uncompressed_size)
+        })
+        .collect()
+}
+
+fn report_unplaced(
+    hosts: &host_index::HostIndex,
+    entries: &[plan::ModEntry],
+    overflow: &[usize],
+    placements: &[plan::Placement],
+) {
     if overflow.is_empty() {
         return;
     }
+    let in_game = placed_hashes(hosts, placements);
     let mut unplaced: Vec<(usize, String)> = overflow
         .iter()
         .filter_map(|i| entries.get(*i))
+        .filter(|e| !in_game.contains(&e.hash))
         .map(|e| {
             let name = if e.path.is_empty() {
                 format!("{:016x}", e.hash)
@@ -143,6 +265,9 @@ fn report_unplaced(entries: &[plan::ModEntry], overflow: &[usize]) {
             (e.uncompressed_size, name)
         })
         .collect();
+    if unplaced.is_empty() {
+        return;
+    }
     unplaced.sort_unstable_by_key(|(size, _)| std::cmp::Reverse(*size));
     let biggest: Vec<String> = unplaced
         .iter()
@@ -150,7 +275,7 @@ fn report_unplaced(entries: &[plan::ModEntry], overflow: &[usize]) {
         .map(|(size, name)| format!("{name} ({size} B)"))
         .collect();
     warn!(
-        unplaced = overflow.len(),
+        unplaced = unplaced.len(),
         biggest = ?biggest,
         "Mod entries found no host slot large enough; the game keeps its own asset for each of them"
     );

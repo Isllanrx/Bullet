@@ -43,8 +43,13 @@ fn rewritten_bin(
     strings: &std::collections::BTreeMap<Vec<u8>, Vec<u8>>,
 ) -> Option<Vec<u8>> {
     let mut file = parse_prop_file(payload).ok()?;
+    // 逐个对象尽力改写：某个字段装不下新路径（字符串定长）时保留它原来的 body，
+    // 而不是让整条 BIN 作废。以前这里是 `ok()??`，一个字段失败就把整条 BIN 判成
+    // unreachable，连带它引用的网格 / 动画图一起被 dropped —— 正是 Ctrl+5 失效的原因。
     for object in &mut file.entries {
-        object.body = repoint_file_refs(&object.body, files, strings).ok()??;
+        if let Ok(Some(body)) = repoint_file_refs(&object.body, files, strings) {
+            object.body = body;
+        }
     }
     serialize_prop_file(&file).ok()
 }
