@@ -209,10 +209,25 @@ pub fn build(game_dir: &Path) -> Result<HostIndex, InjectError> {
 
 pub fn build_for(game_dir: &Path, wanted: &HashSet<PathBuf>) -> Result<HostIndex, InjectError> {
     let game = crate::build::overlay_builder::get_or_index_game(game_dir)?;
+    let wanted_champs: HashSet<String> = game
+        .iter()
+        .filter(|(_, w)| wanted.contains(&w.path))
+        .filter(|(_, w)| {
+            w.path
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("Champions"))
+        })
+        .map(|(name, _)| name.split('.').next().unwrap_or(name).to_owned())
+        .collect();
     let mut index = HostIndex::new();
     let mut scanned = 0usize;
     for (name, game_wad) in game.iter() {
-        if !lends_slots(name) && !wanted.contains(&game_wad.path) {
+        let is_champ_locale = name
+            .split_once('.')
+            .is_some_and(|(base, _)| wanted_champs.contains(base));
+        if !lends_slots(name) && !wanted.contains(&game_wad.path) && !is_champ_locale {
             continue;
         }
         scanned += 1;

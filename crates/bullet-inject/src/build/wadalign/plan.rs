@@ -14,7 +14,7 @@ use tracing::debug;
 
 const MAP_MOUNTS: [&str; 4] = ["map11", "map12", "map30", "map453"];
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ModEntry {
     pub path: String,
     pub hash: u64,

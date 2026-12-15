@@ -12,8 +12,20 @@ use crate::error::InjectError;
 use bullet_wad::hash::wad_path_hash;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tracing::{debug, info, warn};
+
+static ACTIVE_MAP_ID: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_active_map_id(map_id: Option<u32>) {
+    ACTIVE_MAP_ID.store(map_id.unwrap_or(0), Ordering::Relaxed);
+}
+
+#[must_use]
+pub fn active_map_id() -> Option<u32> {
+    let raw = ACTIVE_MAP_ID.load(Ordering::Relaxed);
+    (raw != 0).then_some(raw)
+}
 
 pub struct WadAlignInput {
     pub path: String,

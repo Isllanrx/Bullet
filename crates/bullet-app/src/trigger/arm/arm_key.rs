@@ -91,7 +91,6 @@ pub(crate) fn build_key(
     } else {
         mods.fingerprint(Some(champ_id))
     };
-    let party = if classic { 0 } else { party };
     if entry_id.is_none() && mods == 0 && party == 0 {
         return None;
     }
@@ -133,7 +132,9 @@ pub(crate) fn lobby_arm_key(state: &bullet_core::state::AppState) -> Option<ArmK
         .map(|(champ_id, _)| champ_id)
         .or_else(|| champions.first().copied())?;
     let mods = lobby_mods_fingerprint(&state.mods, &champions);
-    if first.is_none() && mods == 0 {
+    let (party_entries, _) = party_skins(state);
+    let party = bullet_core::party::party_fingerprint(&party_entries);
+    if first.is_none() && mods == 0 && party == 0 {
         return None;
     }
     Some(ArmKey {
@@ -141,7 +142,7 @@ pub(crate) fn lobby_arm_key(state: &bullet_core::state::AppState) -> Option<ArmK
         entry_id: first.map(|(_, entry)| entry),
         mods,
         classic_slot: None,
-        party: 0,
+        party,
         second,
         lobby: true,
     })

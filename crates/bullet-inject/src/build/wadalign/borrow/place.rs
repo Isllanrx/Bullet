@@ -13,6 +13,7 @@ use tracing::{debug, warn};
 
 const TEX_SIGNATURE: &[u8; 4] = b"TEX\0";
 const DDS_SIGNATURE: &[u8; 4] = b"DDS ";
+const WPK_SIGNATURE: &[u8; 4] = b"r3d2";
 const MAX_SLOT_TRIES: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +101,49 @@ fn align_bank_donor(donor: &BankDonor, payload: &[u8]) -> Result<Vec<u8>, AlignE
     }
 }
 
+fn is_wpk_payload(path: &str, payload: &[u8]) -> bool {
+    payload.starts_with(WPK_SIGNATURE) || path.to_ascii_lowercase().ends_with(".wpk")
+}
+
+fn align_wpk_donor(donor: &BankDonor, payload: &[u8]) -> Result<Vec<u8>, AlignError> {
+    match donor.spec.kind {
+        CompressionType::Raw => align_raw_chunk(payload, donor.spec.csz, donor.spec.checksum),
+        CompressionType::Zstd => {
+            align_zstd_chunk(payload, donor.spec.csz, donor.spec.usz, donor.spec.checksum)
+        }
+        other => Err(AlignError::UnsupportedKind(other as u8)),
+    }
+}
+
+fn host_wpk(pool: &mut CandidatePool, path: &str, payload: &[u8]) -> Option<(BankDonor, Vec<u8>)> {
+    let prefer_stem = (!path.is_empty()).then(|| bank_stem(path));
+    let mut rejected = Vec::new();
+    let mut hosted = None;
+    for _ in 0..MAX_SLOT_TRIES {
+        let Some(donor) = pool.take_bank(BankKind::Wpk, payload.len(), prefer_stem) else {
+            break;
+        };
+        match align_wpk_donor(&donor, payload) {
+            Ok(chunk) => {
+                hosted = Some((donor, chunk));
+                break;
+            }
+            Err(e) => {
+                debug!(
+                    donor = %donor.path,
+                    error = %e,
+                    "Borrowed WPK slot does not take the payload; trying the next"
+                );
+                rejected.push(donor);
+            }
+        }
+    }
+    for donor in rejected {
+        pool.release_bank(donor);
+    }
+    hosted
+}
+
 fn host_bank(pool: &mut CandidatePool, path: &str, payload: &[u8]) -> Option<(BankDonor, Vec<u8>)> {
     let kind = if path.is_empty() {
         BankKind::Events
@@ -161,8 +205,13 @@ pub fn host_overflow(pool: &mut CandidatePool, entries: &[&ModEntry]) -> BorrowO
             outcome.skipped.push(label());
             continue;
         };
-        if is_bnk(&raw) {
-            match host_bank(pool, &entry.path, &raw) {
+        if is_bnk(&raw) || is_wpk_payload(&entry.path, &raw) {
+            let hosted = if is_bnk(&raw) {
+                host_bank(pool, &entry.path, &raw)
+            } else {
+                host_wpk(pool, &entry.path, &raw)
+            };
+            match hosted {
                 Some((donor, chunk)) => {
                     outcome.placements.push((
                         entry.hash,

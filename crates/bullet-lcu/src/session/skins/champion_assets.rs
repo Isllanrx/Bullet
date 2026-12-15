@@ -127,9 +127,25 @@ impl ChampionAssets {
 }
 
 const MAX_ASSET_BYTES: usize = 1024 * 1024;
+const MAX_CACHED_CHAMPIONS: usize = 256;
+
+type AssetsCache = std::collections::HashMap<(String, u32), ChampionAssets>;
+
+static CHAMPION_ASSETS_CACHE: std::sync::OnceLock<std::sync::Mutex<AssetsCache>> =
+    std::sync::OnceLock::new();
+
+fn assets_cache() -> &'static std::sync::Mutex<AssetsCache> {
+    CHAMPION_ASSETS_CACHE.get_or_init(|| std::sync::Mutex::new(AssetsCache::new()))
+}
 
 impl LcuClient {
     pub async fn get_champion_assets(&self, champion_id: u32) -> Result<ChampionAssets, LcuError> {
+        let key = (self.base_url_str().to_owned(), champion_id);
+        if let Ok(guard) = assets_cache().lock()
+            && let Some(cached) = guard.get(&key)
+        {
+            return Ok(cached.clone());
+        }
         let assets: ChampionAssets = self
             .get_json(&format!(
                 "/lol-game-data/assets/v1/champions/{champion_id}.json"
@@ -140,6 +156,11 @@ impl LcuClient {
                 champion_id,
                 "Champion assets arrived without skins; the client schema may have changed"
             );
+        } else if let Ok(mut guard) = assets_cache().lock() {
+            if guard.len() >= MAX_CACHED_CHAMPIONS && !guard.contains_key(&key) {
+                guard.clear();
+            }
+            guard.insert(key, assets.clone());
         }
         Ok(assets)
     }

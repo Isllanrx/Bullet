@@ -1,9 +1,12 @@
+mod cache;
+
 use crate::build::wadalign::host_index::{HostIndex, HostSlot};
 use bullet_wad::align::holds_patch;
 use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::tree::{self, Value};
 use bullet_wad::prop::{FIELD_STRING, parse_prop_file};
 use bullet_wad::{CompressionType, WadFile};
+use cache::{read_disk_font_cache, sorted_locales, write_disk_font_cache};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -273,14 +276,22 @@ pub fn discover_font_donors(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, 
         return HashMap::new();
     };
     let stamp = ui_stamp(&ui_path);
-    if let Some((len, modified)) = stamp
-        && let Ok(guard) = FONT_DONOR_CACHE.get_or_init(|| Mutex::new(None)).lock()
-        && let Some((c_path, c_len, c_mod, cached)) = guard.as_ref()
-        && *c_path == ui_path
-        && *c_len == len
-        && *c_mod == modified
-    {
-        return cached.clone();
+    let loc_list = sorted_locales(&locales);
+    if let Some((len, modified)) = stamp {
+        if let Ok(guard) = FONT_DONOR_CACHE.get_or_init(|| Mutex::new(None)).lock()
+            && let Some((c_path, c_len, c_mod, cached)) = guard.as_ref()
+            && *c_path == ui_path
+            && *c_len == len
+            && *c_mod == modified
+        {
+            return cached.clone();
+        }
+        if let Some(cached) = read_disk_font_cache(&ui_path, len, modified, &loc_list) {
+            if let Ok(mut guard) = FONT_DONOR_CACHE.get_or_init(|| Mutex::new(None)).lock() {
+                *guard = Some((ui_path, len, modified, cached.clone()));
+            }
+            return cached;
+        }
     }
     let Some(ux_fonts) = read_clean_ux_fonts(&ui_path) else {
         debug!(wad = %ui_path.display(), "ux/fonts missing or patched in UI.wad.client; font donor pool disabled");
@@ -313,10 +324,11 @@ pub fn discover_font_donors(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, 
         }
         donors.insert(hash, font);
     }
-    if let Some((len, modified)) = stamp
-        && let Ok(mut guard) = FONT_DONOR_CACHE.get_or_init(|| Mutex::new(None)).lock()
-    {
-        *guard = Some((ui_path, len, modified, donors.clone()));
+    if let Some((len, modified)) = stamp {
+        write_disk_font_cache(&ui_path, len, modified, loc_list, &donors);
+        if let Ok(mut guard) = FONT_DONOR_CACHE.get_or_init(|| Mutex::new(None)).lock() {
+            *guard = Some((ui_path, len, modified, donors.clone()));
+        }
     }
     info!(
         locales = ?locales,

@@ -267,12 +267,7 @@ pub(super) struct LoadedBank {
 
 pub(super) fn is_locale_segment(seg: &str) -> bool {
     let b = seg.as_bytes();
-    b.len() == 5
-        && b[2] == b'_'
-        && b[0].is_ascii_alphabetic()
-        && b[1].is_ascii_alphabetic()
-        && b[3].is_ascii_alphabetic()
-        && b[4].is_ascii_alphabetic()
+    b.len() == 5 && b[2] == b'_' && [b[0], b[1], b[3], b[4]].iter().all(u8::is_ascii_alphabetic)
 }
 
 pub(super) fn sidecar_path(source: &str) -> String {
@@ -285,15 +280,33 @@ pub(super) fn sidecar_path(source: &str) -> String {
         .strip_suffix("_events.bnk")
         .or_else(|| file_name.strip_suffix(".bnk"))
         .unwrap_or(file_name);
-    let mut prefix = parts.join("/");
-    if !prefix.is_empty() {
-        prefix.push('/');
-    }
+    let prefix = if parts.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", parts.join("/"))
+    };
     format!("{prefix}{stem}_basetag_events.bnk")
+}
+
+pub(super) fn localized_bank_path(lower: &str, locale: &str) -> Option<String> {
+    let loc = locale.to_ascii_lowercase();
+    let parts: Vec<&str> = lower
+        .split('/')
+        .map(|s| {
+            if is_locale_segment(s) {
+                loc.as_str()
+            } else {
+                s
+            }
+        })
+        .collect();
+    let out = parts.join("/");
+    (out != lower).then_some(out)
 }
 
 pub(super) struct LocaleWadSlot {
     path: PathBuf,
+    locale: String,
     opened: Option<Option<WadFile>>,
 }
 
@@ -305,31 +318,35 @@ pub(super) fn load_bank(
 ) -> Option<LoadedBank> {
     let lower = bank_path.to_ascii_lowercase();
     let local = wad_root.join(&lower);
-    if local.is_file() {
-        let bytes = std::fs::read(&local).ok()?;
-        let bank = ParsedEventBank::parse_bytes(&bytes).ok()?;
+    let direct = if local.is_file() {
+        std::fs::read(&local).ok()
+    } else {
+        main_wad.read(wad_path_hash(&lower)).ok().flatten()
+    };
+    if let Some(bytes) = direct {
         return Some(LoadedBank {
             path: bank_path.to_owned(),
             localized: false,
-            bank,
+            bank: ParsedEventBank::parse_bytes(&bytes).ok()?,
         });
     }
     let hash = wad_path_hash(&lower);
-    if let Ok(Some(bytes)) = main_wad.read(hash) {
-        let bank = ParsedEventBank::parse_bytes(&bytes).ok()?;
-        return Some(LoadedBank {
-            path: bank_path.to_owned(),
-            localized: false,
-            bank,
-        });
-    }
     let slots = locale_wads.get_or_insert_with(|| discover_locale_wad_paths(main_wad.path()));
     for slot in slots.iter_mut() {
-        let wad_opt = slot
+        let Some(lwad) = slot
             .opened
-            .get_or_insert_with(|| WadFile::open(&slot.path).ok());
-        if let Some(lwad) = wad_opt.as_ref()
-            && let Ok(Some(bytes)) = lwad.read(hash)
+            .get_or_insert_with(|| WadFile::open(&slot.path).ok())
+            .as_ref()
+        else {
+            continue;
+        };
+        let alt = localized_bank_path(&lower, &slot.locale).map(|p| wad_path_hash(&p));
+        let raw = lwad
+            .read(hash)
+            .ok()
+            .flatten()
+            .or_else(|| alt.and_then(|h| lwad.read(h).ok().flatten()));
+        if let Some(bytes) = raw
             && let Ok(bank) = ParsedEventBank::parse_bytes(&bytes)
         {
             return Some(LoadedBank {
@@ -346,34 +363,34 @@ fn discover_locale_wad_paths(main_path: &Path) -> Vec<LocaleWadSlot> {
     let Some(dir) = main_path.parent() else {
         return Vec::new();
     };
-    let Some(file_name) = main_path.file_name().and_then(|s| s.to_str()) else {
+    let Some(stem) = main_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|n| n.strip_suffix(".wad.client"))
+    else {
         return Vec::new();
     };
-    let Some(stem) = file_name.strip_suffix(".wad.client") else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return out;
+        return Vec::new();
     };
     let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
     paths.sort();
-    for p in paths {
-        let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let Some(rest) = name.strip_prefix(stem).and_then(|r| r.strip_prefix('.')) else {
-            continue;
-        };
-        let Some(locale) = rest.strip_suffix(".wad.client") else {
-            continue;
-        };
-        if is_locale_segment(locale) {
-            out.push(LocaleWadSlot {
+    paths
+        .into_iter()
+        .filter_map(|p| {
+            let locale = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .and_then(|n| n.strip_prefix(stem))
+                .and_then(|r| r.strip_prefix('.'))
+                .and_then(|r| r.strip_suffix(".wad.client"))
+                .filter(|l| is_locale_segment(l))?
+                .to_owned();
+            Some(LocaleWadSlot {
                 path: p,
+                locale,
                 opened: None,
-            });
-        }
-    }
-    out
+            })
+        })
+        .collect()
 }

@@ -270,8 +270,21 @@ impl InjectionTrigger {
             }
         };
 
-        let skin_id =
-            bullet_lcu::skin_registration::skin_to_register(champ_id, entry_id, parent, &owned);
+        let party_active = {
+            let st = self.state_rx.borrow();
+            st.party_share && !st.party_peers.is_empty()
+        };
+        let effective_parent = if party_active && !owned.contains(&entry_id) {
+            None
+        } else {
+            parent
+        };
+        let skin_id = bullet_lcu::skin_registration::skin_to_register(
+            champ_id,
+            entry_id,
+            effective_parent,
+            &owned,
+        );
         info!(
             champ_id,
             entry_id,

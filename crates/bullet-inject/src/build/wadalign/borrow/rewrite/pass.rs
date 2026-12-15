@@ -1,9 +1,10 @@
-use super::super::banks::discover_bank_donors;
+use super::super::banks::discover_bank_donors_for_map;
 use super::super::index::prop_file_references;
-use super::super::place::{Redirects, host_overflow, links_borrowed_files, warn_unplaced};
+use super::super::place::{Redirects, links_borrowed_files, warn_unplaced};
 use super::super::pool::{CandidatePool, unloaded_donors, unloaded_donors_for};
 use super::hosted::BinHoster;
 use super::repoint_mod_bins;
+use super::stage::host_staged;
 use crate::build::wadalign::host_index::HostIndex;
 use crate::build::wadalign::plan::{self, ModEntry, PlanOutcome};
 use crate::build::wadalign::skin0;
@@ -98,7 +99,8 @@ fn build_pool(
                 && !lower.starts_with("assets/loot/companions/")
         });
     }
-    let banks = discover_bank_donors(hosts, referenced_lower, replaced, used);
+    let map_id = crate::build::wadalign::active_map_id();
+    let banks = discover_bank_donors_for_map(hosts, map_id, referenced_lower, replaced, used);
     let mut pool = CandidatePool::from_index(hosts, paths, &donors).with_banks(banks);
     pool.exclude_hashes(replaced);
     pool.exclude_slots(used);
@@ -187,12 +189,8 @@ pub fn run_in(
         entries_touch_tft(entries),
     );
 
-    let mut picked: Vec<&ModEntry> = borrowable_indices
-        .iter()
-        .filter_map(|i| entries.get(*i))
-        .collect();
-    picked.sort_by_key(|e| std::cmp::Reverse(e.uncompressed_size));
-    let mut hosted = host_overflow(&mut pool, &picked);
+    let (mut hosted, pre_covered) =
+        host_staged(&mut pool, entries, &borrowable_indices, &prop_flags, &paths);
 
     for &index in &borrowable_indices {
         if prop_flags[index]
@@ -323,8 +321,8 @@ pub fn run_in(
 
     let mut dropped = Vec::new();
     for hash in hosted.redirects.keys().copied().collect::<Vec<_>>() {
-        let reachable =
-            !rewrite.unreachable.contains(&hash) && rewrite.covered_by.contains_key(&hash);
+        let reachable = !rewrite.unreachable.contains(&hash)
+            && (rewrite.covered_by.contains_key(&hash) || pre_covered.contains(&hash));
         if !reachable {
             dropped.push(hash);
         }

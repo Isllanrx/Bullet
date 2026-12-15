@@ -301,7 +301,9 @@ fn test_a_verified_friend_alone_builds_and_a_spoof_does_not() {
     assert_eq!(wanted_skin(&spoofed), WantedSkin::Nothing);
 
     let classic = with_party(champ_select_state(Some(60_081), None));
-    assert_eq!(wanted_skin(&classic), WantedSkin::Nothing);
+    assert!(
+        matches!(wanted_skin(&classic), WantedSkin::Skin(k) if k.entry_id.is_none() && k.party != 0)
+    );
 }
 
 #[test]

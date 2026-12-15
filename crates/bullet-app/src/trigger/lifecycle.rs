@@ -87,6 +87,7 @@ impl InjectionTrigger {
                             );
                             running.shutdown().await;
                         }
+                        wad_prefetcher.cancel();
                         let exclude = leftover_games.leftovers();
                         arming = Some(Arming {
                             key: request.key(),
@@ -120,10 +121,15 @@ impl InjectionTrigger {
 
                     if !ltf_warmed && state.lcu_connected && tools_ready(&self.paths) {
                         ltf_warmed = true;
-                        let dirs = self.ltf_tools_dirs();
-                        tokio::spawn(async move {
-                            bullet_inject::ltf::warmup_bridge(&dirs).await;
-                        });
+                        let game_dir = self.effective_game_dir(None);
+                        if self.pipeline_config(game_dir).provider_kind
+                            == bullet_inject::provider::ProviderKind::Ltf
+                        {
+                            let dirs = self.ltf_tools_dirs();
+                            tokio::spawn(async move {
+                                bullet_inject::ltf::warmup_bridge(&dirs).await;
+                            });
+                        }
                     }
 
                     let current_repair_epoch = bullet_app::control_panel::repair_epoch();
@@ -200,6 +206,7 @@ impl InjectionTrigger {
                         }
 
                         if arming.is_none() {
+                            wad_prefetcher.cancel();
                             let exclude = leftover_games.leftovers();
                             arming = self
                                 .arm_last_second_pick(last_second, &mut armed, exclude)

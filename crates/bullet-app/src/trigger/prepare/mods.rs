@@ -3,7 +3,11 @@ use super::*;
 impl InjectionTrigger {
     pub(crate) async fn collect_mods(&self, key: ArmKey) -> Option<Vec<String>> {
         if is_classic(key.champ_id) {
-            return self.classic_mods(key).await;
+            let mut mods = self.classic_mods(key).await.unwrap_or_default();
+            if key.party != 0 {
+                mods.extend(self.party_mods(key).await.0);
+            }
+            return (!mods.is_empty()).then_some(mods);
         }
 
         let mut mods = Vec::new();
@@ -102,10 +106,8 @@ impl InjectionTrigger {
         }
 
         if key.party != 0 {
-            let party = self.party_mods(key).await;
-            for name in &party {
-                other_mod_paths.push(self.paths.mods_dir.join(name));
-            }
+            let (party, party_picks) = self.party_mods(key).await;
+            loading_picks.extend(party_picks);
             mods.extend(party);
         }
 
@@ -141,7 +143,13 @@ impl InjectionTrigger {
         Some(mods)
     }
 
-    pub(crate) async fn party_mods(&self, key: ArmKey) -> Vec<String> {
+    pub(crate) async fn party_mods(
+        &self,
+        key: ArmKey,
+    ) -> (
+        Vec<String>,
+        Vec<bullet_classic::loading_name::LoadingNamePick>,
+    ) {
         let (accepted, rejected) = party_skins(&self.state_rx.borrow());
         if let Some((member_id, reason)) = rejected.first() {
             warn!(
@@ -156,33 +164,39 @@ impl InjectionTrigger {
         }
 
         let mut staged = Vec::new();
+        let mut picks = Vec::new();
         for (champion_id, entry_id) in accepted {
-            if is_classic(champion_id) {
-                match self.prepare_classic_party_skin(champion_id, entry_id).await {
-                    Some(names) => {
-                        info!(champion_id, entry_id, "Classic party skin prepared");
-                        staged.extend(names);
-                    }
-                    None => warn!(
-                        champion_id,
-                        entry_id, "Could not prepare classic party skin for teammate"
-                    ),
-                }
+            let prepared = if is_classic(champion_id) {
+                self.prepare_classic_party_skin(champion_id, entry_id).await
             } else {
-                match self.prepare_package(champion_id, entry_id, false).await {
-                    Some(names) => {
-                        info!(champion_id, entry_id, "Party skin prepared");
-                        staged.extend(names);
+                self.prepare_package(champion_id, entry_id, false).await
+            };
+            match prepared {
+                Some(names) => {
+                    if let Some(first) = names.first() {
+                        let classic_slots = if is_classic(champion_id) {
+                            bullet_classic::generator::slots_for(None)
+                        } else {
+                            Vec::new()
+                        };
+                        picks.push(bullet_classic::loading_name::LoadingNamePick {
+                            mod_folder: self.paths.mods_dir.join(first),
+                            skin_id: entry_id,
+                            parent_skin_id: None,
+                            classic_slots,
+                        });
                     }
-                    None => warn!(
-                        champion_id,
-                        entry_id,
-                        "A teammate's skin is not in the local library; they will look stock to you"
-                    ),
+                    info!(champion_id, entry_id, "Party skin prepared");
+                    staged.extend(names);
                 }
+                None => warn!(
+                    champion_id,
+                    entry_id,
+                    "A teammate's skin could not be prepared; they will look stock to you"
+                ),
             }
         }
-        staged
+        (staged, picks)
     }
 
     pub(crate) fn hash_table_path(&self) -> PathBuf {
@@ -195,12 +209,10 @@ impl InjectionTrigger {
 }
 
 pub(crate) fn generation_options() -> bullet_classic::generator::GenerationOptions {
-    let set_to = |name: &str, value: &str| {
-        std::env::var(name).is_ok_and(|v| v.trim().eq_ignore_ascii_case(value))
-    };
+    let set = |n: &str, v: &str| std::env::var(n).is_ok_and(|x| x.trim().eq_ignore_ascii_case(v));
     let options = bullet_classic::generator::GenerationOptions {
-        graph_in_slot0: set_to(bullet_core::env::SKIN_GRAPH, "slot0"),
-        chroma_keeps_classification: set_to(bullet_core::env::CHROMA_CLASSIFICATION, "source"),
+        graph_in_slot0: set(bullet_core::env::SKIN_GRAPH, "slot0"),
+        chroma_keeps_classification: set(bullet_core::env::CHROMA_CLASSIFICATION, "source"),
     };
     if options != bullet_classic::generator::GenerationOptions::default() {
         info!(?options, "Skin generation test variant active");
@@ -347,35 +359,29 @@ const SOURCE_STAMP: &str = ".bullet-source";
 
 fn source_stamp(archive_path: &Path) -> std::io::Result<String> {
     let meta = std::fs::metadata(archive_path)?;
-    let modified = meta
+    let secs = meta
         .modified()?
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    Ok(format!("{}:{modified}", meta.len()))
+        .map_or(0, |d| d.as_secs());
+    Ok(format!("{}:{secs}", meta.len()))
 }
 
 pub(crate) fn prepare_mod_directory(archive_path: &Path, target_dir: &Path) -> std::io::Result<()> {
     let stamp = source_stamp(archive_path)?;
     if target_dir.exists() {
-        let same_source =
-            std::fs::read_to_string(target_dir.join(SOURCE_STAMP)).is_ok_and(|kept| kept == stamp);
-        if same_source && extracted_mod_is_complete(target_dir) {
+        let same = std::fs::read_to_string(target_dir.join(SOURCE_STAMP)).is_ok_and(|k| k == stamp);
+        if same && extracted_mod_is_complete(target_dir) {
             return Ok(());
         }
-        info!(
-            mod_dir = %target_dir.display(),
-            "The extracted mod is incomplete or its archive changed; extracting it again"
-        );
+        info!(mod_dir = %target_dir.display(), "The extracted mod is incomplete or its archive changed; extracting it again");
         std::fs::remove_dir_all(target_dir)?;
     }
-
-    let mut staging = target_dir.as_os_str().to_owned();
-    staging.push(".partial");
-    let staging = std::path::PathBuf::from(staging);
+    let mut raw = target_dir.as_os_str().to_owned();
+    raw.push(".partial");
+    let staging = std::path::PathBuf::from(raw);
     if staging.exists() {
         std::fs::remove_dir_all(&staging)?;
     }
-
     if archive_path.is_dir() {
         bullet_platform::fs::mirror_tree(archive_path, &staging).map_err(std::io::Error::other)?;
     } else {

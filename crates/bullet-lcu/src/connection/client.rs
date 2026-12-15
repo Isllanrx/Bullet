@@ -26,6 +26,10 @@ impl std::fmt::Debug for LcuClient {
 }
 
 impl LcuClient {
+    pub(crate) fn base_url_str(&self) -> &str {
+        &self.base_url
+    }
+
     pub async fn discover() -> Result<Self, LcuError> {
         let lockfile = tokio::task::spawn_blocking(|| Lockfile::discover(None))
             .await
