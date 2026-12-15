@@ -70,7 +70,7 @@ function Install-Bullet {
             Invoke-WebRequest -Uri $sums.browser_download_url -OutFile $sumsPath -Headers $download -TimeoutSec 60 -UseBasicParsing
         } | Out-Null
 
-        $sumsSig = $release.assets | Where-Object { $_.name -in @('SHA256SUMS.sig', 'SHA256SUMS.asc') } | Select-Object -First 1
+        $sumsSig = $release.assets | Where-Object { $_.name -eq 'SHA256SUMS.asc' } | Select-Object -First 1
         if ($sumsSig) {
             $sigPath = Join-Path $work $sumsSig.name
             Invoke-WithRetry -What "download $($sumsSig.name)" -Action {
@@ -89,7 +89,7 @@ function Install-Bullet {
                 Write-Warning "Found $($sumsSig.name) but gpg is not installed; skipping detached SHA256SUMS signature check."
             }
         } elseif ($RequireSigned) {
-            Write-Warning 'Release does not publish a detached SHA256SUMS signature; enforcing Authenticode signature on the installer.'
+            Write-Warning 'Release publishes no OpenPGP signature for SHA256SUMS; enforcing Authenticode signature on the installer.'
         }
 
         $expected = Get-Content $sumsPath | ForEach-Object {
