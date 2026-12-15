@@ -31,6 +31,11 @@ pub struct ReadyInstall {
     _held: std::fs::File,
 }
 
+pub enum Install {
+    Ready(ReadyInstall),
+    Discarded,
+}
+
 pub async fn offer(ctx: UpdateOffer, offer: Offer) {
     let text = i18n::text();
     let version = offer.version.to_string();
@@ -107,7 +112,7 @@ async fn ask(ctx: &UpdateOffer, version: &str) -> Option<bool> {
         ctx,
         title,
         body,
-        text.panel_update_download.to_owned(),
+        text.update_offer_confirm.to_owned(),
         text.notice_btn_no.to_owned(),
     )
     .await
@@ -216,25 +221,29 @@ async fn wait_until(ctx: &UpdateOffer, ready: fn(GamePhase) -> bool) -> bool {
     true
 }
 
-pub fn prepare_install(pending: &PendingUpdate) -> Option<ReadyInstall> {
+pub fn prepare_install(pending: &PendingUpdate) -> Option<Install> {
     let setup = pending.take()?;
     match self_update::open_verified(&setup) {
         Ok(held) => {
             info!(setup = %setup.path.display(), "Starting the installer; it closes this process and opens the new version");
-            Some(ReadyInstall { setup, _held: held })
+            Some(Install::Ready(ReadyInstall { setup, _held: held }))
         }
         Err(e) => {
-            error!(error = %e, "The downloaded installer no longer matches the signed release; it is not run");
-            None
+            error!(error = %e, "The downloaded installer no longer matches the signed release; it is not run and Bullet reopens");
+            Some(Install::Discarded)
         }
     }
 }
 
-pub fn run_installer(install: Option<ReadyInstall>, instance_guard: Option<SingleInstanceGuard>) {
+pub fn run_installer(install: Option<Install>, instance_guard: Option<SingleInstanceGuard>) {
     let Some(install) = install else {
         return;
     };
     drop(instance_guard);
+    let Install::Ready(install) = install else {
+        relaunch();
+        return;
+    };
     let mut command = std::process::Command::new(&install.setup.path);
     command.args(self_update::SILENT_INSTALL);
     #[cfg(windows)]
