@@ -2,6 +2,6 @@
 useDefault = true
 
 [[allowlists]]
-description = "Fake party room key used by the relay's request-parsing test"
+description = "Fake party room keys used by the relay's request-parsing and join-timeout tests"
 paths = ['''^crates/bullet-relay/src/lib\.rs$''']
-regexes = ['''^0123456789abcdef0123456789abcdef$''']
+regexes = ['''^0123456789abcdef0123456789abcdef$''', '''^fedcba9876543210fedcba9876543210$''']

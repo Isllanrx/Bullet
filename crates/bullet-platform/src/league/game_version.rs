@@ -8,24 +8,33 @@ use tracing::warn;
 pub const GAME_PATCH_FILE: &str = "game_patch.json";
 
 #[cfg(not(target_os = "macos"))]
-pub const GAME_EXES: [&str; 2] = ["League of Legends.exe", "League of Legends (TM) Client.exe"];
-
-#[cfg(target_os = "macos")]
 pub const GAME_EXES: [&str; 3] = [
+    "League of Legends.exe",
+    "League of Legends (TM) Client.exe",
+    "TeamfightTactics.exe",
+];
+#[cfg(target_os = "macos")]
+pub const GAME_EXES: [&str; 4] = [
     "LeagueofLegends",
     "League of Legends.exe",
     "League of Legends (TM) Client.exe",
+    "TeamfightTactics",
 ];
-
 #[cfg(not(target_os = "macos"))]
-pub const CLIENT_EXES: [&str; 2] = ["LeagueClientUx.exe", "LeagueClient.exe"];
-
-#[cfg(target_os = "macos")]
 pub const CLIENT_EXES: [&str; 4] = [
+    "LeagueClientUx.exe",
+    "LeagueClient.exe",
+    "TFTClientUx.exe",
+    "TFTClient.exe",
+];
+#[cfg(target_os = "macos")]
+pub const CLIENT_EXES: [&str; 6] = [
     "LeagueClientUx",
     "LeagueClient",
     "LeagueClientUx.exe",
     "LeagueClient.exe",
+    "TFTClientUx",
+    "TFTClient",
 ];
 
 const MACOS_BUNDLE_GAME_EXE: &str = "LeagueofLegends.app/Contents/MacOS/LeagueofLegends";
@@ -343,10 +352,9 @@ mod tests {
             check(&state, &game).expect("second"),
             BuildCheck::Unchanged { stamp: STAMP }
         );
-
         std::fs::write(game.join(GAME_EXES[0]), synthetic_pe(STAMP + 1)).expect("patched exe");
         assert_eq!(
-            check(&state, &game).expect("after patch"),
+            check(&state, &game).expect("after"),
             BuildCheck::Changed {
                 old: STAMP,
                 new: STAMP + 1
@@ -358,7 +366,6 @@ mod tests {
                 time_date_stamp: STAMP + 1
             })
         );
-
         let _ = std::fs::remove_dir_all(&state); // ignore-ok: test temp dir teardown
         let _ = std::fs::remove_dir_all(&game); // ignore-ok: test temp dir teardown
     }
@@ -369,7 +376,6 @@ mod tests {
         let game = temp_dir("malformed_game");
         std::fs::write(state.join(GAME_PATCH_FILE), b"{not json").expect("record");
         std::fs::write(game.join(GAME_EXES[0]), synthetic_pe(STAMP)).expect("game exe");
-
         assert!(matches!(
             load(&state),
             Err(GameVersionError::Malformed { .. })
@@ -378,7 +384,6 @@ mod tests {
             check(&state, &game).expect("check"),
             BuildCheck::FirstSeen { new: STAMP }
         );
-
         let _ = std::fs::remove_dir_all(&state); // ignore-ok: test temp dir teardown
         let _ = std::fs::remove_dir_all(&game); // ignore-ok: test temp dir teardown
     }
@@ -388,7 +393,7 @@ mod tests {
         let json = serde_json::to_string(&GameBuild {
             time_date_stamp: 42,
         })
-        .expect("serialize");
+        .expect("ser");
         assert_eq!(json, r#"{"time_date_stamp":42}"#);
     }
 }

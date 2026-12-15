@@ -77,6 +77,7 @@ pub fn spawn_prewarm(
 ) {
     if paths.game_dir.is_dir() {
         bullet_inject::overlay_builder::persist_game_index_in(state_dir_path);
+        bullet_wad::align::set_large_chunk_cache_dir(state_dir_path);
         let scan_notice = custom_mods_notice.clone();
         let gate_state = state_rx.clone();
         let gate_token = shutdown_token.clone();
@@ -103,6 +104,9 @@ pub fn spawn_prewarm(
                 };
                 while !gate_token.is_cancelled() && busy() {
                     std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+                if !gate_token.is_cancelled() && !busy() {
+                    bullet_inject::wadalign::prewarm_static_caches(&game_dir);
                 }
                 bullet_classic::generator::remove_stale_generated(
                     &game_dir,

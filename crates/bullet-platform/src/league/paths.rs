@@ -142,11 +142,23 @@ fn riot_installs(notes: &mut Vec<String>) -> Vec<PathBuf> {
         }
     }
     patchlines.retain(|name| {
-        name.strip_prefix("league_of_legends.")
-            .is_some_and(|rest| !rest.is_empty() && !rest.contains('.'))
+        ["league_of_legends.", "tft.", "teamfight_tactics."]
+            .iter()
+            .any(|prefix| {
+                name.strip_prefix(prefix)
+                    .is_some_and(|rest| !rest.is_empty() && !rest.contains('.'))
+            })
     });
 
-    patchlines.sort_by_key(|name| (name != "league_of_legends.live", name.clone()));
+    patchlines.sort_by_key(|name| {
+        let rank = match name.as_str() {
+            "league_of_legends.live" => 0,
+            "tft.live" | "teamfight_tactics.live" => 1,
+            _ if name.starts_with("league_of_legends.") => 2,
+            _ => 3,
+        };
+        (rank, name.clone())
+    });
 
     for name in &patchlines {
         let settings = metadata
@@ -332,37 +344,29 @@ mod tests {
 
         let game_dir = client_root.join("Game");
         std::fs::create_dir_all(game_dir.join("DATA")).expect("create game DATA");
-        std::fs::write(game_dir.join("League of Legends.exe"), b"mock game exe")
-            .expect("write game exe");
-
-        assert!(
-            !is_valid_game_dir(&client_root),
-            "client root must not be accepted as game dir"
-        );
-        assert!(
-            is_valid_game_dir(&game_dir),
-            "game dir with exe and DATA must be valid"
-        );
-
+        std::fs::write(game_dir.join("League of Legends.exe"), b"mock").expect("write exe");
+        assert!(!is_valid_game_dir(&client_root));
+        assert!(is_valid_game_dir(&game_dir));
         assert_eq!(normalize_game_dir(&client_root), Some(game_dir.clone()));
-
         assert_eq!(normalize_game_dir(&game_dir), Some(game_dir));
-
         let mac_app = temp.join("League of Legends.app");
         let mac_game = mac_app.join("Contents/LoL/Game");
         let mac_exe_dir = mac_game.join("LeagueofLegends.app/Contents/MacOS");
         let mac_client_dir = mac_app.join(
             "Contents/LoL/LeagueClient.app/Contents/Helpers/LeagueClientUx.app/Contents/MacOS",
         );
-        std::fs::create_dir_all(mac_game.join("DATA")).expect("mac DATA");
-        std::fs::create_dir_all(&mac_exe_dir).expect("mac exe dir");
-        std::fs::create_dir_all(&mac_client_dir).expect("mac client dir");
+        for d in [
+            mac_game.join("DATA"),
+            mac_exe_dir.clone(),
+            mac_client_dir.clone(),
+        ] {
+            std::fs::create_dir_all(d).expect("mac dir");
+        }
         std::fs::write(mac_exe_dir.join("LeagueofLegends"), b"macho").expect("mac exe");
         assert!(is_valid_game_dir(&mac_game));
         assert_eq!(normalize_game_dir(&mac_app), Some(mac_game.clone()));
         assert_eq!(normalize_game_dir(&mac_exe_dir), Some(mac_game.clone()));
         assert_eq!(normalize_game_dir(&mac_client_dir), Some(mac_game));
-
         let _ = std::fs::remove_dir_all(&temp); // ignore-ok: cleanup fixture after test
     }
 

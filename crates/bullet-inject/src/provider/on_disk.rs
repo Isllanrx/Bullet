@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;
 use tracing::{debug, error, info, warn};
 
@@ -26,6 +26,9 @@ pub async fn spawn_on_disk(
         "on-disk arming started"
     );
 
+    if game_is_running() {
+        wait_briefly_for_exiting_game().await;
+    }
     refuse_running_game(
         "guard_before_planning",
         "the game is already running and holds its WAD files open; an on-disk patch is only written before the game starts",
@@ -115,16 +118,26 @@ fn restore_previous_patch(game_dir: &std::path::Path) {
     }
 }
 
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 async fn plan_patch(
     game_dir: std::path::PathBuf,
     mods_dir: std::path::PathBuf,
     mods: Vec<String>,
 ) -> Result<wadalign::WadAlignPatch, InjectError> {
     let started = std::time::Instant::now();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _cancel_guard = CancelOnDrop(Arc::clone(&cancel));
     let result = tokio::task::spawn_blocking({
         let game_dir = game_dir.clone();
+        let cancel = Arc::clone(&cancel);
         move || {
-            let cancel = AtomicBool::new(false);
             let entries = collect_overlay_entries(&game_dir, &mods_dir, &mods, &cancel)?;
             wadalign::build_patch(&game_dir, &entries, &cancel)
         }
@@ -179,6 +192,19 @@ async fn apply_patch(
 
 const EXIT_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+const RECONNECT_EXIT_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+const RECONNECT_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+async fn wait_briefly_for_exiting_game() {
+    let deadline = std::time::Instant::now() + RECONNECT_EXIT_WAIT;
+    while std::time::Instant::now() < deadline {
+        tokio::time::sleep(RECONNECT_EXIT_POLL).await;
+        if !game_is_running() {
+            debug!("Previous game process finished exiting before planning");
+            return;
+        }
+    }
+}
 
 async fn wait_for_game_exit() -> bool {
     let deadline = std::time::Instant::now() + EXIT_WAIT;

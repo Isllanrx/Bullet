@@ -213,14 +213,14 @@ fn verify_generated_exalted_or_form_skin(game_dir: &Path, alias: &str, skin: u32
     let src_fields = tree::parse_fields(&src_skin.body).expect("src fields");
     let gen_fields = tree::parse_fields(&gen_skin.body).expect("gen fields");
     verify_audio_and_deep_entries(&champion, &main, &wad_root, &gen_bytes, &gen_fields);
-
     let graph_of = |f: &[tree::Field]| {
         tree::field(f, h("skinAnimationProperties"))
             .and_then(Value::fields)
             .and_then(|a| tree::field(a, h("animationGraphData")))
             .and_then(Value::as_u32)
     };
-    assert_eq!(graph_of(&src_fields), graph_of(&gen_fields));
+    let forms = format!("Characters/{alias}/Animations/BulletFormsSkin{skin}");
+    assert!([graph_of(&src_fields), Some(h(&forms))].contains(&graph_of(&gen_fields)));
 
     let gen_mesh = tree::field(&gen_fields, h("skinMeshProperties"))
         .and_then(Value::fields)

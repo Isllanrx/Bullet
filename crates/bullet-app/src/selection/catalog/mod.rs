@@ -147,6 +147,7 @@ pub fn build_catalog(library: &ChampionLibrary, assets: Option<&ChampionAssets>)
         lobby: Vec::new(),
         party: Default::default(),
         explore: Default::default(),
+        tft: Default::default(),
     }
 }
 

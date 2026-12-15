@@ -118,3 +118,52 @@ fn test_a_second_join_of_the_same_member_replaces_the_first() {
         Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
     ));
 }
+
+#[tokio::test]
+async fn test_unjoined_socket_closes_with_join_timeout() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let server = Arc::new(RelayServer::with_limits(
+        MAX_CONNECTIONS_PER_IP,
+        Duration::from_millis(120),
+    ));
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(server.clone().run(listener, cancel.clone()));
+    let key = "fedcba9876543210fedcba9876543210";
+
+    let url = format!("ws://{addr}/room?key={key}");
+    let (mut ws, _) = tokio_tungstenite::connect_async(url)
+        .await
+        .expect("connect");
+    let first = ws.next().await.expect("snapshot").expect("frame");
+    assert!(first.to_text().expect("text").contains("members"));
+    let closed_code = tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(msg) = ws.next().await {
+            if let Ok(Message::Close(Some(frame))) = msg {
+                return Some(u16::from(frame.code));
+            }
+        }
+        None
+    })
+    .await
+    .expect("timeout waiting for close");
+    assert_eq!(closed_code, Some(CLOSE_JOIN_TIMEOUT));
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(server.rooms.read().await.is_empty());
+
+    cancel.cancel();
+    let _ = running.await; // ignore-ok: test teardown
+}
+
+#[test]
+fn test_per_ip_connection_limit_is_enforced_and_released() {
+    let limiter = Arc::new(IpLimiter::new(2));
+    let ip: std::net::IpAddr = "127.0.0.1".parse().expect("ip");
+    let p1 = limiter.try_acquire(ip).expect("first");
+    let p2 = limiter.try_acquire(ip).expect("second");
+    assert!(limiter.try_acquire(ip).is_none());
+    drop(p1);
+    let _p3 = limiter.try_acquire(ip).expect("third after release");
+    drop(p2);
+}

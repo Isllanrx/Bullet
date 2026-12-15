@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 pub const MIN_BUDGET_BYTES: u64 = 64 * 1024 * 1024;
-pub const MAX_BUDGET_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+pub const MAX_BUDGET_BYTES: u64 = 192 * 1024 * 1024;
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 #[must_use]

@@ -13,8 +13,6 @@ use bullet_wad::wad::CompressionType;
 use std::collections::{HashMap, HashSet};
 use tracing::debug;
 
-const REWRITE_LEVEL: i32 = 19;
-
 #[derive(Debug, Default)]
 pub struct RewriteOutcome {
     pub entries: HashMap<u64, ModEntry>,
@@ -69,14 +67,14 @@ fn rewritten_bin(
 }
 
 fn as_entry(source: &ModEntry, payload: &[u8]) -> Option<ModEntry> {
-    let data = zstd::bulk::compress(payload, REWRITE_LEVEL).ok()?;
+    let data = payload.to_vec();
     Some(ModEntry {
         path: source.path.clone(),
         hash: source.hash,
         game_wad: source.game_wad.clone(),
         checksum: content_checksum(&data),
         data,
-        compression: CompressionType::Zstd,
+        compression: CompressionType::Raw,
         uncompressed_size: payload.len(),
     })
 }

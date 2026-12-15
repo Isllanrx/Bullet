@@ -9,6 +9,13 @@ use std::path::{Path, PathBuf};
 
 const GLOBAL_WAD: &str = "global.wad.client";
 const UI_WAD: &str = "ui.wad.client";
+const FONT_RESERVE_THRESHOLD: usize = 1_500_000;
+
+fn is_ui_wad(wad: &Path) -> bool {
+    wad.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(UI_WAD))
+}
 
 #[must_use]
 pub fn is_global_wad(wad: &Path) -> bool {
@@ -118,7 +125,11 @@ pub fn unloaded_donors() -> HashMap<u64, String> {
 
 #[must_use]
 pub fn unloaded_donors_for(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, String> {
-    let mut donors = unloaded_donors();
+    let mut donors = if crate::build::wadalign::active_map_id() == Some(22) {
+        HashMap::new()
+    } else {
+        unloaded_donors()
+    };
     donors.extend(discover_font_donors(game_dir, hosts));
     donors
 }
@@ -276,15 +287,28 @@ impl CandidatePool {
     }
 
     pub fn take_host(&mut self, need: &HostNeed<'_>) -> Option<BorrowSlot> {
+        let save_fonts = need.payload_len <= FONT_RESERVE_THRESHOLD && need.wad.is_none();
         loop {
-            let index = need
-                .prefer_ext
-                .and_then(|ext| {
-                    self.slots
-                        .iter()
-                        .position(|s| s.can_host(need) && s.extension() == Some(ext))
-                })
-                .or_else(|| self.slots.iter().position(|s| s.can_host(need)))?;
+            let pick = |allow_ui: bool| {
+                need.prefer_ext
+                    .and_then(|ext| {
+                        self.slots.iter().position(|s| {
+                            (allow_ui || !is_ui_wad(&s.wad_path))
+                                && s.can_host(need)
+                                && s.extension() == Some(ext)
+                        })
+                    })
+                    .or_else(|| {
+                        self.slots
+                            .iter()
+                            .position(|s| (allow_ui || !is_ui_wad(&s.wad_path)) && s.can_host(need))
+                    })
+            };
+            let index = if save_fonts {
+                pick(false).or_else(|| pick(true))?
+            } else {
+                pick(true)?
+            };
             let candidate = self.slots.remove(index);
             if self.is_clean_slot(&candidate.wad_path, candidate.data_offset, candidate.spec) {
                 return Some(candidate);

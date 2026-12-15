@@ -49,6 +49,7 @@ impl StandardChampion {
         &self,
         source: &[u8],
         source_path: &str,
+        skin_num: u32,
         generated: &[u8],
     ) -> Result<Option<FormCycle>, ClassicError> {
         let Some(super::form_models::FormGears {
@@ -277,7 +278,18 @@ impl StandardChampion {
             }
             None => skin0,
         };
-        files.push(graph_file);
+        let unique_graph = prop_key_hash(&format!(
+            "Characters/{}/Animations/BulletFormsSkin{skin_num}",
+            self.alias
+        ));
+        let unique_graph_link = format!(
+            "DATA/Characters/{}/Animations/Skin{skin_num}_BulletForms.bin",
+            self.alias
+        );
+        let moves = std::collections::BTreeMap::from([(graph, unique_graph)]);
+        let relocated_graph = relocate_prop(&graph_file.1, &moves, None)?;
+        let skin0 = relocate_prop(&skin0, &moves, Some(&unique_graph_link))?;
+        files.push((unique_graph_link.to_ascii_lowercase(), relocated_graph));
         files.push((mesh_path, mesh));
         if let Some(m) = merged {
             files.push((m.skeleton_path.to_ascii_lowercase(), m.skeleton));
@@ -305,7 +317,7 @@ impl StandardChampion {
         generated: Vec<u8>,
         wad_root: &Path,
     ) -> Result<Vec<u8>, ClassicError> {
-        match self.form_cycle(source, source_path, &generated) {
+        match self.form_cycle(source, source_path, skin, &generated) {
             Ok(Some(plan)) => {
                 for (path, bytes) in &plan.files {
                     let target = wad_root.join(path);

@@ -212,6 +212,28 @@ pub fn smaller_textures(data: &[u8]) -> Vec<(Vec<u8>, u32, u32)> {
         frame.extend_from_slice(&body);
         out.push((frame, w, h));
     }
+    if out.is_empty() && !compressed && bits == 32 && mips <= 1 && w >= 4 && h >= 4 {
+        let mut cur_w = w as usize;
+        let mut cur_h = h as usize;
+        let mut cur_body = body;
+        while cur_w >= 4 && cur_h >= 4 {
+            let Some(next) = crate::simd::downsample_bgra_2x(&cur_body, cur_w, cur_h) else {
+                break;
+            };
+            cur_w /= 2;
+            cur_h /= 2;
+            write_u32(&mut header, 12, cur_h as u32);
+            write_u32(&mut header, 16, cur_w as u32);
+            write_u32(&mut header, 20, (cur_w * 4) as u32);
+            write_u32(&mut header, 28, 1);
+            let cleared = read_u32(&header, 8) & !0x20000;
+            write_u32(&mut header, 8, cleared);
+            let mut frame = header.clone();
+            frame.extend_from_slice(&next);
+            out.push((frame, cur_w as u32, cur_h as u32));
+            cur_body = next;
+        }
+    }
     out
 }
 
@@ -297,5 +319,16 @@ mod tests {
     #[test]
     fn smaller_textures_empty_for_non_texture() {
         assert!(smaller_textures(b"random bytes here").is_empty());
+    }
+
+    #[test]
+    fn smaller_textures_downsamples_unmipped_bgra_with_simd() {
+        let tex = bgra_tex(8, 8);
+        let smaller = smaller_textures(&tex);
+        assert_eq!(smaller.len(), 2);
+        assert_eq!((smaller[0].1, smaller[0].2), (4, 4));
+        assert_eq!((smaller[1].1, smaller[1].2), (2, 2));
+        assert_eq!(smaller[0].0.len(), DDS_HEADER + 4 * 4 * 4);
+        assert!(smaller[0].0[DDS_HEADER..].iter().all(|&b| b == 0x55));
     }
 }

@@ -253,7 +253,12 @@ fn merge_banks(
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or(&sc_path);
-            if let Ok(bytes) = src_lb.bank.extract_sidecar(wwise_id(stem), &pairs) {
+            let existing = std::fs::read(wad_root.join(sc_path.to_ascii_lowercase())).ok();
+            if let Ok(bytes) =
+                src_lb
+                    .bank
+                    .extract_sidecar(wwise_id(stem), &pairs, existing.as_deref())
+            {
                 write_bank_asset(wad_root, &sc_path, &bytes, shipped)?;
                 any_plan = true;
             }

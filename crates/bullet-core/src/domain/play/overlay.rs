@@ -57,6 +57,10 @@ pub enum OverlayCommand {
         loadout: Option<IdentityLoadout>,
     },
 
+    SetTft {
+        loadout: crate::tft::TftLoadout,
+    },
+
     JoinLobbyParty,
 
     OpenModsFolder {
@@ -197,6 +201,8 @@ pub struct Catalog {
     pub party: InClientPartyView,
 
     pub explore: ExploreView,
+
+    pub tft: crate::tft::TftLoadout,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

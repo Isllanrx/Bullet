@@ -5,6 +5,9 @@ export interface SealedBlob {
 }
 
 export const MAX_MEMBERS = 10;
+export const MAX_CONNECTIONS_PER_IP = 16;
+export const JOIN_TIMEOUT_MS = 15_000;
+export const CLOSE_JOIN_TIMEOUT = 4008;
 export const MAX_MESSAGE_BYTES = 8 * 1024;
 export const MAX_NONCE_CHARS = 64;
 export const MAX_CIPHERTEXT_CHARS = 4096;
@@ -26,6 +29,14 @@ export function isRoomKey(value: string): boolean {
 
 export function isRoomFull(open: number): boolean {
   return open >= MAX_MEMBERS;
+}
+
+export function isIpOverLimit(openFromIp: number): boolean {
+  return openFromIp >= MAX_CONNECTIONS_PER_IP;
+}
+
+export function isJoinExpired(pendingSince: number, now: number): boolean {
+  return now - pendingSince >= JOIN_TIMEOUT_MS;
 }
 
 export function isMemberId(value: unknown): value is number {

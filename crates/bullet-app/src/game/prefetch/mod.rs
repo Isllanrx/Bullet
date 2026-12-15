@@ -13,9 +13,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 use tracing::{debug, info};
 
-const READ_CHUNK_BYTES: usize = 16 * 1024 * 1024;
-const SMALL_READ_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+const READ_CHUNK_BYTES: usize = 512 * 1024;
+const SMALL_READ_CHUNK_BYTES: usize = 256 * 1024;
 const SMALL_BUDGET_THRESHOLD: u64 = 1024 * 1024 * 1024;
+const IO_YIELD_BETWEEN_CHUNKS: std::time::Duration = std::time::Duration::from_millis(16);
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PrefetchTarget {
@@ -73,7 +74,7 @@ impl WadPrefetcher {
         let spawn = std::thread::Builder::new()
             .name("bullet-wad-prefetch".to_owned())
             .spawn(move || {
-                bullet_platform::memory::lower_current_thread_priority();
+                let _background = bullet_platform::process::BackgroundThread::enter();
                 let Some(mem) = bullet_platform::memory::system_memory() else {
                     debug!("System memory unavailable; skipping WAD pre-warming");
                     return;
@@ -261,6 +262,9 @@ pub fn warm_entries(
                 Ok(n) => {
                     read_any = true;
                     bytes = bytes.saturating_add(n as u64);
+                    if !cancel.load(Ordering::Relaxed) {
+                        std::thread::sleep(IO_YIELD_BETWEEN_CHUNKS);
+                    }
                 }
                 Err(_) => break,
             }

@@ -38,6 +38,7 @@ fn catalog(skins: Vec<CatalogSkin>) -> Catalog {
         lobby: Vec::new(),
         party: Default::default(),
         explore: Default::default(),
+        tft: Default::default(),
     }
 }
 

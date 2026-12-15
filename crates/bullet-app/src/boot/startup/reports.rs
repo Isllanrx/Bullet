@@ -115,6 +115,62 @@ pub fn remove_retired_files(state_dir: &std::path::Path) {
     }
 }
 
+pub fn ensure_user_data_dirs(state_dir: &std::path::Path, logs_dir: &std::path::Path) {
+    let mut dirs = vec![state_dir.to_path_buf(), logs_dir.to_path_buf()];
+    if let Ok(data_dir) = bullet_platform::paths::data_dir() {
+        dirs.push(data_dir.join("library"));
+        dirs.push(data_dir.join("custom_mods"));
+    }
+    for dir in dirs {
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            warn!(dir = %dir.display(), error = %e, "Could not create per-user data folder");
+        }
+    }
+    seed_party_config(state_dir);
+}
+
+fn seed_party_config(state_dir: &std::path::Path) {
+    let target = state_dir.join("party.json");
+    if target.exists() {
+        return;
+    }
+    let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+    else {
+        return;
+    };
+    let template = exe_dir.join("party.json");
+    if !template.is_file() {
+        return;
+    }
+    if let Err(e) = std::fs::copy(&template, &target) {
+        warn!(
+            from = %template.display(),
+            to = %target.display(),
+            error = %e,
+            "Could not seed per-user party.json from install folder"
+        );
+    }
+}
+
 pub fn report_active_injector_files(paths: &crate::trigger::ResolvedPaths) {
     report_injector_files(&[&paths.native_host_exe, &paths.native_dll_path]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ensure_user_data_dirs_creates_state_and_logs_on_first_start() {
+        let base = std::env::temp_dir().join(format!("bullet_s13_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base); // ignore-ok: test setup cleanup
+        let state = base.join("state");
+        let logs = base.join("logs");
+        ensure_user_data_dirs(&state, &logs);
+        assert!(state.is_dir());
+        assert!(logs.is_dir());
+        let _ = std::fs::remove_dir_all(&base); // ignore-ok: test teardown cleanup
+    }
 }

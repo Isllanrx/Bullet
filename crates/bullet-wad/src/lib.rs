@@ -5,6 +5,7 @@ mod archive;
 mod hashing;
 mod meshes;
 mod properties;
+pub mod simd;
 mod textures;
 
 pub use archive::{align, fantome, modpkg, wad, writer};

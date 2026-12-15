@@ -1,11 +1,19 @@
 param(
     [string]$Version = $env:BULLET_VERSION,
     [switch]$PreRelease = ($env:BULLET_PRERELEASE -eq '1'),
-    [switch]$NoLaunch = ($env:BULLET_NO_LAUNCH -eq '1')
+    [switch]$NoLaunch = ($env:BULLET_NO_LAUNCH -eq '1'),
+    [switch]$RequireSigned = ($env:BULLET_REQUIRE_SIGNED -eq '1'),
+    [string]$ExpectedSigner = $env:BULLET_EXPECTED_SIGNER
 )
 
 function Install-Bullet {
-    param([string]$Version, [switch]$PreRelease, [switch]$NoLaunch)
+    param(
+        [string]$Version,
+        [switch]$PreRelease,
+        [switch]$NoLaunch,
+        [switch]$RequireSigned,
+        [string]$ExpectedSigner
+    )
 
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
@@ -62,18 +70,56 @@ function Install-Bullet {
             Invoke-WebRequest -Uri $sums.browser_download_url -OutFile $sumsPath -Headers $download -TimeoutSec 60 -UseBasicParsing
         } | Out-Null
 
+        $sumsSig = $release.assets | Where-Object { $_.name -in @('SHA256SUMS.sig', 'SHA256SUMS.asc') } | Select-Object -First 1
+        if ($sumsSig) {
+            $sigPath = Join-Path $work $sumsSig.name
+            Invoke-WithRetry -What "download $($sumsSig.name)" -Action {
+                Invoke-WebRequest -Uri $sumsSig.browser_download_url -OutFile $sigPath -Headers $download -TimeoutSec 60 -UseBasicParsing
+            } | Out-Null
+            $gpg = Get-Command gpg -ErrorAction SilentlyContinue
+            if ($gpg) {
+                & $gpg.Source --verify $sigPath $sumsPath 2>&1 | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Signature verification failed for SHA256SUMS ($($sumsSig.name)). Nothing was installed."
+                }
+                Write-Host "SHA256SUMS signature verified ($($sumsSig.name))."
+            } elseif ($RequireSigned) {
+                throw "Release includes $($sumsSig.name) and -RequireSigned is set, but gpg is not available to verify SHA256SUMS."
+            } else {
+                Write-Warning "Found $($sumsSig.name) but gpg is not installed; skipping detached SHA256SUMS signature check."
+            }
+        } elseif ($RequireSigned) {
+            Write-Warning 'Release does not publish a detached SHA256SUMS signature; enforcing Authenticode signature on the installer.'
+        }
+
         $expected = Get-Content $sumsPath | ForEach-Object {
             $parts = $_.Trim() -split '\s+\*?', 2
-            if ($parts.Count -eq 2 -and $parts[1] -eq $setup.name) { $parts[0].ToLowerInvariant() }
+            if ($parts.Count -eq 2 -and $parts[1] -eq $setup.name -and $parts[0] -match '^[0-9a-fA-F]{64}$') {
+                $parts[0].ToLowerInvariant()
+            }
         } | Select-Object -First 1
-        if (-not $expected) { throw "SHA256SUMS does not list $($setup.name)." }
+        if (-not $expected) { throw "SHA256SUMS does not list a valid SHA-256 entry for $($setup.name)." }
         $actual = (Get-FileHash -Path $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actual -ne $expected) {
             throw "Checksum mismatch for $($setup.name): expected $expected, got $actual. Nothing was installed."
         }
         Write-Host "Checksum verified: $actual"
 
-        Write-Warning 'Bullet is not code-signed; Windows SmartScreen may warn about the installer.'
+        $authSig = Get-AuthenticodeSignature -FilePath $setupPath
+        if ($authSig.Status -eq 'Valid') {
+            $subject = $authSig.SignerCertificate.Subject
+            if ($ExpectedSigner -and ($subject -notlike "*$ExpectedSigner*")) {
+                throw "Unexpected installer signer '$subject' (expected '$ExpectedSigner'). Nothing was installed."
+            }
+            Write-Host "Authenticode signature verified: $subject"
+        } elseif ($authSig.Status -eq 'NotSigned') {
+            if ($RequireSigned -or $ExpectedSigner) {
+                throw "Installer $($setup.name) is not Authenticode-signed (Status=NotSigned). Refusing to install."
+            }
+            Write-Warning 'Bullet is not code-signed; Windows SmartScreen may warn about the installer.'
+        } else {
+            throw "Installer $($setup.name) failed Authenticode verification (Status=$($authSig.Status): $($authSig.StatusMessage)). Nothing was installed."
+        }
 
         $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
             [Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -119,7 +165,7 @@ function Install-Bullet {
 
     if ($NoLaunch) { return }
     Start-Process -FilePath $exe
-    Write-Host 'Bullet started in the system tray. Make sure LTK Manager 1.33.0+ is installed.'
+    Write-Host 'Bullet started in the system tray.'
 }
 
-Install-Bullet -Version $Version -PreRelease:$PreRelease -NoLaunch:$NoLaunch
+Install-Bullet -Version $Version -PreRelease:$PreRelease -NoLaunch:$NoLaunch -RequireSigned:$RequireSigned -ExpectedSigner $ExpectedSigner

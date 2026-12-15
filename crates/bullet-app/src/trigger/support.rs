@@ -292,28 +292,27 @@ impl InjectionTrigger {
         state: &bullet_core::state::AppState,
         prefetcher: &mut bullet_app::prefetch::WadPrefetcher,
     ) {
-        if state.phase.is_in_game()
-            || !state.lcu_connected
-            || matches!(state.phase, GamePhase::None | GamePhase::Finalization)
+        if !state.lcu_connected
+            || !state.phase.is_champ_select()
+            || state.phase == GamePhase::Finalization
         {
             prefetcher.cancel();
             return;
         }
-        if !state.phase.is_before_champ_select() && !state.phase.is_champ_select() {
-            return;
-        }
         let game_dir = self.effective_game_dir(None);
-        let champion_alias = state.champion_id.and_then(|id| {
+        let Some(champion_alias) = state.champion_id.and_then(|id| {
             bullet_classic::client_data::champion_alias(
                 &game_dir,
                 bullet_classic::builder::normalize_champion_id(id),
             )
-        });
+        }) else {
+            return;
+        };
         prefetcher.warm_for(
             &game_dir,
             bullet_app::prefetch::PrefetchTarget {
                 map_id: state.queue.as_ref().map(|q| q.map_id),
-                champion_alias,
+                champion_alias: Some(champion_alias),
             },
         );
     }
@@ -372,8 +371,10 @@ impl InjectionTrigger {
     }
 }
 
-pub(crate) const ARM_DEBOUNCE: Duration = Duration::from_millis(500);
+pub(crate) const ARM_DEBOUNCE: Duration = Duration::from_millis(300);
 
-pub(crate) const INITIAL_ARM_DEBOUNCE: Duration = Duration::from_millis(450);
+pub(crate) const INITIAL_ARM_DEBOUNCE: Duration = Duration::from_millis(250);
+
+pub(crate) const RECONNECT_ARM_DEBOUNCE: Duration = Duration::from_millis(50);
 
 pub(crate) const GAME_PROCESS_POLL: Duration = Duration::from_millis(100);

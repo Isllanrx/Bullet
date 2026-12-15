@@ -110,6 +110,10 @@ impl OverlaySession {
         if let Some(identity) = mods::load_identity(&mods.state_dir) {
             bullet_core::state::set_local_identity(&state_tx, Some(identity));
         }
+        let tft_loadout = mods::load_tft_loadout(&mods.state_dir);
+        if !tft_loadout.is_empty() {
+            bullet_core::state::set_tft_loadout(&state_tx, tft_loadout);
+        }
         Self {
             controller,
             commands,
@@ -260,7 +264,10 @@ impl OverlaySession {
                         catalog = self.refresh_catalog(champion, key.lobby.as_deref()).await;
                         self.preview_fetches = None;
                         self.urgent_preview = None;
-                        if let Some(built) = catalog.as_ref() {
+                        if !hide_slint
+                            && phase != GamePhase::Reconnect
+                            && let Some(built) = catalog.as_ref()
+                        {
                             self.start_preview_fetches(built.chroma_preview_paths());
                         }
                         self.publish_presets(champion);

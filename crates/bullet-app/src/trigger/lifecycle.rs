@@ -4,11 +4,8 @@ impl InjectionTrigger {
     pub async fn run(&self, token: CancellationToken) {
         let mut state_rx = self.state_rx.clone();
         let mut injected_session = false;
-
         let mut active_overlay: Option<bullet_inject::overlay_process::OverlayProcess> = None;
-
         let mut armed: Option<ArmedPatcher> = None;
-
         let mut arming: Option<Arming<'_>> = None;
         let mut pending_arm: Option<ArmRequest> = None;
         let mut lcu_divergence_seen: Option<u32> = None;
@@ -157,11 +154,16 @@ impl InjectionTrigger {
                         }
                     }
 
-                    if state.phase == GamePhase::Reconnect && injected_session {
-                        injected_session = false;
-                        let wanted = wanted_skin_when(&state, bullet_platform::preferences::INJECTION.is_enabled());
-                        (armed, active_overlay) = resume_for_reconnect(active_overlay.take(), wanted);
-                        info!(kept = ?armed.as_ref().map(|a| a.key.entry_id), "Game left for the reconnect screen; the skin can be changed before reconnecting");
+                    if state.phase == GamePhase::Reconnect {
+                        failed_arm = None;
+                        if injected_session {
+                            injected_session = false;
+                            pending_arm = None;
+                            lcu_divergence_seen = None;
+                            let wanted = wanted_skin_when(&state, bullet_platform::preferences::INJECTION.is_enabled());
+                            (armed, active_overlay) = resume_for_reconnect(active_overlay.take(), wanted);
+                            info!(kept = ?armed.as_ref().map(|a| a.key.entry_id), "Game left for the reconnect screen; the skin can be changed before reconnecting");
+                        }
                     }
 
                     if injected_session
@@ -213,13 +215,7 @@ impl InjectionTrigger {
                                 .await;
                         }
                         if let Some(in_flight) = arming.take() {
-
-                            warn!(
-                                champ_id = in_flight.key.champ_id,
-                                entry_id = ?in_flight.key.entry_id,
-                                "Game started before the patcher was armed; the skin will likely not load in this game process. Finishing the build for a reconnect"
-                            );
-
+                            warn!(champ_id = in_flight.key.champ_id, entry_id = ?in_flight.key.entry_id, "Game started before the patcher was armed; the skin will likely not load in this game process. Finishing the build for a reconnect");
                             let entry_id = in_flight.key.entry_id;
                             let mut phase_rx = state_rx.clone();
                             armed = tokio::select! {
@@ -326,8 +322,11 @@ impl InjectionTrigger {
                             ArmDecision::Schedule(request) if failed_arm == Some(request.key) => {
                                 pending_arm = None;
                             }
-                            ArmDecision::Schedule(request) => {
-
+                            ArmDecision::Schedule(mut request) => {
+                                if reconnecting {
+                                    request.due = tokio::time::Instant::now()
+                                        + support::RECONNECT_ARM_DEBOUNCE;
+                                }
                                 let already_queued = pending_arm
                                     .as_ref()
                                     .is_some_and(|queued| queued.key() == request.key());

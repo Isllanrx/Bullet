@@ -36,6 +36,10 @@ pub enum RelayMessage {
     },
 }
 
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Announcement {
     pub member_id: u64,
@@ -47,6 +51,8 @@ pub struct Announcement {
     pub chroma_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<IdentityLoadout>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub seq: u64,
 }
 
 const MAX_PUUID_LEN: usize = 100;
@@ -135,6 +141,7 @@ pub fn announcement_from_state(state: &AppState, member_id: u64) -> Option<Annou
             skin_id: target.skin_id,
             chroma_id: target.chroma_id,
             identity,
+            seq: 0,
         };
         return announcement.validate().ok().map(|()| announcement);
     }
@@ -149,6 +156,7 @@ pub fn announcement_from_state(state: &AppState, member_id: u64) -> Option<Annou
         skin_id: 0,
         chroma_id: None,
         identity,
+        seq: 0,
     };
     announcement.validate().ok().map(|()| announcement)
 }
@@ -158,6 +166,14 @@ pub fn open_member(
     cipher: &RoomCipher,
     own_member: u64,
 ) -> Result<Option<PartyPeer>, PartyError> {
+    Ok(open_member_with_seq(member, cipher, own_member)?.map(|(peer, _)| peer))
+}
+
+pub fn open_member_with_seq(
+    member: &RelayMember,
+    cipher: &RoomCipher,
+    own_member: u64,
+) -> Result<Option<(PartyPeer, u64)>, PartyError> {
     let Some(member_id) = member.summoner_id.as_u64().filter(|id| *id != 0) else {
         return Err(PartyError::InvalidAnnouncement("member id".into()));
     };
@@ -176,15 +192,18 @@ pub fn open_member(
         ));
     }
     announcement.validate()?;
-    Ok(Some(PartyPeer {
-        member_id,
-        puuid: announcement.puuid,
-        display_name: announcement.display_name,
-        champion_id: announcement.champion_id,
-        skin_id: announcement.skin_id,
-        chroma_id: announcement.chroma_id,
-        identity: announcement.identity,
-    }))
+    Ok(Some((
+        PartyPeer {
+            member_id,
+            puuid: announcement.puuid,
+            display_name: announcement.display_name,
+            champion_id: announcement.champion_id,
+            skin_id: announcement.skin_id,
+            chroma_id: announcement.chroma_id,
+            identity: announcement.identity,
+        },
+        announcement.seq,
+    )))
 }
 
 #[cfg(test)]
@@ -200,6 +219,7 @@ mod tests {
             skin_id: 103_015,
             chroma_id: Some(103_020),
             identity: None,
+            seq: 1,
         }
     }
 
