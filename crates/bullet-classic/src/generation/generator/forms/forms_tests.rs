@@ -309,9 +309,15 @@ fn forms_with_their_own_model_cycle_on_one_merged_model_that_only_this_skin_uses
         "the game's own model is never replaced, so a player who owns the skin keeps it"
     );
 
-    let graph = std::fs::read(root.join(format!("data/characters/zed/animations/skin{SKIN}.bin")))
-        .expect("form graph");
+    let graph = std::fs::read(root.join(format!(
+        "data/characters/zed/animations/skin{SKIN}_bulletforms.bin"
+    )))
+    .expect("form graph");
     let graph = parse_prop_file(&graph).expect("graph");
+    assert_eq!(
+        graph.entries[0].key_hash,
+        prop_key_hash(&format!("Characters/Zed/Animations/BulletFormsSkin{SKIN}"))
+    );
     let fields = tree::parse_fields(&graph.entries[0].body).expect("fields");
     let masks = tree::field(&fields, h("mMaskDataMap")).expect("a mask map is added");
     let Value::Map { entries, .. } = masks else {

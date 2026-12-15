@@ -1,55 +1,15 @@
 use std::path::{Path, PathBuf};
 
+pub use bullet_core::tft::{TftCategory, TftLoadout, TftSwap};
 use bullet_wad::hash::{prop_key_hash, wad_path_hash};
 use bullet_wad::prop::{parse_prop_file, serialize_prop_file};
 use bullet_wad::wad::WadFile;
-use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 
 use crate::error::ClassicError;
 
 pub const TFT_MOD_FOLDER: &str = "bullet_tft_cosmetics";
 pub const DEFAULT_TACTICIAN_DONOR: &str = "data/characters/pettftavatar/skins/skin1.bin";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TftCategory {
-    Tactician,
-    Boom,
-    Portal,
-    Arena,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct TftSwap {
-    pub donor_id: u32,
-    pub donor_path: String,
-    pub target_id: u32,
-    pub target_path: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct TftLoadout {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tactician: Option<TftSwap>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub boom: Option<TftSwap>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub portal: Option<TftSwap>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub arena: Option<TftSwap>,
-}
-
-impl TftLoadout {
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.tactician.is_none()
-            && self.boom.is_none()
-            && self.portal.is_none()
-            && self.arena.is_none()
-    }
-}
 
 fn normalize_asset_path(raw: &str) -> Option<String> {
     let clean = raw

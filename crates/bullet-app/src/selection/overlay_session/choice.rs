@@ -73,6 +73,7 @@ pub(super) fn handle_command(
 
         OverlayCommand::SetMods { .. }
         | OverlayCommand::SetIdentity { .. }
+        | OverlayCommand::SetTft { .. }
         | OverlayCommand::JoinLobbyParty
         | OverlayCommand::OpenModsFolder { .. }
         | OverlayCommand::OpenPanel

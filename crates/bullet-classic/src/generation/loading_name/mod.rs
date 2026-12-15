@@ -240,6 +240,15 @@ pub fn build_loading_name_mod(
         remove_dir_quiet(&final_dir);
         return None;
     };
+    let stamp = records::loading_stamp(&wad_path, &active_picks);
+    if std::fs::read_to_string(final_dir.join("META").join("stamp.txt"))
+        .ok()
+        .as_deref()
+        == Some(stamp.as_str())
+    {
+        debug!("Loading screen skin name mod reused unchanged");
+        return Some(MOD_FOLDER.to_owned());
+    }
     let Some(table) = read_table_cached(&wad_path) else {
         warn!(wad = %wad_path.display(), "Could not read lol.stringtable from language WAD");
         remove_dir_quiet(&final_dir);
@@ -251,10 +260,7 @@ pub fn build_loading_name_mod(
     if std::fs::create_dir_all(partial.join("META")).is_err() {
         return None;
     }
-
-    let mut texts: BTreeMap<String, String> = BTreeMap::new();
-    let mut descriptions: Vec<String> = Vec::new();
-    let mut total_repointed = 0usize;
+    let (mut texts, mut descriptions, mut total_repointed) = (BTreeMap::new(), Vec::new(), 0usize);
 
     for pick in active_picks {
         for alias in champion_aliases(&pick.mod_folder) {
@@ -375,20 +381,13 @@ pub fn build_loading_name_mod(
         remove_dir_quiet(&partial);
         return None;
     }
-
+    let _ = std::fs::write(partial.join("META").join("stamp.txt"), &stamp); // ignore-ok: optional reuse stamp
     remove_dir_quiet(&final_dir);
     if let Err(e) = std::fs::rename(&partial, &final_dir) {
         warn!(error = %e, "Could not finalize loading screen skin name mod");
         remove_dir_quiet(&partial);
         return None;
     }
-
-    info!(
-        names = ?descriptions,
-        strategy = ?strategy,
-        repointed_records = total_repointed,
-        elapsed_ms = started.elapsed().as_millis(),
-        "Loading screen skin name mod built"
-    );
+    info!(names = ?descriptions, strategy = ?strategy, repointed_records = total_repointed, elapsed_ms = started.elapsed().as_millis(), "Loading screen skin name mod built");
     Some(MOD_FOLDER.to_owned())
 }

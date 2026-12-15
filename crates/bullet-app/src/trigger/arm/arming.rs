@@ -65,11 +65,23 @@ impl InjectionTrigger {
             .as_ref()
             .is_some_and(|a| a.key.same_own_pick(&request.key))
         {
-            debug!(
+            let game_already_live = bullet_platform::process::ProcessFinder::find_any_process(
+                &bullet_platform::game_version::GAME_EXES,
+            )
+            .ok()
+            .flatten()
+            .is_some_and(|pid| !exclude.iter().any(|p| p.0 == pid));
+            if game_already_live {
+                debug!(
+                    entry_id = ?request.key.entry_id,
+                    "Game already started while teammate pick changed; keeping the armed patcher"
+                );
+                return None;
+            }
+            info!(
                 entry_id = ?request.key.entry_id,
-                "Only teammate picks changed in the last second; keeping the armed patcher"
+                "Teammate pick changed in the last second before game start; fast re-arming"
             );
-            return None;
         }
         if !tools_ready(&self.paths) {
             return None;

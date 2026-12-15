@@ -177,6 +177,7 @@ impl ParsedEventBank {
         &self,
         bank_id: u32,
         pairs: &[(u32, u32)],
+        existing: Option<&[u8]>,
     ) -> Result<Vec<u8>, ClassicError> {
         let bkhd = self
             .sections
@@ -191,19 +192,25 @@ impl ParsedEventBank {
         let mut header = bkhd.data.clone();
         header[4..8].copy_from_slice(&bank_id.to_le_bytes());
         header[8..12].copy_from_slice(&wwise_id("SFX").to_le_bytes());
-
         let actions_by_id: BTreeMap<u32, &Object> = self
             .objects
             .iter()
             .filter(|o| o.kind == HIRC_ACTION)
             .map(|o| (o.id, o))
             .collect();
-
         let mut seen_actions = BTreeSet::new();
         let mut seen_events = BTreeSet::new();
         let mut actions_out = Vec::new();
         let mut events_out = Vec::new();
-
+        if let Some(prev) = existing.and_then(|b| Self::parse_bytes(b).ok()) {
+            for obj in prev.objects {
+                if obj.kind == HIRC_ACTION && seen_actions.insert(obj.id) {
+                    actions_out.push(obj);
+                } else if obj.kind == HIRC_EVENT && seen_events.insert(obj.id) {
+                    events_out.push(obj);
+                }
+            }
+        }
         for &(alias_id, source_id) in pairs {
             if !seen_events.insert(alias_id) {
                 continue;
@@ -211,17 +218,11 @@ impl ParsedEventBank {
             let Some(action_ids) = self.event_actions(source_id) else {
                 continue;
             };
-            let mut objs = Vec::with_capacity(action_ids.len());
-            let mut complete = true;
-            for aid in &action_ids {
-                if let Some(obj) = actions_by_id.get(aid) {
-                    objs.push(*obj);
-                } else {
-                    complete = false;
-                    break;
-                }
-            }
-            if !complete {
+            let objs: Vec<&Object> = action_ids
+                .iter()
+                .filter_map(|aid| actions_by_id.get(aid).copied())
+                .collect();
+            if objs.len() != action_ids.len() {
                 continue;
             }
             for obj in objs {
@@ -235,7 +236,6 @@ impl ParsedEventBank {
                 payload: encode_actions(&action_ids, self.version),
             });
         }
-
         if events_out.is_empty() {
             return Err(ClassicError::Audio(
                 "no matching VO events extracted for sidecar".into(),

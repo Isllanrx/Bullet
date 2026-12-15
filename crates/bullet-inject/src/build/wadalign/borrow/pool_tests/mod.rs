@@ -193,6 +193,48 @@ fn take_host_honours_the_wanted_wad() {
 }
 
 #[test]
+fn tft_map_excludes_tft_donor_paths() {
+    crate::build::wadalign::set_active_map_id(Some(22));
+    let donors = unloaded_donors_for(Path::new("nonexistent_tft_dir"), &HostIndex::new());
+    crate::build::wadalign::set_active_map_id(None);
+    assert!(
+        donors.is_empty(),
+        "TFT matches must not borrow ASSETS/UX/TFT/* donor slots"
+    );
+}
+
+#[test]
+fn take_host_preserves_ui_font_slots_for_heavy_payloads() {
+    let ui_slot = HostSlot {
+        wad_path: PathBuf::from("UI.wad.client"),
+        path_hash: 10,
+        data_offset: 10,
+        spec: spec(4_000_000, 8_000_000, CompressionType::Zstd),
+        shared: false,
+    };
+    let global_slot = HostSlot {
+        wad_path: PathBuf::from("Global.wad.client"),
+        path_hash: 11,
+        data_offset: 11,
+        spec: spec(1_200_000, 2_000_000, CompressionType::Zstd),
+        shared: false,
+    };
+    let mut hosts = HostIndex::new();
+    hosts.insert("UI".to_string(), vec![ui_slot]);
+    hosts.insert("Global".to_string(), vec![global_slot]);
+    let mut donors = HashMap::new();
+    donors.insert(10u64, "assets/ux/fonts/font.ttf".to_string());
+    donors.insert(11u64, "assets/global/donor.tex".to_string());
+    let mut pool = CandidatePool::from_index(&hosts, &HashMap::new(), &donors);
+
+    let small = pool.take_host(&need(500_000, None)).expect("small pick");
+    assert_eq!(small.wad_path, PathBuf::from("Global.wad.client"));
+
+    let heavy = pool.take_host(&need(2_600_000, None)).expect("heavy pick");
+    assert_eq!(heavy.wad_path, PathBuf::from("UI.wad.client"));
+}
+
+#[test]
 #[ignore = "reads the installed game; set BULLET_GAME_DIR"]
 fn global_donor_slots_exist_in_the_installed_game() {
     if std::env::var("BULLET_GAME_DIR").is_err() {

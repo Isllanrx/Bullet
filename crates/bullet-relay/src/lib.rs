@@ -26,16 +26,24 @@ pub const MAX_MESSAGE_BYTES: usize = 8192;
 
 pub const MAX_CONNECTIONS: usize = 1024;
 
+pub const MAX_CONNECTIONS_PER_IP: usize = 16;
+
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub const JOIN_TIMEOUT: Duration = Duration::from_secs(15);
 
 const MEMBER_QUEUE: usize = 8;
 
 pub const CLOSE_REPLACED: u16 = 4000;
 
+pub const CLOSE_JOIN_TIMEOUT: u16 = 4008;
+
 pub const CLOSE_ROOM_FULL: u16 = 4009;
 
+mod limits;
 mod room;
 
+use limits::IpLimiter;
 pub use room::{ClientInbound, MemberInfo, Room, RoomsMap, SealedBlob, is_valid_room_key};
 
 const HEALTH_RESPONSE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"service\":\"bullet-party-relay\"}";
@@ -50,6 +58,8 @@ const UPGRADE_REQUIRED_RESPONSE: &[u8] = b"HTTP/1.1 426 Upgrade Required\r\nConn
 
 pub struct RelayServer {
     rooms: RoomsMap,
+    ip_limiter: Arc<IpLimiter>,
+    join_timeout: Duration,
 }
 
 impl Default for RelayServer {
@@ -61,8 +71,15 @@ impl Default for RelayServer {
 impl RelayServer {
     #[must_use]
     pub fn new() -> Self {
+        Self::with_limits(MAX_CONNECTIONS_PER_IP, JOIN_TIMEOUT)
+    }
+
+    #[must_use]
+    pub fn with_limits(max_per_ip: usize, join_timeout: Duration) -> Self {
         Self {
             rooms: Arc::new(RwLock::new(HashMap::new())),
+            ip_limiter: Arc::new(IpLimiter::new(max_per_ip)),
+            join_timeout,
         }
     }
 
@@ -74,10 +91,10 @@ impl RelayServer {
             tokio::select! {
                 () = cancel.cancelled() => break,
                 res = listener.accept() => {
-                    let stream = match res {
-                        Ok((stream, _)) => {
+                    let (stream, peer_addr) = match res {
+                        Ok((stream, peer_addr)) => {
                             accept_failing = false;
-                            stream
+                            (stream, peer_addr)
                         }
                         Err(e) => {
                             if !accept_failing {
@@ -95,10 +112,15 @@ impl RelayServer {
                         }
                         continue;
                     };
+                    let Some(ip_permit) = self.ip_limiter.try_acquire(peer_addr.ip()) else {
+                        debug!(limit = MAX_CONNECTIONS_PER_IP, "Connection refused: per-IP limit reached");
+                        continue;
+                    };
                     saturated = false;
                     let server = self.clone();
                     tokio::spawn(async move {
                         let _slot = slot;
+                        let _ip_permit = ip_permit;
                         server.handle_connection(stream).await;
                     });
                 }
@@ -241,8 +263,21 @@ impl RelayServer {
             room.add_member(tx)
         };
 
+        let mut joined = false;
+        let join_deadline = tokio::time::sleep(self.join_timeout);
+        tokio::pin!(join_deadline);
+
         loop {
             tokio::select! {
+                () = &mut join_deadline, if !joined => {
+                    debug!(room = %room_key, "Session closed: no join sent within the timeout");
+                    let frame = CloseFrame {
+                        code: CloseCode::Library(CLOSE_JOIN_TIMEOUT),
+                        reason: "join timeout".into(),
+                    };
+                    let _ = write.send(Message::Close(Some(frame))).await; // ignore-ok: best effort close on join timeout
+                    break;
+                }
                 outgoing = rx.recv() => {
                     let Some(payload) = outgoing else {
                         let frame = CloseFrame {
@@ -289,6 +324,7 @@ impl RelayServer {
                                         debug!(room = %room_key, "Join ignored: member id is zero");
                                         continue;
                                     }
+                                    joined = true;
                                     let replaced = room_arc.write().await.update_join(session_id, summoner_id);
                                     if replaced > 0 {
                                         info!(replaced, "Relay: an older connection of the same member was replaced");

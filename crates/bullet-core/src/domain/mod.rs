@@ -10,3 +10,4 @@ pub use skins::library;
 pub use skins::presets;
 
 pub mod mods;
+pub mod tft;

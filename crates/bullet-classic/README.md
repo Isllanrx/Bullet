@@ -36,7 +36,9 @@ find the characters.
 
 | File | Purpose |
 | --- | --- |
-| `generation/generator/mod.rs` | Shared names and paths (aliases, skin and animation bins, slot identity) and the re-exports of the segment folders below |
+| `generation/generator/mod.rs` | Shared names and paths (aliases, skin and animation bins, slot identity) and re-exports of the generator submodules (`baseskin`, `cycle`, `forms`, `rift`, `slots`, `store`) |
+| `generation/generator/baseskin/` | Base-skin record inspection, localized VO/SFX `.bnk` resolution across `{Champion}.{locale}.wad.client`, and companion inheritance |
+| `generation/tft/mod.rs` | TFT cosmetic mod builder (Tacticians, Booms, Portals, Arenas) writing swaps across `Companions`, `Map22`, `Global`, and `TFTCommon` |
 | `generation/generator/reuse.rs` | One generation per mod folder at a time, and reuse of a generated folder whose manifest matches the champion archive, the Bullet build and the options |
 | `generation/generator/cleanup.rs` | Removal at startup, outside champion select and matches, of generated folders that can never be reused: standard skins built for another champion archive or another Bullet build, Rift Classic skins (always regenerated) and interrupted `.partial` builds. Folders Bullet did not write are never touched |
 | `generation/generator/slots/retarget.rs` | Relocates a skin's bin and animation graph to slot 0 (`retarget_skin_bin`, `retarget_animation_bin`, form cycles) |

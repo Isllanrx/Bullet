@@ -164,3 +164,52 @@ fn a_lobby_overlay_with_a_map_mod_serves_whichever_lobby_champion_the_match_give
         "mods cleared after arming no longer serve another lobby champion"
     );
 }
+
+#[test]
+fn a_tft_lobby_arms_tft_loadout_without_champ_select() {
+    use bullet_core::phase::GamePhase;
+    use bullet_core::state::QueueInfo;
+    use bullet_core::tft::{TftLoadout, TftSwap};
+
+    let state = bullet_core::state::AppState {
+        phase: GamePhase::Lobby,
+        queue: Some(QueueInfo {
+            queue_id: 1090,
+            map_id: 22,
+            game_mode: "TFT".into(),
+        }),
+        tft_loadout: TftLoadout {
+            tactician: Some(TftSwap {
+                donor_id: 1,
+                donor_path: "data/characters/petpenguknight/skins/skin1.bin".into(),
+                target_id: 12,
+                target_path: "data/characters/petpenguknight/skins/skin12.bin".into(),
+                name: "Pengu Knight".into(),
+            }),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    assert!(arms_in_lobby(&state));
+    let WantedSkin::Skin(key) = wanted_skin(&state) else {
+        panic!("TFT lobby with loadout must arm without ChampSelect");
+    };
+    assert!(key.lobby);
+    assert_ne!(key.tft, 0);
+    assert_eq!(key.champ_id, 0);
+    assert_eq!(key.entry_id, None);
+}
+
+#[test]
+fn the_reconnect_screen_keeps_nothing_armed_without_a_running_patcher() {
+    let state = champ_select_state(Some(238), Some(target(238, 238_001)));
+    for wanted in [
+        WantedSkin::Unknown,
+        WantedSkin::Nothing,
+        wanted_skin(&state),
+    ] {
+        let (armed, running) = resume_for_reconnect(None, wanted);
+        assert!(armed.is_none() && running.is_none());
+    }
+}

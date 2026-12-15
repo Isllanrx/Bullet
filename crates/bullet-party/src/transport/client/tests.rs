@@ -195,3 +195,14 @@ async fn a_relay_that_rejects_the_message_reports_why() {
     .await;
     assert!(matches!(sent, Err(PartyError::Relay(reason)) if reason == "closed"));
 }
+
+#[test]
+fn member_tracker_rejects_replayed_lower_sequence_and_accepts_same_or_newer() {
+    let mut tracker = MemberTracker::default();
+    assert!(tracker.accept_seq(9, 1).is_ok());
+    assert!(tracker.accept_seq(9, 1).is_ok());
+    assert!(tracker.accept_seq(9, 2).is_ok());
+    assert!(tracker.accept_seq(9, 1).is_err());
+    assert!(tracker.accept_seq(9, 0).is_err());
+    assert!(tracker.accept_seq(10, 0).is_ok());
+}

@@ -1,9 +1,28 @@
+#[cfg(test)]
+pub(crate) use super::extract::extracted_mod_is_complete;
+pub(crate) use super::extract::prepare_mod_directory;
 use super::*;
 
 impl InjectionTrigger {
     pub(crate) async fn collect_mods(&self, key: ArmKey) -> Option<Vec<String>> {
         if is_classic(key.champ_id) {
             let mut mods = self.classic_mods(key).await.unwrap_or_default();
+            if key.tft != 0 {
+                let loadout = self.state_rx.borrow().tft_loadout.clone();
+                let game_dir = self.effective_game_dir(None);
+                let mods_dir = self.paths.mods_dir.clone();
+                match tokio::task::spawn_blocking(move || {
+                    bullet_classic::tft::build_tft_mod(&game_dir, &mods_dir, &loadout)
+                })
+                .await
+                {
+                    Ok(Ok(Some(folder))) => mods.push(folder),
+                    Ok(Ok(None)) => {}
+                    Ok(Err(e)) => warn!(error = %e, "TFT cosmetic mod build failed"),
+                    Err(e) => warn!(error = %e, "TFT cosmetic build task failed"),
+                }
+            }
+
             if key.party != 0 {
                 mods.extend(self.party_mods(key).await.0);
             }
@@ -102,6 +121,22 @@ impl InjectionTrigger {
                 Err(e) => {
                     warn!(error = %e, "Custom mod staging task failed; continuing without them")
                 }
+            }
+        }
+
+        if key.tft != 0 {
+            let loadout = self.state_rx.borrow().tft_loadout.clone();
+            let game_dir = self.effective_game_dir(None);
+            let mods_dir = self.paths.mods_dir.clone();
+            match tokio::task::spawn_blocking(move || {
+                bullet_classic::tft::build_tft_mod(&game_dir, &mods_dir, &loadout)
+            })
+            .await
+            {
+                Ok(Ok(Some(folder))) => mods.push(folder),
+                Ok(Ok(None)) => {}
+                Ok(Err(e)) => warn!(error = %e, "TFT cosmetic mod build failed"),
+                Err(e) => warn!(error = %e, "TFT cosmetic build task failed"),
             }
         }
 
@@ -338,61 +373,4 @@ pub(crate) fn find_skin_archive(
         }
     }
     None
-}
-
-pub(crate) fn extracted_mod_is_complete(mod_dir: &Path) -> bool {
-    let wad_dir = ["WAD", "wad"]
-        .iter()
-        .map(|name| mod_dir.join(name))
-        .find(|path| path.is_dir());
-
-    let Some(wad_dir) = wad_dir else {
-        return false;
-    };
-
-    std::fs::read_dir(wad_dir)
-        .map(|entries| entries.flatten().any(|entry| entry.path().is_file()))
-        .unwrap_or(false)
-}
-
-const SOURCE_STAMP: &str = ".bullet-source";
-
-fn source_stamp(archive_path: &Path) -> std::io::Result<String> {
-    let meta = std::fs::metadata(archive_path)?;
-    let secs = meta
-        .modified()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    Ok(format!("{}:{secs}", meta.len()))
-}
-
-pub(crate) fn prepare_mod_directory(archive_path: &Path, target_dir: &Path) -> std::io::Result<()> {
-    let stamp = source_stamp(archive_path)?;
-    if target_dir.exists() {
-        let same = std::fs::read_to_string(target_dir.join(SOURCE_STAMP)).is_ok_and(|k| k == stamp);
-        if same && extracted_mod_is_complete(target_dir) {
-            return Ok(());
-        }
-        info!(mod_dir = %target_dir.display(), "The extracted mod is incomplete or its archive changed; extracting it again");
-        std::fs::remove_dir_all(target_dir)?;
-    }
-    let mut raw = target_dir.as_os_str().to_owned();
-    raw.push(".partial");
-    let staging = std::path::PathBuf::from(raw);
-    if staging.exists() {
-        std::fs::remove_dir_all(&staging)?;
-    }
-    if archive_path.is_dir() {
-        bullet_platform::fs::mirror_tree(archive_path, &staging).map_err(std::io::Error::other)?;
-    } else {
-        let file = std::fs::File::open(archive_path)?;
-        bullet_platform::fs::safe_extract_zip(
-            std::io::BufReader::new(file),
-            &staging,
-            &bullet_platform::fs::ExtractLimits::default(),
-        )
-        .map_err(std::io::Error::other)?;
-    }
-    std::fs::write(staging.join(SOURCE_STAMP), stamp)?;
-    std::fs::rename(&staging, target_dir)
 }

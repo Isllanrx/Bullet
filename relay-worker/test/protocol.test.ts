@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  CLOSE_JOIN_TIMEOUT,
+  JOIN_TIMEOUT_MS,
   MAX_CIPHERTEXT_CHARS,
+  MAX_CONNECTIONS_PER_IP,
   MAX_MEMBERS,
   MAX_MESSAGE_BYTES,
   MAX_NONCE_CHARS,
+  isIpOverLimit,
+  isJoinExpired,
   isMemberId,
   isRoomFull,
   isRoomKey,
@@ -19,7 +24,17 @@ const blob = { v: 1, n: 'abc', c: 'def' };
 describe('limits', () => {
   it('match the Rust relay', () => {
     assert.equal(MAX_MEMBERS, 10);
+    assert.equal(MAX_CONNECTIONS_PER_IP, 16);
+    assert.equal(JOIN_TIMEOUT_MS, 15_000);
+    assert.equal(CLOSE_JOIN_TIMEOUT, 4008);
     assert.equal(MAX_MESSAGE_BYTES, 8192);
+  });
+
+  it('enforces per-IP limit and join timeout boundaries', () => {
+    assert.equal(isIpOverLimit(MAX_CONNECTIONS_PER_IP - 1), false);
+    assert.equal(isIpOverLimit(MAX_CONNECTIONS_PER_IP), true);
+    assert.equal(isJoinExpired(1000, 1000 + JOIN_TIMEOUT_MS - 1), false);
+    assert.equal(isJoinExpired(1000, 1000 + JOIN_TIMEOUT_MS), true);
   });
 });
 

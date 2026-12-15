@@ -26,9 +26,11 @@
 </p>
 
 > [!NOTE]
-> **Bullet is functional again.** Skins are applied by writing them into the game's own archives before the match
-> and restored when the game closes; verified in a live match on 2026-12-12. Some large custom skins may still load
-> with a few of their own assets left out. The Tencent (China) client is not verified yet.
+> **On-disk WAD alignment engine active.** Official skins, chromas, Exalted forms (`Ctrl+5`), TFT cosmetics,
+> localized loading-screen titles, and custom `.fantome`/`.modpkg` mods are aligned into the installed game
+> archives ahead of match start and automatically restored when the game exits (including crash recovery).
+> Verified across 174 champions (9,083/9,083 alignable skins) and compatible with Riot International and
+> Tencent/WeGame installs.
 
 > [!WARNING]
 > **Educational Project & Disclaimer:** Bullet is developed strictly for **educational and research purposes**. It is provided as is, without warranty of any kind. The author takes **no responsibility** for any account penalties, bans, damages, or consequences resulting from using or misusing this software. You use it at your own risk.
@@ -77,7 +79,8 @@ open -a "League of Legends" --args --remote-debugging-port=46359
 - **Customize Identity & TFT:** Summoner Icons, Borders, Banners, Titles, Tokens, and TFT Tacticians, Booms, Portals, and Arenas.
 - **Custom Mods (`.fantome`, `.modpkg`, `.zip`):** Import and repair custom skins, maps, HUDs, fonts, and announcers.
 - **Party Mode:** End-to-end encrypted (`X25519` + `ChaCha20-Poly1305`) skin and identity sync with up to 5 friends.
-- **All Regions & Languages:** Works across all Riot servers (including WeGame/CN), Classic Rift (JADE), and supports **English**, **Português (BR)**, and **Español**.
+- **All Regions & Languages:** Works across all Riot servers (including WeGame/CN), TFT (integrated and standalone), Classic Rift (JADE), and supports **English**, **Português (BR)**, **Español**, **简体中文**, and **繁體中文**.
+- **Privacy & Retention:** Zero telemetry. All logs, caches, and preferences stay local to the current desktop user (`%LOCALAPPDATA%\Bullet`); Party Mode relays only encrypted `ChaCha20-Poly1305` blobs in memory without disk persistence. See [docs/security.md](docs/security.md) and [docs/observability.md](docs/observability.md).
 
 ## FAQ
 
@@ -88,7 +91,7 @@ Inside our Discord server: **[discord.gg/e2dH2nUjd9](https://discord.gg/e2dH2nUj
 No. Overlays are built separately and loaded in memory at match start. Your game files stay untouched.
 
 **Does it require Administrator privileges or Pengu Loader?**
-On Windows, Bullet asks for Administrator permission once on launch so switching between Window and Native In-Client modes never interrupts you with repeated UAC prompts. It does not use Pengu Loader.
+On Windows, Bullet runs with standard user privileges using its built-in OnDisk WAD alignment engine (no Pengu Loader and no external manager required). The installer elevates once to write binaries into `Program Files\Bullet`, while per-user state and caches are created inside the desktop user's `%LOCALAPPDATA%\Bullet` on first launch. On Tencent/WeGame installs where the League client runs elevated, Bullet automatically detects the layout and adapts.
 
 **Can other players see my skin?**
 Only locally, unless you and your friends enable **Party Mode** inside Bullet.

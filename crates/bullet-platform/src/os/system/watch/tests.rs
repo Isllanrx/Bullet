@@ -23,12 +23,16 @@ fn folder_watch_detects_creation_ready_wake_and_timeout() {
         Some(WatchOutcome::Ready)
     );
 
+    let (armed_tx, armed_rx) = std::sync::mpsc::channel();
     let dir_write = dir.clone();
     let writer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(40));
+        let _ = armed_rx.recv(); // ignore-ok: wait until FolderWatch registers the directory handle
         std::fs::write(dir_write.join("lockfile"), b"LeagueClient:1:2:tok:https").expect("write");
     });
-    let outcome = watch.wait(std::slice::from_ref(&dir), Duration::from_secs(2), || false);
+    let outcome = watch.wait(std::slice::from_ref(&dir), Duration::from_secs(2), || {
+        let _ = armed_tx.send(()); // ignore-ok: signal writer once watch handles are armed
+        false
+    });
     writer.join().expect("join writer");
     assert_eq!(outcome, Some(WatchOutcome::Changed));
 

@@ -96,6 +96,7 @@ pub fn build_classic_catalog(
         notice: None,
         party: Default::default(),
         explore: Default::default(),
+        tft: Default::default(),
     };
     (catalog, dropped)
 }

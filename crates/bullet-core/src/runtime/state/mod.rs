@@ -1,13 +1,15 @@
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-use crate::identity::IdentityLoadout;
-use crate::lobby::{LobbyPicks, LobbySlot};
-use crate::mods::ModSelection;
-use crate::overlay::OverlayTarget;
-use crate::party::{LobbyParty, PartyPeer, PartyStatus, TeamMember};
-use crate::phase::GamePhase;
-use crate::selection::{ChampionId, SkinId};
+use crate::{
+    identity::IdentityLoadout,
+    lobby::{LobbyPicks, LobbySlot},
+    mods::ModSelection,
+    overlay::OverlayTarget,
+    party::{LobbyParty, PartyPeer, PartyStatus, TeamMember},
+    phase::GamePhase,
+    selection::{ChampionId, SkinId},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum InjectionStatus {
@@ -44,6 +46,8 @@ pub struct AppState {
     pub lobby: Option<LobbyPicks>,
     pub queue: Option<QueueInfo>,
     pub local_identity: Option<IdentityLoadout>,
+    #[serde(default)]
+    pub tft_loadout: crate::tft::TftLoadout,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +85,7 @@ impl Default for AppState {
             lobby: None,
             queue: None,
             local_identity: None,
+            tft_loadout: crate::tft::TftLoadout::default(),
         }
     }
 }
@@ -370,7 +375,7 @@ pub fn set_phase(tx: &StateSender, phase: GamePhase) {
 }
 
 pub fn set_lcu_connected(tx: &StateSender, connected: bool) {
-    tx.send_modify(|state| state.lcu_connected = connected);
+    tx.send_modify(|s| s.lcu_connected = connected);
 }
 pub fn set_local_summoner(tx: &StateSender, puuid: Option<String>, name: Option<String>) {
     tx.send_modify(|s| {
@@ -378,17 +383,14 @@ pub fn set_local_summoner(tx: &StateSender, puuid: Option<String>, name: Option<
         s.local_summoner_name = name.or_else(|| s.local_summoner_name.take());
     });
 }
-
 pub fn set_local_identity(tx: &StateSender, loadout: Option<IdentityLoadout>) {
-    tx.send_if_modified(|s| {
-        (s.local_identity != loadout)
-            .then(|| s.local_identity = loadout)
-            .is_some()
-    });
+    tx.send_modify(|s| s.local_identity = loadout);
 }
-
-#[cfg(test)]
-mod tests;
-
+pub fn set_tft_loadout(tx: &StateSender, loadout: crate::tft::TftLoadout) {
+    let norm = loadout.normalized();
+    tx.send_modify(|s| s.tft_loadout = norm);
+}
 #[cfg(test)]
 mod lobby_tests;
+#[cfg(test)]
+mod tests;

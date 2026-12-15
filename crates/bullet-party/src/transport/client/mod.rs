@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use bullet_core::party::PartyStatus;
@@ -13,12 +12,13 @@ use tracing::{debug, error, info, warn};
 
 use crate::crypto::{RoomCipher, room_id};
 use crate::error::PartyError;
-use crate::protocol::{
-    Announcement, ClientMessage, RelayMessage, announcement_from_state, open_member,
-};
+use crate::protocol::{Announcement, ClientMessage, announcement_from_state};
 use crate::token::PartyToken;
 
 mod doh;
+mod members;
+
+use members::{MemberTracker, same_announcement_payload};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -215,7 +215,8 @@ impl PartyClient {
 
         let mut state_rx = self.state_rx.clone();
         let mut announced: Option<Option<Announcement>> = None;
-        let mut rejections: HashMap<u64, String> = HashMap::new();
+        let mut next_seq: u64 = 1;
+        let mut tracker = MemberTracker::default();
         let mut last_members: Option<String> = None;
         let mut sharing = state_rx.borrow().party_share;
         let mut ping = tokio::time::interval(PING_INTERVAL);
@@ -224,10 +225,19 @@ impl PartyClient {
         let mut warned_unreadable = false;
 
         loop {
-            let current = announcement_from_state(&state_rx.borrow_and_update(), self.member_id);
-            if announced.as_ref() != Some(&current) {
-                let skin = match &current {
-                    Some(a) => Some(a.seal(cipher)?),
+            let mut current =
+                announcement_from_state(&state_rx.borrow_and_update(), self.member_id);
+            let changed_pick = match announced.as_ref() {
+                None => true,
+                Some(prev) => !same_announcement_payload(prev.as_ref(), current.as_ref()),
+            };
+            if changed_pick {
+                let skin = match current.as_mut() {
+                    Some(a) => {
+                        a.seq = next_seq;
+                        next_seq = next_seq.saturating_add(1);
+                        Some(a.seal(cipher)?)
+                    }
                     None => None,
                 };
                 deliver(
@@ -240,6 +250,7 @@ impl PartyClient {
                     champion_id = ?current.as_ref().map(|a| a.champion_id),
                     skin_id = ?current.as_ref().map(|a| a.skin_id),
                     chroma_id = ?current.as_ref().and_then(|a| a.chroma_id),
+                    seq = ?current.as_ref().map(|a| a.seq),
                     "Party: our pick announced to the room"
                 );
                 announced = Some(current);
@@ -272,7 +283,13 @@ impl PartyClient {
                     if now_sharing != sharing {
                         sharing = now_sharing;
                         if let Some(text) = &last_members {
-                            if let Err(e) = self.handle_relay_text(text, cipher, &mut rejections) {
+                            if let Err(e) = tracker.apply_relay_text(
+                                text,
+                                cipher,
+                                self.member_id,
+                                &self.state_rx,
+                                &self.state_tx,
+                            ) {
                                 debug!(error = %e, "Party: kept relay message not understood; ignored");
                             }
                         }
@@ -285,7 +302,13 @@ impl PartyClient {
                             if text == "pong" {
                                 continue;
                             }
-                            if let Err(e) = self.handle_relay_text(&text, cipher, &mut rejections)
+                            if let Err(e) = tracker.apply_relay_text(
+                                &text,
+                                cipher,
+                                self.member_id,
+                                &self.state_rx,
+                                &self.state_tx,
+                            )
                                 && !std::mem::replace(&mut warned_unreadable, true)
                             {
                                 warn!(error = %e, "Party: the relay sent a message this version does not understand; ignoring such messages");
@@ -320,65 +343,6 @@ impl PartyClient {
                 }
             }
         }
-    }
-
-    fn handle_relay_text(
-        &self,
-        text: &str,
-        cipher: &RoomCipher,
-        rejections: &mut HashMap<u64, String>,
-    ) -> Result<(), serde_json::Error> {
-        let RelayMessage::Members { members } = serde_json::from_str(text)?;
-
-        let mut peers = Vec::new();
-        if self.state_rx.borrow().party_share {
-            let present: Vec<u64> = members
-                .iter()
-                .filter_map(|m| m.summoner_id.as_u64())
-                .collect();
-            rejections
-                .retain(|id, _| present.contains(id) || *id > u64::MAX - members.len() as u64);
-            for (index, member) in members.iter().enumerate() {
-                let member_id = member
-                    .summoner_id
-                    .as_u64()
-                    .unwrap_or(u64::MAX - index as u64);
-                match open_member(member, cipher, self.member_id) {
-                    Ok(Some(peer)) => {
-                        rejections.remove(&member_id);
-                        peers.push(peer);
-                    }
-                    Ok(None) => {
-                        rejections.remove(&member_id);
-                    }
-                    Err(e) => {
-                        let reason = e.to_string();
-                        if rejections.get(&member_id) != Some(&reason) {
-                            warn!(member_id, reason = %reason, "Party: a member's announcement was refused");
-                            rejections.insert(member_id, reason);
-                        }
-                    }
-                }
-            }
-        }
-        peers.sort_by_key(|p| p.member_id);
-
-        if self.state_rx.borrow().party_peers != peers {
-            info!(
-                members = members.len(),
-                announcing = peers.len(),
-                picks = ?peers.iter().map(|p| (p.champion_id, p.entry_id())).collect::<Vec<_>>(),
-                "Party: room picks changed"
-            );
-        }
-        set_party_status(
-            &self.state_tx,
-            PartyStatus::Connected {
-                members: members.len(),
-            },
-        );
-        set_party_peers(&self.state_tx, peers);
-        Ok(())
     }
 }
 

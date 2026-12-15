@@ -70,8 +70,6 @@ Type: filesandordirs; Name: "{localappdata}\Bullet\webview2"
 
 [Dirs]
 Name: "{app}\tools"
-Name: "{localappdata}\Bullet\state"
-Name: "{localappdata}\Bullet\library"
 
 [Files]
 Source: "..\dist\bullet.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -80,7 +78,7 @@ Source: "..\dist\tools\bullet_bridge.dll"; DestDir: "{app}\tools"; Flags: ignore
 Source: "..\assets\bullet.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\party.json"; DestDir: "{localappdata}\Bullet\state"; Flags: onlyifdoesntexist
+Source: "..\dist\party.json"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\bullet.ico"

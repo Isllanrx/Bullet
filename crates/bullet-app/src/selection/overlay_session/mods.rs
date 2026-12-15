@@ -1,5 +1,22 @@
 use super::*;
 
+pub(super) fn load_tft_loadout(state_dir: &std::path::Path) -> bullet_core::tft::TftLoadout {
+    std::fs::read_to_string(state_dir.join("tft_loadout.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<bullet_core::tft::TftLoadout>(&raw).ok())
+        .map(bullet_core::tft::TftLoadout::normalized)
+        .unwrap_or_default()
+}
+
+fn save_tft_loadout(state_dir: &std::path::Path, loadout: &bullet_core::tft::TftLoadout) {
+    let path = state_dir.join("tft_loadout.json");
+    if loadout.is_empty() {
+        let _ = std::fs::remove_file(&path); // ignore-ok: tft loadout file may not exist yet
+    } else if let Ok(bytes) = serde_json::to_vec(loadout) {
+        let _ = bullet_platform::fs::atomic_write(&path, &bytes, false); // ignore-ok: best-effort tft loadout persistence
+    }
+}
+
 pub(super) fn load_identity(
     state_dir: &std::path::Path,
 ) -> Option<bullet_core::identity::IdentityLoadout> {
@@ -162,6 +179,12 @@ impl OverlaySession {
                 bullet_core::state::set_local_identity(&self.state_tx, clean);
                 info!("Customize Identity loadout updated");
             }
+            OverlayCommand::SetTft { loadout } => {
+                let clean = loadout.normalized();
+                save_tft_loadout(&self.mods.state_dir, &clean);
+                bullet_core::state::set_tft_loadout(&self.state_tx, clean);
+                info!("TFT cosmetics loadout updated");
+            }
             OverlayCommand::JoinLobbyParty => {
                 bullet_core::state::set_party_share(&self.state_tx, true);
                 drop(tokio::task::spawn_blocking(|| {
@@ -313,6 +336,7 @@ impl OverlaySession {
         }
         let party = self.party_view();
         let explore = self.explore.clone();
+        let tft = self.state_rx.borrow().tft_loadout.clone();
         if let Some(active) = catalog.filter(|_| wanted) {
             let mut copy = active.clone();
             copy.mods.available = if active.classic {
@@ -323,6 +347,7 @@ impl OverlaySession {
             copy.mods.selection = self.state_rx.borrow().mods.view(Some(copy.champion_id));
             copy.party = party;
             copy.explore = explore;
+            copy.tft = tft;
             return Some(copy);
         }
         if !self.global_mods_loaded {
@@ -345,6 +370,7 @@ impl OverlaySession {
             },
             party,
             explore,
+            tft,
             ..Catalog::default()
         })
     }

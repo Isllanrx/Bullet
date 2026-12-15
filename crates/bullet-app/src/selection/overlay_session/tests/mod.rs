@@ -128,6 +128,7 @@ fn zed_catalog() -> Catalog {
         lobby: Vec::new(),
         party: Default::default(),
         explore: Default::default(),
+        tft: Default::default(),
     }
 }
 

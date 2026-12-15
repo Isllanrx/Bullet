@@ -31,30 +31,25 @@ fn parse_header(table: &[u8]) -> Option<(usize, usize)> {
 #[must_use]
 pub fn read_text(table: &[u8], hash: u64) -> Option<String> {
     let (count, text_start) = parse_header(table)?;
-    for i in 0..count {
-        let pos = 8 + i * 8;
-        let entry = u64::from_le_bytes([
-            table[pos],
-            table[pos + 1],
-            table[pos + 2],
-            table[pos + 3],
-            table[pos + 4],
-            table[pos + 5],
-            table[pos + 6],
-            table[pos + 7],
-        ]);
-        if (entry & RST_MASK) != hash {
-            continue;
-        }
-        let offset = usize::try_from(entry >> 38).ok()?;
-        let at = text_start.checked_add(offset)?;
-        if at >= table.len() {
-            return None;
-        }
-        let rel_end = table[at..].iter().position(|&b| b == 0)?;
-        return Some(String::from_utf8_lossy(&table[at..at + rel_end]).into_owned());
+    let idx = bullet_wad::simd::find_u64_masked(&table[8..text_start], count, RST_MASK, hash)?;
+    let pos = 8 + idx * 8;
+    let entry = u64::from_le_bytes([
+        table[pos],
+        table[pos + 1],
+        table[pos + 2],
+        table[pos + 3],
+        table[pos + 4],
+        table[pos + 5],
+        table[pos + 6],
+        table[pos + 7],
+    ]);
+    let offset = usize::try_from(entry >> 38).ok()?;
+    let at = text_start.checked_add(offset)?;
+    if at >= table.len() {
+        return None;
     }
-    None
+    let rel_end = bullet_wad::simd::find_zero(&table[at..])?;
+    Some(String::from_utf8_lossy(&table[at..at + rel_end]).into_owned())
 }
 
 #[must_use]
@@ -135,7 +130,7 @@ pub fn with_texts_compact(table: &[u8], updates: &[(String, String)]) -> Option<
         if at >= table.len() {
             return None;
         }
-        let rel_end = table[at..].iter().position(|&b| b == 0)?;
+        let rel_end = bullet_wad::simd::find_zero(&table[at..])?;
         let idx = rows.len();
         rows.push((hash, offset, table[at..at + rel_end].to_vec()));
         by_hash.insert(hash, idx);
@@ -248,15 +243,18 @@ pub fn patch_record_key(record: &[u8], alias: &str) -> Option<Vec<u8>> {
     let mut i = 0usize;
     let limit = record.len() - pattern_len;
     while i <= limit {
-        if out[i] == len_bytes[0]
-            && out[i + 1] == len_bytes[1]
-            && out[i + 2..i + pattern_len].eq_ignore_ascii_case(target_bytes)
-        {
-            out[i + 2..i + 2 + own_prefix.len()].copy_from_slice(own_prefix);
+        let Some(rel) =
+            bullet_wad::simd::find_byte_pair(&out[i..=limit + 1], len_bytes[0], len_bytes[1])
+        else {
+            break;
+        };
+        let pos = i + rel;
+        if out[pos + 2..pos + pattern_len].eq_ignore_ascii_case(target_bytes) {
+            out[pos + 2..pos + 2 + own_prefix.len()].copy_from_slice(own_prefix);
             found = true;
-            i += pattern_len;
+            i = pos + pattern_len;
         } else {
-            i += 1;
+            i = pos + 1;
         }
     }
     found.then_some(out)

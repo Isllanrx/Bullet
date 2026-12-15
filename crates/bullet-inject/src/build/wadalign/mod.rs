@@ -51,6 +51,20 @@ pub struct PatchStats {
     pub outcomes: Vec<String>,
 }
 
+pub fn prewarm_static_caches(game_dir: &Path) {
+    let started = std::time::Instant::now();
+    let Ok(hosts) = host_index::build_for(game_dir, &HashSet::new()) else {
+        return;
+    };
+    let donors = borrow::unloaded_donors_for(game_dir, &hosts);
+    info!(
+        wads = hosts.len(),
+        donors = donors.len(),
+        elapsed_ms = started.elapsed().as_millis(),
+        "WadAlign static caches prewarmed ahead of first match"
+    );
+}
+
 pub fn build_patch(
     game_dir: &Path,
     entries: &[WadAlignInput],
