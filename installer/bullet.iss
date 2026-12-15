@@ -91,7 +91,6 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Bullet"; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--install-injector"; Flags: runhidden waituntilterminated; StatusMsg: "{cm:InstallingInjector}"
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: ShouldRelaunch
 
@@ -111,7 +110,6 @@ Type: dirifempty; Name: "{app}\assets"
 Type: dirifempty; Name: "{app}"
 
 [CustomMessages]
-InstallingInjector=Installing the injector
 brazilianportuguese.DeleteUserContent=Remover também as skins e os mods personalizados salvos pelo Bullet?%n%n%1%n%nEscolha "Não" para mantê-los.
 english.DeleteUserContent=Also remove the skins and custom mods saved by Bullet?%n%n%1%n%nChoose "No" to keep them.
 spanish.DeleteUserContent=¿Quitar también los aspectos y los mods personalizados guardados por Bullet?%n%n%1%n%nElige "No" para conservarlos.
