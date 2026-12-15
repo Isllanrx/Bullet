@@ -83,6 +83,7 @@ pub struct Text {
     pub update_available_body: &'static str,
     pub update_offer_title: &'static str,
     pub update_offer_body: &'static str,
+    pub update_offer_confirm: &'static str,
     pub update_failed_title: &'static str,
     pub update_failed_body: &'static str,
     pub panel_update_line: &'static str,
