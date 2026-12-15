@@ -1,10 +1,20 @@
+use super::ascii_asm::lower_ascii_into;
 use xxhash_rust::xxh3::xxh3_64;
 use xxhash_rust::xxh64::xxh64;
 
+const STACK_LOWER_LIMIT: usize = 512;
+
 #[must_use]
 pub fn wad_path_hash(path: &str) -> u64 {
-    let lower = path.to_ascii_lowercase();
-    xxh64(lower.as_bytes(), 0)
+    let bytes = path.as_bytes();
+    if bytes.len() <= STACK_LOWER_LIMIT {
+        let mut buf = [0u8; STACK_LOWER_LIMIT];
+        lower_ascii_into(bytes, &mut buf[..bytes.len()]);
+        return xxh64(&buf[..bytes.len()], 0);
+    }
+    let mut buf = vec![0u8; bytes.len()];
+    lower_ascii_into(bytes, &mut buf);
+    xxh64(&buf, 0)
 }
 
 #[must_use]
