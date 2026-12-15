@@ -41,6 +41,7 @@ unsafe extern "system" {
     fn AttachConsole(dw_process_id: u32) -> i32;
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn attach_parent_console() {
     #[cfg(windows)]
     unsafe {

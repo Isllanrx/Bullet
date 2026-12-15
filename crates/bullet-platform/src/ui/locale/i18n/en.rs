@@ -80,8 +80,9 @@ pub(crate) static ENGLISH: Text = Text {
     update_offer_title: "Update available: Bullet {version}",
     update_offer_body: "Bullet {version} is available. Update now?
 
-Yes: Bullet downloads the verified installer, closes, updates and opens again (Windows asks for permission).
+Yes: Bullet downloads the verified installer, closes, updates and opens again.
 No: keep this version; you can update later from the download page.",
+    update_offer_confirm: "Update now",
     update_failed_title: "The update could not be installed",
     update_failed_body: "The download page is opening so you can update by hand.",
     panel_update_line: "Version {version} is available (you have {current}).",

@@ -29,8 +29,8 @@
 > **On-disk WAD alignment engine active.** Official skins, chromas, Exalted forms (`Ctrl+5`), TFT cosmetics,
 > localized loading-screen titles, and custom `.fantome`/`.modpkg` mods are aligned into the installed game
 > archives ahead of match start and automatically restored when the game exits (including crash recovery).
-> Verified across 174 champions (9,083/9,083 alignable skins) and compatible with Riot International and
-> Tencent/WeGame installs.
+> Verified across 174 champions (9,083/9,083 alignable skins) and tested in real matches on both the Riot
+> International client and the Chinese (Tencent/WeGame) client.
 
 > [!WARNING]
 > **Educational Project & Disclaimer:** Bullet is developed strictly for **educational and research purposes**. It is provided as is, without warranty of any kind. The author takes **no responsibility** for any account penalties, bans, damages, or consequences resulting from using or misusing this software. You use it at your own risk.
@@ -39,7 +39,7 @@
 
 ## Overview
 
-Bullet reads your installed League of Legends archives (`DATA/FINAL/Champions/*.wad.client`) to generate and load skins, chromas, Exalted forms (`Ctrl+5`), TFT cosmetics, and custom mods locally at match start without modifying Riot's game files.
+Bullet reads your installed League of Legends archives (`DATA/FINAL/Champions/*.wad.client`) to generate and load skins, chromas, Exalted forms (`Ctrl+5`), TFT cosmetics, and custom mods locally. The chosen skin is written into the game's own WAD archives before the match starts and the original files are restored when the game exits.
 
 <p align="center">
   <img src="assets/urgot-select.png" alt="Bullet in Champion Select" width="49%">
@@ -58,9 +58,17 @@ Download [`Bullet-Setup-x64.exe`](https://github.com/Isllanrx/Bullet/releases/la
 irm https://raw.githubusercontent.com/Isllanrx/Bullet/main/install.ps1 | iex
 ```
 
+The installer lets you pick its language (all 25 languages Bullet supports) and Bullet starts in the language you
+picked. The PowerShell command downloads the latest release, checks its SHA-256 against `SHA256SUMS` and installs it
+silently. Bullet is not code-signed, so Windows SmartScreen may warn the first time.
+
+**Updates:** Bullet checks GitHub for a new release and asks **Update now / Not now**. Updating downloads the
+installer, verifies it against the signed `SHA256SUMS`, closes Bullet, installs and reopens it.
+
 ### macOS (Intel `x86_64` & Apple Silicon)
 
-Run in **Terminal**:
+Install the Xcode Command Line Tools first (`xcode-select --install`); some dependencies compile C code. Then run in
+**Terminal**:
 
 ```bash
 command -v cargo >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y && source "$HOME/.cargo/env"; cargo install --git https://github.com/Isllanrx/Bullet.git bullet-app --locked && bullet
@@ -79,7 +87,7 @@ open -a "League of Legends" --args --remote-debugging-port=46359
 - **Customize Identity & TFT:** Summoner Icons, Borders, Banners, Titles, Tokens, and TFT Tacticians, Booms, Portals, and Arenas.
 - **Custom Mods (`.fantome`, `.modpkg`, `.zip`):** Import and repair custom skins, maps, HUDs, fonts, and announcers.
 - **Party Mode:** End-to-end encrypted (`X25519` + `ChaCha20-Poly1305`) skin and identity sync with up to 5 friends.
-- **All Regions & Languages:** Works across all Riot servers (including WeGame/CN), TFT (integrated and standalone), Classic Rift (JADE), and supports **English**, **Português (BR)**, **Español**, **简体中文**, and **繁體中文**.
+- **All Regions & Languages:** Works across all Riot servers (including WeGame/CN), TFT (integrated and standalone), Classic Rift (JADE), and tested on the Chinese (Tencent/WeGame) client, and available in 25 languages: English, Português (BR), Español, Français, Deutsch, Italiano, Polski, Русский, Türkçe, 한국어, 日本語, 简体中文, 繁體中文, Tiếng Việt, ไทย, Bahasa Indonesia, العربية, Nederlands, Svenska, Čeština, Magyar, Română, Ελληνικά, Українська and हिन्दी.
 - **Privacy & Retention:** Zero telemetry. All logs, caches, and preferences stay local to the current desktop user (`%LOCALAPPDATA%\Bullet`); Party Mode relays only encrypted `ChaCha20-Poly1305` blobs in memory without disk persistence. See [docs/security.md](docs/security.md) and [docs/observability.md](docs/observability.md).
 
 ## FAQ
@@ -88,10 +96,12 @@ open -a "League of Legends" --args --remote-debugging-port=46359
 Inside our Discord server: **[discord.gg/e2dH2nUjd9](https://discord.gg/e2dH2nUjd9)**.
 
 **Does Bullet modify my League of Legends installation?**
-No. Overlays are built separately and loaded in memory at match start. Your game files stay untouched.
+Only while a match is armed. Bullet writes the chosen skin into the game's WAD archives under `DATA/FINAL` before
+the game starts and restores the original bytes when the game exits, including after a crash. If anything ever looks
+wrong, **League of Legends → Settings → Repair** revalidates the installation.
 
 **Does it require Administrator privileges or Pengu Loader?**
-On Windows, Bullet runs with standard user privileges using its built-in OnDisk WAD alignment engine (no Pengu Loader and no external manager required). The installer elevates once to write binaries into `Program Files\Bullet`, while per-user state and caches are created inside the desktop user's `%LOCALAPPDATA%\Bullet` on first launch. On Tencent/WeGame installs where the League client runs elevated, Bullet automatically detects the layout and adapts.
+No Pengu Loader and no external manager are required: Bullet uses its built-in on-disk WAD alignment engine. On Windows, Bullet asks for administrator rights when it starts, and the installer copies it into `Program Files\Bullet`. Per-user state and caches are created inside the desktop user's `%LOCALAPPDATA%\Bullet` on first launch. On Tencent/WeGame installs where the League client runs elevated, Bullet automatically detects the layout and adapts.
 
 **Can other players see my skin?**
 Only locally, unless you and your friends enable **Party Mode** inside Bullet.
@@ -100,6 +110,9 @@ Only locally, unless you and your friends enable **Party Mode** inside Bullet.
 Check the **[Technical Wiki](https://github.com/Isllanrx/Bullet/wiki)**.
 
 ## Build from Source
+
+Windows needs the Rust toolchain (1.88 or newer) plus the Visual Studio Build Tools with the Windows SDK; the
+installer needs Inno Setup 6.
 
 ```powershell
 cargo xtask check
