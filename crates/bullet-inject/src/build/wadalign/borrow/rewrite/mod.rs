@@ -1,7 +1,8 @@
 mod hosted;
 mod pass;
+mod stage;
 
-pub use pass::{BorrowPass, run};
+pub use pass::{BorrowPass, run, run_in};
 
 use super::super::plan::ModEntry;
 use super::index::prop_file_references;
@@ -12,8 +13,6 @@ use bullet_wad::wad::CompressionType;
 use std::collections::{HashMap, HashSet};
 use tracing::debug;
 
-const REWRITE_LEVEL: i32 = 19;
-
 #[derive(Debug, Default)]
 pub struct RewriteOutcome {
     pub entries: HashMap<u64, ModEntry>,
@@ -21,9 +20,18 @@ pub struct RewriteOutcome {
     pub unreachable: HashSet<u64>,
 }
 
-fn named_redirects(payload: &[u8], redirects: &Redirects) -> (Vec<u64>, Vec<u64>) {
+fn named_redirects(payload: &[u8], redirects: &Redirects) -> (Vec<u64>, Vec<u64>, Vec<u64>) {
+    let mut by_link = Vec::new();
+    if let Ok(file) = parse_prop_file(payload) {
+        for link in &file.links {
+            let hash = wad_path_hash(link);
+            if redirects.contains_key(&hash) {
+                by_link.push(hash);
+            }
+        }
+    }
     let Ok((files, strings)) = prop_file_references(payload) else {
-        return (Vec::new(), Vec::new());
+        return (by_link, Vec::new(), Vec::new());
     };
     let by_file = files
         .into_iter()
@@ -34,30 +42,39 @@ fn named_redirects(payload: &[u8], redirects: &Redirects) -> (Vec<u64>, Vec<u64>
         .map(|text| wad_path_hash(&String::from_utf8_lossy(&text)))
         .filter(|hash| redirects.contains_key(hash))
         .collect();
-    (by_file, by_string)
+    (by_link, by_file, by_string)
 }
 
 fn rewritten_bin(
     payload: &[u8],
+    redirects: &Redirects,
     files: &std::collections::BTreeMap<u64, u64>,
     strings: &std::collections::BTreeMap<Vec<u8>, Vec<u8>>,
 ) -> Option<Vec<u8>> {
     let mut file = parse_prop_file(payload).ok()?;
+    for link in &mut file.links {
+        let hash = wad_path_hash(link);
+        if let Some(new_path) = redirects.get(&hash).and_then(|t| t.path.as_deref()) {
+            *link = new_path.to_owned();
+        }
+    }
     for object in &mut file.entries {
-        object.body = repoint_file_refs(&object.body, files, strings).ok()??;
+        if let Ok(Some(body)) = repoint_file_refs(&object.body, files, strings) {
+            object.body = body;
+        }
     }
     serialize_prop_file(&file).ok()
 }
 
 fn as_entry(source: &ModEntry, payload: &[u8]) -> Option<ModEntry> {
-    let data = zstd::bulk::compress(payload, REWRITE_LEVEL).ok()?;
+    let data = payload.to_vec();
     Some(ModEntry {
         path: source.path.clone(),
         hash: source.hash,
         game_wad: source.game_wad.clone(),
         checksum: content_checksum(&data),
         data,
-        compression: CompressionType::Zstd,
+        compression: CompressionType::Raw,
         uncompressed_size: payload.len(),
     })
 }
@@ -80,11 +97,22 @@ pub fn repoint_mod_bins(
         if !is_prop(&payload) {
             continue;
         }
-        let (by_file, by_string) = named_redirects(&payload, redirects);
-        if by_file.is_empty() && by_string.is_empty() {
+        let (by_link, by_file, by_string) = named_redirects(&payload, redirects);
+        if by_link.is_empty() && by_file.is_empty() && by_string.is_empty() {
             continue;
         }
         let mut named: Vec<u64> = by_file;
+        for hash in by_link {
+            if redirects
+                .get(&hash)
+                .and_then(|t| t.path.as_deref())
+                .is_some()
+            {
+                named.push(hash);
+            } else {
+                outcome.unreachable.insert(hash);
+            }
+        }
         for hash in by_string {
             let replaceable = original_paths
                 .get(&hash)
@@ -95,8 +123,8 @@ pub fn repoint_mod_bins(
                 outcome.unreachable.insert(hash);
             }
         }
-        let rewritten =
-            rewritten_bin(&payload, &files, &strings).and_then(|payload| as_entry(entry, &payload));
+        let rewritten = rewritten_bin(&payload, redirects, &files, &strings)
+            .and_then(|payload| as_entry(entry, &payload));
         let Some(new_entry) = rewritten else {
             outcome.unreachable.extend(named);
             continue;

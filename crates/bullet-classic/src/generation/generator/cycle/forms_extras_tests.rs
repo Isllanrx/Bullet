@@ -27,8 +27,10 @@ fn ctrl5_plays_the_forms_own_transformation_and_switches_the_skins_sounds_to_tha
     let (mods_dir, folder) = elemental_build("transition_sound");
     let root = mods_dir.join(&folder).join("WAD").join("Zed.wad.client");
 
-    let graph = std::fs::read(root.join(format!("data/characters/zed/animations/skin{SKIN}.bin")))
-        .expect("form graph");
+    let graph = std::fs::read(root.join(format!(
+        "data/characters/zed/animations/skin{SKIN}_bulletforms.bin"
+    )))
+    .expect("form graph");
     let graph = parse_prop_file(&graph).expect("graph");
     let fields = tree::parse_fields(&graph.entries[0].body).expect("fields");
     let Some(Value::Map { entries: clips, .. }) = tree::field(&fields, h("mClipDataMap")) else {

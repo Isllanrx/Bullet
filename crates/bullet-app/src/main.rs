@@ -109,6 +109,7 @@ async fn run() -> Result<()> {
     let mut supervisor = bullet_core::supervisor::Supervisor::new(shutdown_token.clone());
     let pending_update = bullet_app::self_update::PendingUpdate::default();
 
+    boot::reports::ensure_user_data_dirs(&state_dir_path, &logs_dir_path);
     boot::reports::remove_retired_files(&state_dir_path);
 
     let lcu = bullet_lcu::observer::LcuObserver::new(state_tx.clone(), None);

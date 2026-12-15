@@ -1,11 +1,9 @@
-use super::borrow::{CandidatePool, unloaded_donors};
+use super::borrow::CandidatePool;
 use super::host_index::{HostIndex, HostSlot};
 use super::plan::{ModEntry, Placement, pad_to_slot};
 use crate::error::InjectError;
 use bullet_wad::align::align_zstd_chunk;
 use bullet_wad::prop::{DUMMY_INDEX_BASE, DUMMY_INDEX_STRIDE, split_prop};
-use std::collections::HashSet;
-use std::path::PathBuf;
 use tracing::info;
 
 const MAX_PARTS: usize = 4;
@@ -17,6 +15,7 @@ const FRAME_LEVEL: i32 = 3;
 pub struct Skin0Placement {
     pub placements: Vec<Placement>,
     pub global_slots: usize,
+    pub skin0_hash: u64,
 }
 
 #[must_use]
@@ -32,12 +31,23 @@ fn champion_of(wad: &std::path::Path) -> Option<String> {
 
 #[must_use]
 pub fn skin0_path_of(entry: &ModEntry) -> Option<String> {
-    if is_skin0_path(&entry.path) {
-        return Some(entry.path.clone());
-    }
     let champion = champion_of(entry.game_wad.as_deref()?)?;
-    let path = format!("data/characters/{champion}/skins/skin0.bin");
-    (entry.hash == bullet_wad::hash::wad_path_hash(&path)).then_some(path)
+    let expected = format!("data/characters/{champion}/skins/skin0.bin");
+    if entry.hash == bullet_wad::hash::wad_path_hash(&expected) {
+        return Some(expected);
+    }
+    if is_skin0_path(&entry.path) {
+        let champ_segment = entry
+            .path
+            .to_ascii_lowercase()
+            .strip_prefix("data/characters/")
+            .and_then(|rest| rest.strip_suffix("/skins/skin0.bin"))
+            .map(str::to_owned);
+        if champ_segment.as_deref() == Some(champion.as_str()) {
+            return Some(entry.path.clone());
+        }
+    }
+    None
 }
 
 fn stub_bytes(links: &[String]) -> Vec<u8> {
@@ -117,7 +127,7 @@ fn own_slot<'a>(hosts: &'a HostIndex, entry: &ModEntry) -> Option<&'a HostSlot> 
     hosts
         .values()
         .flatten()
-        .filter(|slot| slot.path_hash == entry.hash)
+        .filter(|slot| slot.path_hash == entry.hash && !slot.shared)
         .find(|slot| {
             entry
                 .game_wad
@@ -126,10 +136,10 @@ fn own_slot<'a>(hosts: &'a HostIndex, entry: &ModEntry) -> Option<&'a HostSlot> 
         })
 }
 
-pub fn apply(
+pub fn apply_with_pool(
     hosts: &HostIndex,
     entries: &[ModEntry],
-    used: &HashSet<(PathBuf, u64)>,
+    pool: &mut CandidatePool,
 ) -> Result<Option<Skin0Placement>, InjectError> {
     let Some((skin0, skin0_path)) = entries
         .iter()
@@ -147,23 +157,19 @@ pub fn apply(
             "skin0 bytes cannot be decompressed".into(),
         ));
     };
-    let replaced: HashSet<u64> = entries.iter().map(|entry| entry.hash).collect();
-    let mut pool = CandidatePool::from_index(hosts, &Default::default(), &unloaded_donors());
-    pool.exclude_hashes(&replaced);
-    pool.exclude_slots(used);
 
     let mut hosted = None;
     for n_parts in 1..=MAX_PARTS {
         let Ok(parts) = split_prop(&payload, n_parts) else {
             break;
         };
-        let taken = pool.clone();
-        match host_parts(&mut pool, &parts) {
+        let snapshot = pool.clone();
+        match host_parts(pool, &parts) {
             Some(result) => {
                 hosted = Some(result);
                 break;
             }
-            None => pool = taken,
+            None => *pool = snapshot,
         }
     }
     let Some((mut placements, links)) = hosted else {
@@ -202,7 +208,25 @@ pub fn apply(
     Ok(Some(Skin0Placement {
         placements,
         global_slots,
+        skin0_hash: skin0.hash,
     }))
+}
+
+#[cfg(test)]
+pub fn apply(
+    hosts: &HostIndex,
+    entries: &[ModEntry],
+    used: &std::collections::HashSet<(std::path::PathBuf, u64)>,
+) -> Result<Option<Skin0Placement>, InjectError> {
+    let replaced: std::collections::HashSet<u64> = entries.iter().map(|entry| entry.hash).collect();
+    let mut pool = CandidatePool::from_index(
+        hosts,
+        &Default::default(),
+        &super::borrow::unloaded_donors(),
+    );
+    pool.exclude_hashes(&replaced);
+    pool.exclude_slots(used);
+    apply_with_pool(hosts, entries, &mut pool)
 }
 
 #[cfg(test)]

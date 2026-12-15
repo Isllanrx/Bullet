@@ -35,6 +35,7 @@ const UNINSTALLER: &str = "unins000.exe";
 const USER_AGENT: &str = concat!("Bullet/", env!("CARGO_PKG_VERSION"), " (self update)");
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
+const RETRY_DELAYS_SECS: [u64; 2] = [1, 2];
 const MAX_SUMS_BYTES: usize = 16 * 1024;
 const MAX_SETUP_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -230,52 +231,104 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("the HTTP client could not be created: {e}"))
 }
 
-async fn open(client: &reqwest::Client, url: &str) -> Result<reqwest::Response, String> {
+fn is_retryable_reqwest(err: &reqwest::Error) -> bool {
+    err.is_timeout() || err.is_connect() || err.is_body() || err.is_request()
+}
+
+async fn open(client: &reqwest::Client, url: &str) -> Result<reqwest::Response, (String, bool)> {
     let response = client
         .get(url)
         .header(reqwest::header::USER_AGENT, USER_AGENT)
         .send()
         .await
-        .map_err(|e| format!("{url}: {e}"))?;
+        .map_err(|e| (format!("{url}: {e}"), is_retryable_reqwest(&e)))?;
     if !response.status().is_success() {
-        return Err(format!("{url}: HTTP {}", response.status()));
+        return Err((format!("{url}: HTTP {}", response.status()), false));
     }
     Ok(response)
 }
 
 async fn fetch_small(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
-    let body = open(client, url)
-        .await?
-        .bytes()
-        .await
-        .map_err(|e| format!("{url}: {e}"))?;
-    if body.len() > MAX_SUMS_BYTES {
-        return Err(format!("{url} is larger than {MAX_SUMS_BYTES} bytes"));
+    let mut attempt = 0usize;
+    loop {
+        let res = async {
+            let body = open(client, url)
+                .await?
+                .bytes()
+                .await
+                .map_err(|e| (format!("{url}: {e}"), is_retryable_reqwest(&e)))?;
+            if body.len() > MAX_SUMS_BYTES {
+                return Err((
+                    format!("{url} is larger than {MAX_SUMS_BYTES} bytes"),
+                    false,
+                ));
+            }
+            Ok(body.to_vec())
+        }
+        .await;
+        match res {
+            Ok(bytes) => return Ok(bytes),
+            Err((msg, true)) if attempt < RETRY_DELAYS_SECS.len() => {
+                tracing::warn!(attempt = attempt + 1, error = %msg, "Transient update metadata download failure; retrying");
+                tokio::time::sleep(Duration::from_secs(RETRY_DELAYS_SECS[attempt])).await;
+                attempt += 1;
+            }
+            Err((msg, _)) => return Err(msg),
+        }
     }
-    Ok(body.to_vec())
 }
 
-async fn fetch_to_file(client: &reqwest::Client, url: &str, path: &Path) -> Result<String, String> {
+async fn fetch_to_file_once(
+    client: &reqwest::Client,
+    url: &str,
+    path: &Path,
+) -> Result<String, (String, bool)> {
     let mut response = open(client, url).await?;
     let mut file = tokio::fs::File::create(path)
         .await
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| (format!("{}: {e}", path.display()), false))?;
     let mut hasher = Sha256::new();
     let mut total = 0u64;
-    while let Some(chunk) = response.chunk().await.map_err(|e| format!("{url}: {e}"))? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| (format!("{url}: {e}"), is_retryable_reqwest(&e)))?
+    {
         total += chunk.len() as u64;
         if total > MAX_SETUP_BYTES {
-            return Err(format!("{url} is larger than {MAX_SETUP_BYTES} bytes"));
+            return Err((
+                format!("{url} is larger than {MAX_SETUP_BYTES} bytes"),
+                false,
+            ));
         }
         hasher.update(&chunk);
         file.write_all(&chunk)
             .await
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+            .map_err(|e| (format!("{}: {e}", path.display()), false))?;
     }
     file.flush()
         .await
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| (format!("{}: {e}", path.display()), false))?;
     Ok(encode_hex(&hasher.finalize()))
+}
+
+async fn fetch_to_file(client: &reqwest::Client, url: &str, path: &Path) -> Result<String, String> {
+    let mut attempt = 0usize;
+    loop {
+        match fetch_to_file_once(client, url, path).await {
+            Ok(hash) => return Ok(hash),
+            Err((msg, true)) if attempt < RETRY_DELAYS_SECS.len() => {
+                tracing::warn!(attempt = attempt + 1, error = %msg, "Transient update installer download failure; retrying");
+                let _ = tokio::fs::remove_file(path).await; // ignore-ok: clean partial file before retry
+                tokio::time::sleep(Duration::from_secs(RETRY_DELAYS_SECS[attempt])).await;
+                attempt += 1;
+            }
+            Err((msg, _)) => {
+                let _ = tokio::fs::remove_file(path).await; // ignore-ok: clean partial file on failure
+                return Err(msg);
+            }
+        }
+    }
 }
 
 pub async fn download(offer: &Offer, state_dir: &Path) -> Result<StagedSetup, UpdateError> {

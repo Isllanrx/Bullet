@@ -4,11 +4,8 @@ impl InjectionTrigger {
     pub async fn run(&self, token: CancellationToken) {
         let mut state_rx = self.state_rx.clone();
         let mut injected_session = false;
-
         let mut active_overlay: Option<bullet_inject::overlay_process::OverlayProcess> = None;
-
         let mut armed: Option<ArmedPatcher> = None;
-
         let mut arming: Option<Arming<'_>> = None;
         let mut pending_arm: Option<ArmRequest> = None;
         let mut lcu_divergence_seen: Option<u32> = None;
@@ -21,6 +18,7 @@ impl InjectionTrigger {
         let mut last_repair_epoch = bullet_app::control_panel::repair_epoch();
         let mut elevated_guard = support::ElevatedLeagueGuard::default();
         let mut leftover_games = LeftoverGames::default();
+        let mut wad_prefetcher = bullet_app::prefetch::WadPrefetcher::new();
 
         info!(
             tools = %self.paths.tools_dir.display(),
@@ -86,6 +84,7 @@ impl InjectionTrigger {
                             );
                             running.shutdown().await;
                         }
+                        wad_prefetcher.cancel();
                         let exclude = leftover_games.leftovers();
                         arming = Some(Arming {
                             key: request.key(),
@@ -115,13 +114,19 @@ impl InjectionTrigger {
 
                     let state = state_rx.borrow().clone();
                     elevated_guard.observe(&state);
+                    self.update_wad_prefetch(&state, &mut wad_prefetcher);
 
                     if !ltf_warmed && state.lcu_connected && tools_ready(&self.paths) {
                         ltf_warmed = true;
-                        let dirs = self.ltf_tools_dirs();
-                        tokio::spawn(async move {
-                            bullet_inject::ltf::warmup_bridge(&dirs).await;
-                        });
+                        let game_dir = self.effective_game_dir(None);
+                        if self.pipeline_config(game_dir).provider_kind
+                            == bullet_inject::provider::ProviderKind::Ltf
+                        {
+                            let dirs = self.ltf_tools_dirs();
+                            tokio::spawn(async move {
+                                bullet_inject::ltf::warmup_bridge(&dirs).await;
+                            });
+                        }
                     }
 
                     let current_repair_epoch = bullet_app::control_panel::repair_epoch();
@@ -149,11 +154,41 @@ impl InjectionTrigger {
                         }
                     }
 
-                    if state.phase == GamePhase::Reconnect && injected_session {
+                    if state.phase == GamePhase::Reconnect {
+                        failed_arm = None;
+                        if injected_session {
+                            injected_session = false;
+                            pending_arm = None;
+                            lcu_divergence_seen = None;
+                            let wanted = wanted_skin_when(&state, bullet_platform::preferences::INJECTION.is_enabled());
+                            (armed, active_overlay) = resume_for_reconnect(active_overlay.take(), wanted);
+                            info!(kept = ?armed.as_ref().map(|a| a.key.entry_id), "Game left for the reconnect screen; the skin can be changed before reconnecting");
+                        }
+                    }
+
+                    if injected_session
+                        && !state.phase.is_in_game()
+                        && !matches!(
+                            state.phase,
+                            GamePhase::WaitingForStats | GamePhase::PreEndOfGame
+                        )
+                    {
+                        debug!(phase = ?state.phase, "Resetting previous match injection session");
+                        leftover_games.record_running();
                         injected_session = false;
-                        let wanted = wanted_skin_when(&state, bullet_platform::preferences::INJECTION.is_enabled());
-                        (armed, active_overlay) = resume_for_reconnect(active_overlay.take(), wanted);
-                        info!(kept = ?armed.as_ref().map(|a| a.key.entry_id), "Game left for the reconnect screen; the skin can be changed before reconnecting");
+                        tools_missing_reported = false;
+                        injection_off_reported = false;
+                        pending_arm = None;
+                        lcu_divergence_seen = None;
+                        failed_arm = None;
+                        last_wanted = None;
+                        if let Some(overlay) = active_overlay.take() {
+                            overlay.shutdown().await;
+                        }
+                        if let Some(stale) = armed.take() {
+                            stale.overlay.shutdown().await;
+                        }
+                        set_injection_status(&self.state_tx, InjectionStatus::Idle);
                     }
 
                     let reconnecting = state.phase == GamePhase::Reconnect;
@@ -173,19 +208,14 @@ impl InjectionTrigger {
                         }
 
                         if arming.is_none() {
+                            wad_prefetcher.cancel();
                             let exclude = leftover_games.leftovers();
                             arming = self
                                 .arm_last_second_pick(last_second, &mut armed, exclude)
                                 .await;
                         }
                         if let Some(in_flight) = arming.take() {
-
-                            warn!(
-                                champ_id = in_flight.key.champ_id,
-                                entry_id = ?in_flight.key.entry_id,
-                                "Game started before the patcher was armed; the skin will likely not load in this game process. Finishing the build for a reconnect"
-                            );
-
+                            warn!(champ_id = in_flight.key.champ_id, entry_id = ?in_flight.key.entry_id, "Game started before the patcher was armed; the skin will likely not load in this game process. Finishing the build for a reconnect");
                             let entry_id = in_flight.key.entry_id;
                             let mut phase_rx = state_rx.clone();
                             armed = tokio::select! {
@@ -292,8 +322,11 @@ impl InjectionTrigger {
                             ArmDecision::Schedule(request) if failed_arm == Some(request.key) => {
                                 pending_arm = None;
                             }
-                            ArmDecision::Schedule(request) => {
-
+                            ArmDecision::Schedule(mut request) => {
+                                if reconnecting {
+                                    request.due = tokio::time::Instant::now()
+                                        + support::RECONNECT_ARM_DEBOUNCE;
+                                }
                                 let already_queued = pending_arm
                                     .as_ref()
                                     .is_some_and(|queued| queued.key() == request.key());
@@ -348,6 +381,7 @@ impl InjectionTrigger {
             }
         }
 
+        wad_prefetcher.cancel();
         drop(arming);
         if let Some(running) = active_overlay.take() {
             running.shutdown().await;

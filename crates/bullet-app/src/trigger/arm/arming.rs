@@ -65,11 +65,23 @@ impl InjectionTrigger {
             .as_ref()
             .is_some_and(|a| a.key.same_own_pick(&request.key))
         {
-            debug!(
+            let game_already_live = bullet_platform::process::ProcessFinder::find_any_process(
+                &bullet_platform::game_version::GAME_EXES,
+            )
+            .ok()
+            .flatten()
+            .is_some_and(|pid| !exclude.iter().any(|p| p.0 == pid));
+            if game_already_live {
+                debug!(
+                    entry_id = ?request.key.entry_id,
+                    "Game already started while teammate pick changed; keeping the armed patcher"
+                );
+                return None;
+            }
+            info!(
                 entry_id = ?request.key.entry_id,
-                "Only teammate picks changed in the last second; keeping the armed patcher"
+                "Teammate pick changed in the last second before game start; fast re-arming"
             );
-            return None;
         }
         if !tools_ready(&self.paths) {
             return None;
@@ -270,8 +282,21 @@ impl InjectionTrigger {
             }
         };
 
-        let skin_id =
-            bullet_lcu::skin_registration::skin_to_register(champ_id, entry_id, parent, &owned);
+        let party_active = {
+            let st = self.state_rx.borrow();
+            st.party_share && !st.party_peers.is_empty()
+        };
+        let effective_parent = if party_active && !owned.contains(&entry_id) {
+            None
+        } else {
+            parent
+        };
+        let skin_id = bullet_lcu::skin_registration::skin_to_register(
+            champ_id,
+            entry_id,
+            effective_parent,
+            &owned,
+        );
         info!(
             champ_id,
             entry_id,

@@ -1,9 +1,7 @@
 use super::*;
 use crate::gear_toggle::named;
 use crate::sound_bank::{Object, Section, SoundBank, wwise_id};
-use banks::{
-    HIRC_ACTION, HIRC_EVENT, ParsedEventBank, decode_actions, encode_actions, sidecar_path,
-};
+use banks::*;
 use bullet_wad::prop::{FIELD_STRING, PropEntry, PropFile};
 
 const FIELD_LIST: u8 = 0x80;
@@ -319,21 +317,41 @@ fn sidecar_extracts_matching_actions_and_aliases() {
         ],
     );
     let parsed = ParsedEventBank::parse_bytes(&raw).expect("parse");
+    let bank_id = wwise_id("Neeko_Skin10_VO_basetag_events");
+    let first = parsed
+        .extract_sidecar(bank_id, &[(alias_id, src_id)], None)
+        .expect("extract first");
+    let second_alias = wwise_id("Play_vo_NeekoClone_Move");
     let sidecar_bytes = parsed
-        .extract_sidecar(
-            wwise_id("Neeko_Skin10_VO_basetag_events"),
-            &[(alias_id, src_id)],
-        )
-        .expect("extract");
+        .extract_sidecar(bank_id, &[(second_alias, src_id)], Some(&first))
+        .expect("merge second");
     let sidecar = ParsedEventBank::parse_bytes(&sidecar_bytes).expect("parse sidecar");
-    assert!(sidecar.has_event(alias_id));
+    assert!(sidecar.has_event(alias_id) && sidecar.has_event(second_alias));
     assert_eq!(sidecar.event_actions(alias_id), Some(vec![777]));
+    assert_eq!(sidecar.event_actions(second_alias), Some(vec![777]));
     assert_eq!(
         sidecar_path(
             "ASSETS/Sounds/Wwise2016/VO/pt_BR/Characters/Neeko/Skins/Skin10/Neeko_Skin10_VO_events.bnk"
         ),
         "ASSETS/Sounds/Wwise2016/VO/Characters/Neeko/Skins/Skin10/Neeko_Skin10_VO_basetag_events.bnk"
     );
+    let viego =
+        "assets/sounds/wwise2016/vo/en_us/characters/viego/skins/skin43/viego_skin43_vo_events.bnk";
+    for (loc, want) in [
+        (
+            "pt_BR",
+            "assets/sounds/wwise2016/vo/pt_br/characters/viego/skins/skin43/viego_skin43_vo_events.bnk",
+        ),
+        (
+            "zh_CN",
+            "assets/sounds/wwise2016/vo/zh_cn/characters/viego/skins/skin43/viego_skin43_vo_events.bnk",
+        ),
+    ] {
+        assert_eq!(
+            banks::localized_bank_path(viego, loc).as_deref(),
+            Some(want)
+        );
+    }
 }
 
 #[test]
@@ -353,27 +371,29 @@ fn live_neeko_skin10_rebases_tags_and_sound_banks_if_installed() {
             .join(&folder)
             .join("WAD/Neeko.wad.client/data/characters/neeko/skins/skin0.bin"),
     )
-    .expect("read neeko skin0");
-    let prop = parse_prop_file(&skin0).expect("parse neeko skin0");
+    .expect("read");
+    let prop = parse_prop_file(&skin0).expect("parse");
     let entry = prop
         .entries
         .iter()
         .find(|e| e.class_hash == SKIN_DATA_CLASS)
-        .expect("skin object");
+        .expect("skin");
     let fields = tree::parse_fields(&entry.body).expect("fields");
-    let tags = units::string_items(
-        tree::field(&fields, h("skinAudioProperties"))
-            .and_then(Value::fields)
-            .expect("audio props"),
-        "tagEventList",
-    );
+    let audio = tree::field(&fields, h("skinAudioProperties"))
+        .and_then(Value::fields)
+        .expect("audio");
+    let tags = units::string_items(audio, "tagEventList");
     assert!(
         !tags
             .iter()
             .any(|t| t.to_ascii_lowercase().contains("skin10")),
         "leak: {tags:?}"
     );
-    let cname = tree::field(&fields, h("championSkinName")).and_then(raw_text);
-    assert_eq!(cname.as_deref(), Some("Neeko"));
+    assert_eq!(
+        tree::field(&fields, h("championSkinName"))
+            .and_then(raw_text)
+            .as_deref(),
+        Some("Neeko")
+    );
     let _ = std::fs::remove_dir_all(&mods_dir); // ignore-ok: cleanup after live test
 }

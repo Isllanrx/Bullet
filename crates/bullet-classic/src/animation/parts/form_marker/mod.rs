@@ -64,8 +64,11 @@ pub fn add_parts(skn: &[u8], markers: &[String], copies: &[(String, String)]) ->
     }
     let parts = count(skn, 8)?;
     let table_end = parts.checked_mul(PART_SIZE)?.checked_add(PARTS_AT)?;
-    let relative_indices =
-        count(skn, table_end)? & (crate::skinned_mesh::RELATIVE_INDICES_FLAG as usize) != 0;
+    let flags = count(skn, table_end)?;
+    if flags & (crate::skinned_mesh::BONE_PALETTES_FLAG as usize) != 0 {
+        return None;
+    }
+    let relative_indices = flags & (crate::skinned_mesh::RELATIVE_INDICES_FLAG as usize) != 0;
     let index_count = count(skn, table_end.checked_add(4)?)?;
     let vertex_count = count(skn, table_end.checked_add(8)?)?;
     let vertex_size = count(skn, table_end.checked_add(12)?)?;

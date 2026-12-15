@@ -15,6 +15,8 @@ pub(crate) struct ArmKey {
     pub(crate) second: Option<(u32, u32)>,
 
     pub(crate) lobby: bool,
+
+    pub(crate) tft: u64,
 }
 
 impl ArmKey {
@@ -91,7 +93,6 @@ pub(crate) fn build_key(
     } else {
         mods.fingerprint(Some(champ_id))
     };
-    let party = if classic { 0 } else { party };
     if entry_id.is_none() && mods == 0 && party == 0 {
         return None;
     }
@@ -110,11 +111,17 @@ pub(crate) fn build_key(
         party,
         second: None,
         lobby: false,
+        tft: 0,
     })
 }
 
 pub(crate) fn arms_in_lobby(state: &bullet_core::state::AppState) -> bool {
-    state.lobby.is_some() && state.phase.is_before_champ_select()
+    (state.lobby.is_some()
+        || state
+            .queue
+            .as_ref()
+            .is_some_and(bullet_core::state::QueueInfo::is_tft))
+        && state.phase.is_before_champ_select()
 }
 
 pub(crate) fn lobby_arm_key(state: &bullet_core::state::AppState) -> Option<ArmKey> {
@@ -133,7 +140,9 @@ pub(crate) fn lobby_arm_key(state: &bullet_core::state::AppState) -> Option<ArmK
         .map(|(champ_id, _)| champ_id)
         .or_else(|| champions.first().copied())?;
     let mods = lobby_mods_fingerprint(&state.mods, &champions);
-    if first.is_none() && mods == 0 {
+    let (party_entries, _) = party_skins(state);
+    let party = bullet_core::party::party_fingerprint(&party_entries);
+    if first.is_none() && mods == 0 && party == 0 {
         return None;
     }
     Some(ArmKey {
@@ -141,9 +150,35 @@ pub(crate) fn lobby_arm_key(state: &bullet_core::state::AppState) -> Option<ArmK
         entry_id: first.map(|(_, entry)| entry),
         mods,
         classic_slot: None,
-        party: 0,
+        party,
         second,
         lobby: true,
+        tft: 0,
+    })
+}
+
+pub(crate) fn tft_arm_key(state: &bullet_core::state::AppState) -> Option<ArmKey> {
+    if !state
+        .queue
+        .as_ref()
+        .is_some_and(bullet_core::state::QueueInfo::is_tft)
+    {
+        return None;
+    }
+    let tft = state.tft_loadout.fingerprint();
+    let mods = state.mods.fingerprint(None);
+    if tft == 0 && mods == 0 {
+        return None;
+    }
+    Some(ArmKey {
+        champ_id: 0,
+        entry_id: None,
+        mods,
+        classic_slot: None,
+        party: 0,
+        second: None,
+        lobby: true,
+        tft,
     })
 }
 
@@ -179,6 +214,9 @@ pub(crate) enum WantedSkin {
 }
 
 pub(crate) fn wanted_skin(state: &bullet_core::state::AppState) -> WantedSkin {
+    if let Some(key) = tft_arm_key(state) {
+        return WantedSkin::Skin(key);
+    }
     if arms_in_lobby(state) {
         return match lobby_arm_key(state) {
             Some(key) => WantedSkin::Skin(key),

@@ -21,6 +21,7 @@ fn crypto_detects_every_single_bit_flip_and_wrong_key() {
             title: Some("Bot Diff".into()),
             tokens: vec!["101000:CHALLENGER".into()],
         }),
+        seq: 1,
     };
 
     let blob = ann.seal(&cipher).expect("seal");
@@ -63,6 +64,7 @@ fn lobby_identity_only_announcement_opens_and_rejects_hostile_payloads() {
                 "/lol-game-data/assets/assets/challenges/t2.png".into(),
             ],
         }),
+        seq: 1,
     };
     let blob = lobby_ann.seal(&cipher).expect("seal");
     let member = RelayMember {
@@ -93,6 +95,7 @@ fn lobby_identity_only_announcement_opens_and_rejects_hostile_payloads() {
                 banner: Some(bad_banner.into()),
                 ..IdentityLoadout::default()
             }),
+            seq: 1,
         };
         let bad_blob = bad.seal(&cipher).expect("seal");
         let bad_member = RelayMember {

@@ -48,7 +48,7 @@ fn gated_key(path: u32, form: usize) -> u32 {
 }
 
 fn form_key(key: u32, form: usize) -> u32 {
-    h(&format!("Bullet/FormEffect{form}_{key:08x}"))
+    h(&format!("Bullet/FormKey{form}_{key:08x}"))
 }
 
 pub type FormKeys = BTreeMap<u32, Vec<Option<u32>>>;

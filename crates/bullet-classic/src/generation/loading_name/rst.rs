@@ -31,30 +31,25 @@ fn parse_header(table: &[u8]) -> Option<(usize, usize)> {
 #[must_use]
 pub fn read_text(table: &[u8], hash: u64) -> Option<String> {
     let (count, text_start) = parse_header(table)?;
-    for i in 0..count {
-        let pos = 8 + i * 8;
-        let entry = u64::from_le_bytes([
-            table[pos],
-            table[pos + 1],
-            table[pos + 2],
-            table[pos + 3],
-            table[pos + 4],
-            table[pos + 5],
-            table[pos + 6],
-            table[pos + 7],
-        ]);
-        if (entry & RST_MASK) != hash {
-            continue;
-        }
-        let offset = usize::try_from(entry >> 38).ok()?;
-        let at = text_start.checked_add(offset)?;
-        if at >= table.len() {
-            return None;
-        }
-        let rel_end = table[at..].iter().position(|&b| b == 0)?;
-        return Some(String::from_utf8_lossy(&table[at..at + rel_end]).into_owned());
+    let idx = bullet_wad::simd::find_u64_masked(&table[8..text_start], count, RST_MASK, hash)?;
+    let pos = 8 + idx * 8;
+    let entry = u64::from_le_bytes([
+        table[pos],
+        table[pos + 1],
+        table[pos + 2],
+        table[pos + 3],
+        table[pos + 4],
+        table[pos + 5],
+        table[pos + 6],
+        table[pos + 7],
+    ]);
+    let offset = usize::try_from(entry >> 38).ok()?;
+    let at = text_start.checked_add(offset)?;
+    if at >= table.len() {
+        return None;
     }
-    None
+    let rel_end = bullet_wad::simd::find_zero(&table[at..])?;
+    Some(String::from_utf8_lossy(&table[at..at + rel_end]).into_owned())
 }
 
 #[must_use]
@@ -111,6 +106,127 @@ pub fn with_texts(table: &[u8], updates: &[(String, String)]) -> Option<Vec<u8>>
 }
 
 #[must_use]
+pub fn with_texts_compact(table: &[u8], updates: &[(String, String)]) -> Option<Vec<u8>> {
+    use std::collections::HashMap;
+    let (count, text_start) = parse_header(table)?;
+    let mut rows: Vec<(u64, usize, Vec<u8>)> = Vec::with_capacity(count + updates.len());
+    let mut by_hash: HashMap<u64, usize> = HashMap::with_capacity(count + updates.len());
+
+    for i in 0..count {
+        let pos = 8 + i * 8;
+        let entry = u64::from_le_bytes([
+            table[pos],
+            table[pos + 1],
+            table[pos + 2],
+            table[pos + 3],
+            table[pos + 4],
+            table[pos + 5],
+            table[pos + 6],
+            table[pos + 7],
+        ]);
+        let hash = entry & RST_MASK;
+        let offset = usize::try_from(entry >> 38).ok()?;
+        let at = text_start.checked_add(offset)?;
+        if at >= table.len() {
+            return None;
+        }
+        let rel_end = bullet_wad::simd::find_zero(&table[at..])?;
+        let idx = rows.len();
+        rows.push((hash, offset, table[at..at + rel_end].to_vec()));
+        by_hash.insert(hash, idx);
+    }
+
+    let mut added_new = false;
+    let mut next_synth_offset = table.len();
+    for (key, value) in updates {
+        let hash = key_hash(key);
+        if let Some(&idx) = by_hash.get(&hash) {
+            rows[idx].2 = value.as_bytes().to_vec();
+        } else {
+            let idx = rows.len();
+            rows.push((hash, next_synth_offset, value.as_bytes().to_vec()));
+            next_synth_offset += 1;
+            by_hash.insert(hash, idx);
+            added_new = true;
+        }
+    }
+
+    if added_new {
+        rows.sort_unstable_by_key(|(h, _, _)| *h);
+    }
+
+    let mut unique: Vec<(usize, Vec<u8>)> = Vec::with_capacity(rows.len());
+    let mut text_to_uid: HashMap<Vec<u8>, usize> = HashMap::with_capacity(rows.len());
+    let mut row_uids: Vec<usize> = Vec::with_capacity(rows.len());
+    for (_, orig_off, text) in &rows {
+        let uid = match text_to_uid.get(text) {
+            Some(&id) => {
+                if *orig_off < unique[id].0 {
+                    unique[id].0 = *orig_off;
+                }
+                id
+            }
+            None => {
+                let id = unique.len();
+                unique.push((*orig_off, text.clone()));
+                text_to_uid.insert(text.clone(), id);
+                id
+            }
+        };
+        row_uids.push(uid);
+    }
+
+    let mut rev_order: Vec<usize> = (0..unique.len()).collect();
+    rev_order.sort_unstable_by(|&a, &b| unique[a].1.iter().rev().cmp(unique[b].1.iter().rev()));
+
+    let mut parent: Vec<usize> = (0..unique.len()).collect();
+    for pair in rev_order.windows(2) {
+        let shorter = pair[0];
+        let longer = pair[1];
+        if unique[longer].1.ends_with(&unique[shorter].1) {
+            parent[shorter] = longer;
+        }
+    }
+    let mut root_of = vec![0usize; unique.len()];
+    for (i, slot) in root_of.iter_mut().enumerate() {
+        let mut cur = i;
+        while parent[cur] != cur {
+            cur = parent[cur];
+        }
+        *slot = cur;
+    }
+
+    let mut roots: Vec<usize> = (0..unique.len()).filter(|&i| parent[i] == i).collect();
+    roots.sort_unstable_by_key(|&uid| unique[uid].0);
+
+    let mut text_buf: Vec<u8> = Vec::with_capacity(table.len().saturating_sub(text_start));
+    let mut root_offset: Vec<u64> = vec![0u64; unique.len()];
+    for uid in roots {
+        root_offset[uid] = u64::try_from(text_buf.len()).ok()?;
+        text_buf.extend_from_slice(&unique[uid].1);
+        text_buf.push(0);
+    }
+
+    let mut entries: Vec<u64> = Vec::with_capacity(rows.len());
+    for ((hash, _, _), uid) in rows.into_iter().zip(row_uids) {
+        let root = root_of[uid];
+        let delta = unique[root].1.len().checked_sub(unique[uid].1.len())?;
+        let offset = root_offset[root].checked_add(u64::try_from(delta).ok()?)?;
+        entries.push(hash | (offset << 38));
+    }
+
+    let total_entries = u32::try_from(entries.len()).ok()?;
+    let mut out = Vec::with_capacity(8 + entries.len() * 8 + text_buf.len());
+    out.extend_from_slice(&table[..4]);
+    out.extend_from_slice(&total_entries.to_le_bytes());
+    for e in entries {
+        out.extend_from_slice(&e.to_le_bytes());
+    }
+    out.extend_from_slice(&text_buf);
+    Some(out)
+}
+
+#[must_use]
 pub fn patch_record_key(record: &[u8], alias: &str) -> Option<Vec<u8>> {
     let target = format!("{RECORD_KEY_PREFIX}{alias}");
     let target_bytes = target.as_bytes();
@@ -127,15 +243,18 @@ pub fn patch_record_key(record: &[u8], alias: &str) -> Option<Vec<u8>> {
     let mut i = 0usize;
     let limit = record.len() - pattern_len;
     while i <= limit {
-        if out[i] == len_bytes[0]
-            && out[i + 1] == len_bytes[1]
-            && out[i + 2..i + pattern_len].eq_ignore_ascii_case(target_bytes)
-        {
-            out[i + 2..i + 2 + own_prefix.len()].copy_from_slice(own_prefix);
+        let Some(rel) =
+            bullet_wad::simd::find_byte_pair(&out[i..=limit + 1], len_bytes[0], len_bytes[1])
+        else {
+            break;
+        };
+        let pos = i + rel;
+        if out[pos + 2..pos + pattern_len].eq_ignore_ascii_case(target_bytes) {
+            out[pos + 2..pos + 2 + own_prefix.len()].copy_from_slice(own_prefix);
             found = true;
-            i += pattern_len;
+            i = pos + pattern_len;
         } else {
-            i += 1;
+            i = pos + 1;
         }
     }
     found.then_some(out)

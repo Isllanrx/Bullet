@@ -1,9 +1,30 @@
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use bullet_wad::hash::wad_path_hash;
 use bullet_wad::wad::WadFile;
 
-use super::rst;
+use super::{LoadingNamePick, rst};
+
+pub(super) fn loading_stamp(wad_path: &Path, picks: &[&LoadingNamePick]) -> String {
+    let meta = std::fs::metadata(wad_path).ok();
+    let len = meta.as_ref().map_or(0, std::fs::Metadata::len);
+    let mtime = meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    let mut out = format!("{len}:{mtime}");
+    for p in picks {
+        out.push('|');
+        out.push_str(&p.mod_folder.to_string_lossy());
+        out.push_str(&format!(
+            ":{}:{:?}:{:?}",
+            p.skin_id, p.parent_skin_id, p.classic_slots
+        ));
+    }
+    out
+}
 
 fn form_records(alias: &str) -> &'static [&'static str] {
     match alias.to_ascii_lowercase().as_str() {
@@ -227,7 +248,10 @@ pub(super) fn repoint_champion_records(
         let Some(patched) = rst::patch_record_key(&raw, alias) else {
             continue;
         };
-        let dst = partial_dir.join("RAW").join(record_rel_path(character));
+        let dst = partial_dir
+            .join("WAD")
+            .join(format!("{alias}.wad.client"))
+            .join(record_rel_path(character));
         if let Some(parent) = dst.parent()
             && std::fs::create_dir_all(parent).is_err()
         {

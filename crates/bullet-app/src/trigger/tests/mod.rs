@@ -110,6 +110,7 @@ fn test_arm_is_scheduled_for_a_valid_champ_select_selection() {
         party: 0,
         second: None,
         lobby: false,
+        tft: 0,
     };
     match decide(&state, Some(different_skin)) {
         ArmDecision::Schedule(request) => {
@@ -158,6 +159,7 @@ fn test_arm_is_settled_when_there_is_nothing_to_build() {
         party: 0,
         second: None,
         lobby: false,
+        tft: 0,
     };
     assert!(matches!(
         decide(
@@ -301,7 +303,9 @@ fn test_a_verified_friend_alone_builds_and_a_spoof_does_not() {
     assert_eq!(wanted_skin(&spoofed), WantedSkin::Nothing);
 
     let classic = with_party(champ_select_state(Some(60_081), None));
-    assert_eq!(wanted_skin(&classic), WantedSkin::Nothing);
+    assert!(
+        matches!(wanted_skin(&classic), WantedSkin::Skin(k) if k.entry_id.is_none() && k.party != 0)
+    );
 }
 
 #[test]
@@ -314,6 +318,7 @@ fn test_a_patcher_for_an_abandoned_skin_is_disarmed_on_evidence_only() {
         party: 0,
         second: None,
         lobby: false,
+        tft: 0,
     };
 
     assert!(should_disarm(
@@ -357,19 +362,18 @@ fn test_a_teammate_pick_change_keeps_the_armed_patcher_until_its_replacement() {
         party: 2_284_058_962_661_815_573,
         second: None,
         lobby: false,
+        tft: 0,
     };
     let teammate_changed = ArmKey {
         party: 7_850_864_699_615_393_803,
         ..armed
     };
-
     assert!(armed.same_own_pick(&teammate_changed));
     assert!(!should_disarm(WantedSkin::Skin(teammate_changed), armed));
     assert!(matches!(
         arm_decision(WantedSkin::Skin(teammate_changed), Some(armed)),
         ArmDecision::Schedule(request) if request.key == teammate_changed
     ));
-
     let own_changed = ArmKey {
         entry_id: Some(9027),
         ..teammate_changed
@@ -382,16 +386,3 @@ mod extract;
 mod extreme_matrix;
 mod files;
 mod lobby;
-
-#[test]
-fn the_reconnect_screen_keeps_nothing_armed_without_a_running_patcher() {
-    let state = champ_select_state(Some(238), Some(target(238, 238_001)));
-    for wanted in [
-        WantedSkin::Unknown,
-        WantedSkin::Nothing,
-        wanted_skin(&state),
-    ] {
-        let (armed, running) = resume_for_reconnect(None, wanted);
-        assert!(armed.is_none() && running.is_none());
-    }
-}

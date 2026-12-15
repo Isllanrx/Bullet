@@ -63,7 +63,8 @@ pub fn panel_links_for(
             autostart,
             reduce_motion: bullet_platform::preferences::REDUCE_MOTION.is_enabled(),
             notifications: bullet_platform::preferences::NOTIFICATIONS.is_enabled(),
-            tools_present: bullet_app::control_panel::tools_present(&tools),
+            tools_present: bullet_app::control_panel::tools_present(&tools)
+                || bullet_app::control_panel::game_found(&game_dir),
             game_found: bullet_app::control_panel::game_found(&game_dir),
             lcu_connected,
             elevated,

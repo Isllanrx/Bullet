@@ -28,18 +28,21 @@ pub(super) fn index_mod(mod_dir: &Path, name: &str) -> Result<ModIndex, InjectEr
         let Some(file_name) = path.file_name().map(|n| n.to_string_lossy()) else {
             continue;
         };
-        let entries = if path.is_file() {
-            read_mod_wad(&path).map_err(|e| bad("unreadable WAD", &path, &e))?
+        let (entries, paths) = if path.is_file() {
+            (
+                read_mod_wad(&path).map_err(|e| bad("unreadable WAD", &path, &e))?,
+                BTreeMap::new(),
+            )
         } else {
             pack_folder(&path).map_err(|e| bad("unreadable folder", &path, &e))?
         };
-        mounts.insert(mount_name(&file_name), ModMount { entries });
+        mounts.insert(mount_name(&file_name), ModMount { entries, paths });
     }
 
     let raw = mod_dir.join("RAW");
     if raw.is_dir() {
-        let entries = pack_folder(&raw).map_err(|e| bad("unreadable folder", &raw, &e))?;
-        mounts.insert(mount_name("_RAW.wad.client"), ModMount { entries });
+        let (entries, paths) = pack_folder(&raw).map_err(|e| bad("unreadable folder", &raw, &e))?;
+        mounts.insert(mount_name("_RAW.wad.client"), ModMount { entries, paths });
     }
 
     Ok(ModIndex {
@@ -192,15 +195,20 @@ pub(super) fn read_mod_wad(
     Ok(entries)
 }
 
-pub(super) fn pack_folder(
-    dir: &Path,
-) -> Result<BTreeMap<u64, WriterEntry>, bullet_wad::error::WadError> {
+pub(super) fn is_tft_mount(name: &str) -> bool {
+    name.starts_with("tft") || TFT_MOUNTS.contains(&name)
+}
+
+pub(super) type PackedFolder = (BTreeMap<u64, WriterEntry>, BTreeMap<u64, String>);
+
+pub(super) fn pack_folder(dir: &Path) -> Result<PackedFolder, bullet_wad::error::WadError> {
     let mut files = Vec::new();
     collect_files(dir, &mut files).map_err(|e| bullet_wad::error::WadError::FileIo {
         path: dir.display().to_string(),
         source: e,
     })?;
     let mut entries = BTreeMap::new();
+    let mut paths = BTreeMap::new();
     for file in files {
         let relative = file
             .strip_prefix(dir)
@@ -211,9 +219,11 @@ pub(super) fn pack_folder(
             path: file.display().to_string(),
             source: e,
         })?;
-        entries.insert(relative_path_hash(&relative), optimal_raw(bytes)?);
+        let hash = relative_path_hash(&relative);
+        entries.insert(hash, optimal_raw(bytes)?);
+        paths.insert(hash, relative);
     }
-    Ok(entries)
+    Ok((entries, paths))
 }
 
 pub(super) fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -313,6 +323,7 @@ pub(super) fn drop_entries_identical_to_game(
 pub struct OverlayEntry {
     pub wad_relpath: PathBuf,
     pub path_hash: u64,
+    pub path: Option<String>,
     pub data: Vec<u8>,
     pub kind: u8,
     pub uncompressed_size: u64,
@@ -335,6 +346,7 @@ pub fn plan_entries(
             out.push(OverlayEntry {
                 wad_relpath: wad.relpath.clone(),
                 path_hash,
+                path: wad.paths.get(&path_hash).cloned(),
                 data,
                 kind: entry.kind,
                 uncompressed_size: entry.uncompressed_size,

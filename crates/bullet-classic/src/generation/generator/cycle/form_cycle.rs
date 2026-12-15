@@ -49,6 +49,7 @@ impl StandardChampion {
         &self,
         source: &[u8],
         source_path: &str,
+        skin_num: u32,
         generated: &[u8],
     ) -> Result<Option<FormCycle>, ClassicError> {
         let Some(super::form_models::FormGears {
@@ -100,6 +101,15 @@ impl StandardChampion {
             .into_iter()
             .map(|name| name.to_ascii_lowercase())
             .collect();
+        let parsed = parse_prop_file(source).map_err(bin_error)?;
+        let animations = self.animations(&parsed.links)?;
+        let Some(super::form_steps::Markers {
+            names,
+            keys: markers,
+        }) = self.cycle_markers(merged.as_ref(), swaps.len(), &animations)?
+        else {
+            return Ok(None);
+        };
         let mut materials =
             crate::form_gear::material_plan(&gear_bodies, &swaps, &initially_hidden)?;
         materials
@@ -111,15 +121,6 @@ impl StandardChampion {
             .iter()
             .map(|c| (c.source.clone(), c.name.clone()))
             .collect();
-        let parsed = parse_prop_file(source).map_err(bin_error)?;
-        let animations = self.animations(&parsed.links)?;
-        let Some(super::form_steps::Markers {
-            names,
-            keys: markers,
-        }) = self.cycle_markers(merged.as_ref(), swaps.len(), &animations)?
-        else {
-            return Ok(None);
-        };
         let mesh = if names.is_empty() && copies.is_empty() {
             Some(skn)
         } else {
@@ -169,18 +170,6 @@ impl StandardChampion {
         else {
             return Ok(None);
         };
-        crate::form_trace::trace(&crate::form_trace::FormTrace {
-            wad: &self.wad,
-            alias: &self.alias,
-            skin_bin: source,
-            graph_path: &graph_file.0,
-            graph_key: graph,
-            generated_graph: &graph_file.1,
-            swaps: &swaps,
-            markers: &std::iter::once(0)
-                .chain(markers.iter().copied())
-                .collect::<Vec<_>>(),
-        });
         let form_drivers = crate::form_state::form_drivers(&markers);
         let mut drivers = 0;
         let skin0 = match crate::gear_toggle::drive_by_parts(generated, &form_drivers)? {
@@ -258,12 +247,28 @@ impl StandardChampion {
                 (skin0, 0, crate::form_vfx::FormKeys::new())
             }
         };
-        if let Some((bytes, events)) =
-            crate::clip_effects::fire_own_effects(&graph_file.1, graph, &form_keys)?
-        {
-            debug!(alias = %self.alias, events, "Clip events fire each form's own effect system");
-            graph_file.1 = bytes;
+        match crate::clip_effects::fire_own_effects(&graph_file.1, graph, &form_keys) {
+            Ok(Some((bytes, events))) => {
+                debug!(alias = %self.alias, events, "Clip events fire each form's own effect system");
+                graph_file.1 = bytes;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                warn!(alias = %self.alias, error = %e, "Per-form clip effect rewrite failed; keeping shared effect keys");
+            }
         }
+        crate::form_trace::trace(&crate::form_trace::FormTrace {
+            wad: &self.wad,
+            alias: &self.alias,
+            skin_bin: source,
+            graph_path: &graph_file.0,
+            graph_key: graph,
+            generated_graph: &graph_file.1,
+            swaps: &swaps,
+            markers: &std::iter::once(0)
+                .chain(markers.iter().copied())
+                .collect::<Vec<_>>(),
+        });
         let mut files = Vec::new();
         let skin0 = match self.form_audio(source, &graph_file.1, graph, swaps.len(), &skin0) {
             Some(audio) => {
@@ -273,7 +278,18 @@ impl StandardChampion {
             }
             None => skin0,
         };
-        files.push(graph_file);
+        let unique_graph = prop_key_hash(&format!(
+            "Characters/{}/Animations/BulletFormsSkin{skin_num}",
+            self.alias
+        ));
+        let unique_graph_link = format!(
+            "DATA/Characters/{}/Animations/Skin{skin_num}_BulletForms.bin",
+            self.alias
+        );
+        let moves = std::collections::BTreeMap::from([(graph, unique_graph)]);
+        let relocated_graph = relocate_prop(&graph_file.1, &moves, None)?;
+        let skin0 = relocate_prop(&skin0, &moves, Some(&unique_graph_link))?;
+        files.push((unique_graph_link.to_ascii_lowercase(), relocated_graph));
         files.push((mesh_path, mesh));
         if let Some(m) = merged {
             files.push((m.skeleton_path.to_ascii_lowercase(), m.skeleton));
@@ -301,7 +317,7 @@ impl StandardChampion {
         generated: Vec<u8>,
         wad_root: &Path,
     ) -> Result<Vec<u8>, ClassicError> {
-        match self.form_cycle(source, source_path, &generated) {
+        match self.form_cycle(source, source_path, skin, &generated) {
             Ok(Some(plan)) => {
                 for (path, bytes) in &plan.files {
                     let target = wad_root.join(path);

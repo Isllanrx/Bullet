@@ -1,5 +1,6 @@
 mod dds;
 mod dxt;
+mod dxt_asm;
 mod tex;
 
 pub use dds::{smaller_textures, tex_to_dds};

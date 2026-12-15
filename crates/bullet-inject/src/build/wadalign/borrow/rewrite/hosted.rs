@@ -1,7 +1,7 @@
 use super::super::place::host_payload;
 use super::super::pool::{BorrowSlot, CandidatePool};
 use crate::build::wadalign::host_index::{HostIndex, HostSlot};
-use crate::build::wadalign::plan::{ModEntry, Placement, pad_to_slot};
+use crate::build::wadalign::plan::{ModEntry, Placement, map_copy_slots, pad_to_slot};
 use bullet_wad::align::align_zstd_chunk;
 use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::{
@@ -12,7 +12,7 @@ use bullet_wad::wad::CompressionType;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use tracing::debug;
+use tracing::{debug, warn};
 
 const MAX_PARTS: usize = 8;
 const FIRST_PART_DUMMY: u32 = 0x8000;
@@ -36,8 +36,8 @@ type Taken = Vec<(BorrowSlot, Vec<u8>)>;
 
 #[derive(Debug)]
 pub struct HostedBin {
-    pub own: Placement,
-    pub own_key: (PathBuf, u64),
+    pub own: Vec<Placement>,
+    pub own_keys: Vec<(PathBuf, u64)>,
     pub parts: Vec<Placement>,
 }
 
@@ -64,24 +64,48 @@ impl<'a> BinHoster<'a> {
         let payload = entry.payload()?;
         let file = parse_prop_file(&payload).ok()?;
         let whole = !is_map_bin(entry.hash);
-        for slot in own_slots(self.hosts, entry.hash, used) {
+        for slot in own_slots(self.hosts, entry, used) {
             for moved in move_plans(&file, slot.spec.usz, whole) {
-                if let Some((own, parts)) = self.host_objects(pool, slot, &file, &moved) {
+                if let Some((own_chunk, stub_bytes, parts)) =
+                    self.host_objects(pool, slot, &file, &moved)
+                {
+                    let mut own = vec![Placement {
+                        wad_path: slot.wad_path.clone(),
+                        data_offset: slot.data_offset,
+                        checksum: slot.spec.checksum,
+                        chunk: own_chunk,
+                    }];
+                    let mut own_keys = vec![(slot.wad_path.clone(), slot.data_offset)];
+                    for map_slot in map_copy_slots(self.hosts, entry.hash, &slot.wad_path, used) {
+                        let dummy = self.dummy();
+                        match fit_own(map_slot, &stub_bytes, dummy) {
+                            Some(map_chunk) => {
+                                own_keys.push((map_slot.wad_path.clone(), map_slot.data_offset));
+                                own.push(Placement {
+                                    wad_path: map_slot.wad_path.clone(),
+                                    data_offset: map_slot.data_offset,
+                                    checksum: map_slot.spec.checksum,
+                                    chunk: map_chunk,
+                                });
+                            }
+                            None => warn!(
+                                hash = format!("{:016x}", entry.hash),
+                                wad = %map_slot.wad_path.display(),
+                                "Sub-character stub did not fit its map WAD copy"
+                            ),
+                        }
+                    }
                     debug!(
                         hash = format!("{:016x}", entry.hash),
                         moved = moved.len(),
                         kept = file.entries.len() - moved.len(),
                         parts = parts.len(),
+                        copies = own.len(),
                         "A BIN too large for its slot keeps part of its objects there and links the rest"
                     );
                     return Some(HostedBin {
-                        own: Placement {
-                            wad_path: slot.wad_path.clone(),
-                            data_offset: slot.data_offset,
-                            checksum: slot.spec.checksum,
-                            chunk: own,
-                        },
-                        own_key: (slot.wad_path.clone(), slot.data_offset),
+                        own,
+                        own_keys,
                         parts: parts
                             .into_iter()
                             .map(|(borrowed, chunk)| Placement {
@@ -110,7 +134,7 @@ impl<'a> BinHoster<'a> {
         slot: &HostSlot,
         file: &PropFile,
         moved: &[usize],
-    ) -> Option<(Vec<u8>, Taken)> {
+    ) -> Option<(Vec<u8>, Vec<u8>, Taken)> {
         let moved_set: HashSet<usize> = moved.iter().copied().collect();
         let part_bin = serialize_prop_file(&PropFile {
             version: file.version,
@@ -137,8 +161,10 @@ impl<'a> BinHoster<'a> {
             })
             .ok();
             let dummy = self.dummy();
-            if let Some(own) = stub.and_then(|bytes| fit_own(slot, &bytes, dummy)) {
-                return Some((own, taken));
+            if let Some(stub_bytes) = stub
+                && let Some(own) = fit_own(slot, &stub_bytes, dummy)
+            {
+                return Some((own, stub_bytes, taken));
             }
             release_all(pool, taken);
             return None;
@@ -189,19 +215,26 @@ fn is_map_bin(hash: u64) -> bool {
 
 fn own_slots<'h>(
     hosts: &'h HostIndex,
-    hash: u64,
+    entry: &ModEntry,
     used: &HashSet<(PathBuf, u64)>,
 ) -> Vec<&'h HostSlot> {
     let mut slots: Vec<&HostSlot> = hosts
         .values()
         .flatten()
         .filter(|slot| {
-            slot.path_hash == hash
+            slot.path_hash == entry.hash
                 && slot.spec.kind == CompressionType::Zstd
+                && !slot.shared
                 && !used.contains(&(slot.wad_path.clone(), slot.data_offset))
         })
         .collect();
-    slots.sort_by_key(|slot| (slot.shared, Reverse(slot.spec.csz)));
+    slots.sort_by_key(|slot| {
+        let wrong_wad = entry
+            .game_wad
+            .as_deref()
+            .is_some_and(|w| slot.wad_path != w);
+        (wrong_wad, Reverse(slot.spec.csz))
+    });
     slots
 }
 

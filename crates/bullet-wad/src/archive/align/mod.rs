@@ -1,14 +1,20 @@
+mod bnk;
 mod chunk;
 mod constructions;
 mod frame;
 mod xxh3;
+mod xxh3_asm;
 
 #[cfg(test)]
 mod tests;
 
+pub use bnk::{
+    align_bnk_raw, align_bnk_zstd, bank_stem, bkhd_end, can_host_bnk_raw, is_bnk, pad_bnk_exact,
+    raw_slot_takes, retarget_bnk_id, same_empty_bank, wwise_hash,
+};
 pub use chunk::{
     AlignError, GameSlot, SKIP_MAGIC, SKIPPABLE_HEADER, SlotSpec, align_raw_chunk,
-    align_zstd_chunk, align_zstd_compressed, slots_from_wad,
+    align_zstd_chunk, align_zstd_compressed, set_large_chunk_cache_dir, slots_from_wad,
 };
 pub use constructions::{
     Construction, SolveError, choose_construction, prefix_budget, solve_xxh3_64_at_block,

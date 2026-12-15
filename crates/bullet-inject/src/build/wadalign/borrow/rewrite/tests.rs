@@ -221,7 +221,8 @@ fn a_redirect_the_skin0_stub_will_point_at_survives_its_own_overflow() {
 }
 
 #[test]
-fn a_redirect_whose_bin_cannot_be_placed_is_dropped_whole() {
+fn a_redirect_survives_even_when_its_bin_cannot_be_placed() {
+    use super::super::pool::UNLOADED_DONOR_PATHS;
     let moved = wad_path_hash("ASSETS/Characters/Ahri/Skins/Skin01/mine.tex");
     let bin_hash = wad_path_hash("ASSETS/Characters/Ahri/Skins/Skin01/skin01.bin");
     let wad = std::path::PathBuf::from("Champions/Ahri.wad.client");
@@ -239,12 +240,15 @@ fn a_redirect_whose_bin_cannot_be_placed_is_dropped_whole() {
     let first = crate::build::wadalign::plan::compute(&hosts, &entries).expect("plan");
 
     let pass = run(&hosts, &mut entries, first).expect("borrow pass");
-    assert_eq!(pass.dropped, 1, "no placed BIN points at the borrowed slot");
-    assert!(
-        pass.borrowed.is_empty(),
-        "a half applied patch is never emitted"
+    assert_eq!(
+        pass.dropped, 0,
+        "the redirect is kept: an unreferenced slot is harmless, a dropped pointer is not"
     );
-    assert!(pass.redirects.is_empty());
+    assert_eq!(pass.borrowed.len(), 1, "the asset keeps its borrowed slot");
+    assert_eq!(
+        pass.redirects.get(&moved).map(|t| t.path_hash),
+        Some(wad_path_hash(UNLOADED_DONOR_PATHS[0]))
+    );
 }
 
 #[test]
@@ -316,12 +320,13 @@ fn a_bin_too_large_for_its_slot_links_its_particles_from_a_borrowed_slot() {
         .host(&mut pool, &bin, &first.used)
         .expect("the particles move out and the rest fits");
     assert_eq!(hosted.parts.len(), 1);
+    assert_eq!(hosted.own.len(), 1);
     assert_eq!(
-        hosted.own.wad_path,
+        hosted.own[0].wad_path,
         std::path::PathBuf::from("Champions/Ahri.wad.client")
     );
 
-    let stub = zstd::stream::decode_all(hosted.own.chunk.as_slice()).expect("own chunk");
+    let stub = zstd::stream::decode_all(hosted.own[0].chunk.as_slice()).expect("own chunk");
     assert_eq!(stub.len(), 4096, "the stub fills its slot exactly");
     let stub = parse_prop_file(&stub).expect("stub parses");
     assert_eq!(stub.links.len(), 1);
@@ -336,4 +341,22 @@ fn a_bin_too_large_for_its_slot_links_its_particles_from_a_borrowed_slot() {
         "the first part carries the BIN's own links"
     );
     assert!(part.entries.iter().any(|o| o.key_hash == 0x0000_0A01));
+}
+
+#[test]
+fn repoint_mod_bins_rewrites_linked_bin_paths_in_prop_links() {
+    let anim = "DATA/Characters/Viego/Animations/Skin43.bin";
+    let anim_hash = wad_path_hash(anim);
+    let file = PropFile {
+        version: 3,
+        links: vec![anim.to_owned()],
+        entries: Vec::new(),
+    };
+    let payload = serialize_prop_file(&file).expect("serialize");
+    let bin = entry(0xBEEF, &payload);
+    let outcome = repoint_mod_bins(&[bin], &redirects_for(anim_hash), &HashMap::new());
+    assert_eq!(outcome.covered_by.get(&anim_hash), Some(&vec![0xBEEFu64]));
+    let rewritten = outcome.entries.get(&0xBEEF).expect("rewritten");
+    let parsed = parse_prop_file(&rewritten.payload().expect("payload")).expect("parse");
+    assert_eq!(parsed.links, vec![HOST_PATH.to_owned()]);
 }

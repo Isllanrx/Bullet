@@ -12,11 +12,19 @@ fn effect_key(event: &[Field]) -> Option<u32> {
     tree::field(event, h("mEffectKey")).and_then(Value::as_u32)
 }
 
-fn kills(event: &[Field]) -> bool {
+fn flag_true(event: &[Field], name: &str) -> bool {
     matches!(
-        tree::field(event, h("mIsKillEvent")),
+        tree::field(event, h(name)),
         Some(Value::Raw { bytes, .. }) if bytes.first().is_some_and(|b| *b != 0)
     )
+}
+
+fn kills(event: &[Field]) -> bool {
+    flag_true(event, "mIsKillEvent")
+}
+
+fn stays_across_forms(event: &[Field]) -> bool {
+    flag_true(event, "mIsLoop") || flag_true(event, "mIsDetachable")
 }
 
 fn is_particle_event(event: &Value) -> bool {
@@ -62,11 +70,17 @@ pub fn fire_own_effects(
         .filter_map(effect_key)
         .collect();
     let keys: BTreeSet<u32> = clips.iter().filter_map(|(k, _)| k.as_u32()).collect();
-    let form_of: BTreeMap<u32, usize> = keys
+    let mut form_of: BTreeMap<u32, usize> = keys
         .iter()
         .flat_map(|key| (0..forms).map(move |form| (copy_key(form, *key), form)))
         .filter(|(copy, _)| keys.contains(copy))
         .collect();
+    for form in 0..forms {
+        let kick = crate::form_state::kick_key(form);
+        if keys.contains(&kick) {
+            form_of.insert(kick, form);
+        }
+    }
     let mut fired = 0;
     for (key, clip) in clips.iter_mut() {
         let Some(form) = key.as_u32().and_then(|k| form_of.get(&k)).copied() else {
@@ -84,6 +98,9 @@ pub fn fire_own_effects(
             let Some(fields) = event.fields_mut() else {
                 continue;
             };
+            if stays_across_forms(fields) {
+                continue;
+            }
             let own = effect_key(fields)
                 .filter(|k| !killed.contains(k))
                 .and_then(|k| form_keys.get(&k))

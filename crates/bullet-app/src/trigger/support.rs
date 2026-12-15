@@ -268,6 +268,9 @@ impl InjectionTrigger {
             "Pipeline provider resolved"
         );
 
+        let active_map = self.state_rx.borrow().queue.as_ref().map(|q| q.map_id);
+        bullet_inject::wadalign::set_active_map_id(active_map);
+
         PipelineConfig {
             provider_kind,
             native_host_exe,
@@ -282,6 +285,36 @@ impl InjectionTrigger {
             build_timeout: bullet_inject::pipeline::DEFAULT_BUILD_TIMEOUT,
             late_budget: bullet_inject::pipeline::DEFAULT_LATE_BUDGET,
         }
+    }
+
+    pub(super) fn update_wad_prefetch(
+        &self,
+        state: &bullet_core::state::AppState,
+        prefetcher: &mut bullet_app::prefetch::WadPrefetcher,
+    ) {
+        if !state.lcu_connected
+            || !state.phase.is_champ_select()
+            || state.phase == GamePhase::Finalization
+        {
+            prefetcher.cancel();
+            return;
+        }
+        let game_dir = self.effective_game_dir(None);
+        let Some(champion_alias) = state.champion_id.and_then(|id| {
+            bullet_classic::client_data::champion_alias(
+                &game_dir,
+                bullet_classic::builder::normalize_champion_id(id),
+            )
+        }) else {
+            return;
+        };
+        prefetcher.warm_for(
+            &game_dir,
+            bullet_app::prefetch::PrefetchTarget {
+                map_id: state.queue.as_ref().map(|q| q.map_id),
+                champion_alias: Some(champion_alias),
+            },
+        );
     }
 
     pub(super) fn spawn_map_prewarm(
@@ -338,8 +371,10 @@ impl InjectionTrigger {
     }
 }
 
-pub(crate) const ARM_DEBOUNCE: Duration = Duration::from_millis(500);
+pub(crate) const ARM_DEBOUNCE: Duration = Duration::from_millis(300);
 
-pub(crate) const INITIAL_ARM_DEBOUNCE: Duration = Duration::from_millis(450);
+pub(crate) const INITIAL_ARM_DEBOUNCE: Duration = Duration::from_millis(250);
+
+pub(crate) const RECONNECT_ARM_DEBOUNCE: Duration = Duration::from_millis(50);
 
 pub(crate) const GAME_PROCESS_POLL: Duration = Duration::from_millis(100);
