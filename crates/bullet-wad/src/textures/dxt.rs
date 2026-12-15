@@ -1,3 +1,4 @@
+use super::dxt_asm::{BlockBounds, try_block_bounds, try_project_16};
 use super::tex::{TEX_BGRA8, TEX_DXT5, TEX_HEADER, tex_info};
 
 fn to_565(c: [i32; 3]) -> u32 {
@@ -18,30 +19,87 @@ fn from_565(v: u32) -> [i32; 3] {
     ]
 }
 
-fn encode_block(bgra: &[u8], width: usize, bx: usize, by: usize, out: &mut Vec<u8>) {
-    let mut r = [0i32; 16];
-    let mut g = [0i32; 16];
-    let mut b = [0i32; 16];
-    let mut a = [0i32; 16];
+fn gather_block(bgra: &[u8], width: usize, bx: usize, by: usize) -> [u8; 64] {
+    let mut pixels = [0u8; 64];
+    let stride = width * 4;
+    let base = by * 4 * stride + bx * 16;
     for ly in 0..4 {
-        for lx in 0..4 {
-            let i = ly * 4 + lx;
-            let off = (((by * 4 + ly) * width) + (bx * 4 + lx)) * 4;
-            if let Some(px) = bgra.get(off..off + 4) {
-                b[i] = px[0] as i32;
-                g[i] = px[1] as i32;
-                r[i] = px[2] as i32;
-                a[i] = px[3] as i32;
+        let src_off = base + ly * stride;
+        if let Some(row) = bgra.get(src_off..src_off + 16) {
+            pixels[ly * 16..ly * 16 + 16].copy_from_slice(row);
+        } else {
+            for lx in 0..4 {
+                let off = src_off + lx * 4;
+                if let Some(px) = bgra.get(off..off + 4) {
+                    let dst = ly * 16 + lx * 4;
+                    pixels[dst..dst + 4].copy_from_slice(px);
+                }
             }
         }
     }
+    pixels
+}
 
-    let a0 = a.iter().copied().max().unwrap_or(0);
-    let a1 = a.iter().copied().min().unwrap_or(0);
+fn scalar_bounds(pixels: &[u8; 64]) -> BlockBounds {
+    let mut a0 = 0u8;
+    let mut a1 = 255u8;
+    let mut high = [0u8; 3];
+    let mut low = [255u8; 3];
+    let mut any_shown = false;
+    for i in 0..16 {
+        let off = i * 4;
+        let b = pixels[off];
+        let g = pixels[off + 1];
+        let r = pixels[off + 2];
+        let a = pixels[off + 3];
+        a0 = a0.max(a);
+        a1 = a1.min(a);
+        if a > 0 {
+            any_shown = true;
+            high[0] = high[0].max(r);
+            high[1] = high[1].max(g);
+            high[2] = high[2].max(b);
+            low[0] = low[0].min(r);
+            low[1] = low[1].min(g);
+            low[2] = low[2].min(b);
+        }
+    }
+    if !any_shown {
+        return BlockBounds {
+            a0,
+            a1,
+            high: [0, 0, 0],
+            low: [0, 0, 0],
+            any_shown: false,
+        };
+    }
+    BlockBounds {
+        a0,
+        a1,
+        high,
+        low,
+        any_shown: true,
+    }
+}
+
+fn encode_block_with(pixels: &[u8; 64], use_simd: bool, out: &mut Vec<u8>) {
+    let bounds = if use_simd {
+        try_block_bounds(pixels).unwrap_or_else(|| scalar_bounds(pixels))
+    } else {
+        scalar_bounds(pixels)
+    };
+    let a0_u8 = bounds.a0;
+    let a1_u8 = bounds.a1;
+    let high_u8 = bounds.high;
+    let low_u8 = bounds.low;
+    let any_shown = bounds.any_shown;
+    let a0 = i32::from(a0_u8);
+    let a1 = i32::from(a1_u8);
     let span = (a0 - a1).max(1);
     let mut a_bits: u64 = 0;
     if a0 != a1 {
-        for (i, &av) in a.iter().enumerate() {
+        for i in 0..16 {
+            let av = i32::from(pixels[i * 4 + 3]);
             let level = ((a0 - av) * 14 + span) / (2 * span);
             let idx = if level == 0 {
                 0u64
@@ -54,23 +112,24 @@ fn encode_block(bgra: &[u8], width: usize, bx: usize, by: usize, out: &mut Vec<u
         }
     }
 
-    let mut high = [-1i32; 3];
-    let mut low = [256i32; 3];
-    let mut any_shown = false;
-    for i in 0..16 {
-        if a[i] > 0 {
-            any_shown = true;
-            let px = [r[i], g[i], b[i]];
-            for ch in 0..3 {
-                high[ch] = high[ch].max(px[ch]);
-                low[ch] = low[ch].min(px[ch]);
-            }
-        }
-    }
-    if !any_shown {
-        high = [0, 0, 0];
-        low = [0, 0, 0];
-    }
+    let high = if any_shown {
+        [
+            i32::from(high_u8[0]),
+            i32::from(high_u8[1]),
+            i32::from(high_u8[2]),
+        ]
+    } else {
+        [0, 0, 0]
+    };
+    let low = if any_shown {
+        [
+            i32::from(low_u8[0]),
+            i32::from(low_u8[1]),
+            i32::from(low_u8[2]),
+        ]
+    } else {
+        [0, 0, 0]
+    };
 
     let mut c0 = to_565(high);
     let mut c1 = to_565(low);
@@ -83,10 +142,19 @@ fn encode_block(bgra: &[u8], width: usize, bx: usize, by: usize, out: &mut Vec<u
     let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).max(1);
     let mut c_bits: u32 = 0;
     if c0 != c1 {
-        for i in 0..16 {
-            let along =
-                (r[i] - e1[0]) * axis[0] + (g[i] - e1[1]) * axis[1] + (b[i] - e1[2]) * axis[2];
-            let step = ((along * 6 + length) / (2 * length)).clamp(0, 3);
+        let mut dots = [0i32; 16];
+        if !use_simd || !try_project_16(pixels, e1, axis, &mut dots) {
+            for (i, slot) in dots.iter_mut().enumerate() {
+                let off = i * 4;
+                let b = i32::from(pixels[off]);
+                let g = i32::from(pixels[off + 1]);
+                let r = i32::from(pixels[off + 2]);
+                *slot = (r - e1[0]) * axis[0] + (g - e1[1]) * axis[1] + (b - e1[2]) * axis[2];
+            }
+        }
+        let denom = 2 * length;
+        for (i, &along) in dots.iter().enumerate() {
+            let step = ((along * 6 + length) / denom).clamp(0, 3);
             let idx: u32 = match step {
                 0 => 1,
                 1 => 3,
@@ -97,18 +165,15 @@ fn encode_block(bgra: &[u8], width: usize, bx: usize, by: usize, out: &mut Vec<u
         }
     }
 
-    out.push(a0 as u8);
-    out.push(a1 as u8);
-    for k in 0..6 {
-        out.push(((a_bits >> (8 * k)) & 0xff) as u8);
-    }
-    out.push((c0 & 0xff) as u8);
-    out.push(((c0 >> 8) & 0xff) as u8);
-    out.push((c1 & 0xff) as u8);
-    out.push(((c1 >> 8) & 0xff) as u8);
-    for k in 0..4 {
-        out.push(((c_bits >> (8 * k)) & 0xff) as u8);
-    }
+    let alpha_word = u64::from(a0_u8) | (u64::from(a1_u8) << 8) | (a_bits << 16);
+    let color_word = u64::from(c0) | (u64::from(c1) << 16) | (u64::from(c_bits) << 32);
+    out.extend_from_slice(&alpha_word.to_le_bytes());
+    out.extend_from_slice(&color_word.to_le_bytes());
+}
+
+fn encode_block(bgra: &[u8], width: usize, bx: usize, by: usize, out: &mut Vec<u8>) {
+    let pixels = gather_block(bgra, width, bx, by);
+    encode_block_with(&pixels, true, out);
 }
 
 pub fn encode_dxt5(bgra: &[u8], width: u32, height: u32) -> Vec<u8> {
@@ -215,5 +280,38 @@ mod tests {
     fn rejects_dimensions_not_multiple_of_four() {
         let tex = bgra_tex(6, 4, [0, 0, 0, 0]);
         assert!(bgra_tex_as_dxt5(&tex).is_none());
+    }
+
+    #[test]
+    fn avx2_dxt5_matches_scalar_bit_for_bit() {
+        let mut bgra = vec![0u8; 64 * 32 * 4];
+        for (idx, chunk) in bgra.chunks_exact_mut(4).enumerate() {
+            let alpha = match idx % 7 {
+                0 => 0,
+                1 => 255,
+                _ => ((idx * 37) & 0xff) as u8,
+            };
+            chunk[0] = ((idx * 53 + 11) & 0xff) as u8;
+            chunk[1] = ((idx * 97 + 23) & 0xff) as u8;
+            chunk[2] = ((idx * 19 + 41) & 0xff) as u8;
+            chunk[3] = alpha;
+        }
+        let mut simd_out = Vec::new();
+        let mut scalar_out = Vec::new();
+        for by in 0..8 {
+            for bx in 0..16 {
+                let pixels = gather_block(&bgra, 64, bx, by);
+                encode_block_with(&pixels, true, &mut simd_out);
+                encode_block_with(&pixels, false, &mut scalar_out);
+            }
+        }
+        assert_eq!(simd_out, scalar_out);
+
+        let all_zero = [0u8; 64];
+        let mut z_simd = Vec::new();
+        let mut z_scalar = Vec::new();
+        encode_block_with(&all_zero, true, &mut z_simd);
+        encode_block_with(&all_zero, false, &mut z_scalar);
+        assert_eq!(z_simd, z_scalar);
     }
 }
