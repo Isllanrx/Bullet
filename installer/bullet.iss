@@ -75,6 +75,13 @@ Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
 Name: "dutch"; MessagesFile: "compiler:Languages\Dutch.isl"
 Name: "swedish"; MessagesFile: "compiler:Languages\Swedish.isl"
 Name: "czech"; MessagesFile: "compiler:Languages\Czech.isl"
+Name: "hungarian"; MessagesFile: "compiler:Languages\Hungarian.isl"
+Name: "romanian"; MessagesFile: "Languages\Romanian.isl"
+Name: "greek"; MessagesFile: "Languages\Greek.isl"
+Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl"
+Name: "vietnamese"; MessagesFile: "Languages\Vietnamese.isl"
+Name: "indonesian"; MessagesFile: "Languages\Indonesian.isl"
+Name: "hindi"; MessagesFile: "Languages\Hindi.islu"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -145,6 +152,13 @@ arabic.DeleteUserContent=هل تريد أيضًا إزالة المظاهر وا
 dutch.DeleteUserContent=Ook de skins en aangepaste mods verwijderen die Bullet heeft opgeslagen?%n%n%1%n%nKies "Nee" om ze te bewaren.
 swedish.DeleteUserContent=Ta även bort skins och egna moddar som Bullet har sparat?%n%n%1%n%nVälj "Nej" för att behålla dem.
 czech.DeleteUserContent=Odstranit také skiny a vlastní mody uložené aplikací Bullet?%n%n%1%n%nZvolte „Ne“, chcete-li je ponechat.
+hungarian.DeleteUserContent=Az Bullet által mentett skineket és egyéni modokat is eltávolítja?%n%n%1%n%nA megtartáshoz válassza a „Nem” lehetőséget.
+romanian.DeleteUserContent=Eliminați și skin-urile și modurile personalizate salvate de Bullet?%n%n%1%n%nAlegeți „Nu” pentru a le păstra.
+greek.DeleteUserContent=Να αφαιρεθούν και τα skins και τα προσαρμοσμένα mods που αποθήκευσε το Bullet;%n%n%1%n%nΕπιλέξτε «Όχι» για να τα κρατήσετε.
+ukrainian.DeleteUserContent=Також видалити скіни та власні моди, збережені Bullet?%n%n%1%n%nОберіть «Ні», щоб зберегти їх.
+vietnamese.DeleteUserContent=Xóa luôn các trang phục và mod tùy chỉnh mà Bullet đã lưu?%n%n%1%n%nChọn "Không" để giữ lại.
+indonesian.DeleteUserContent=Hapus juga skin dan mod kustom yang disimpan oleh Bullet?%n%n%1%n%nPilih "Tidak" untuk menyimpannya.
+hindi.DeleteUserContent=Bullet द्वारा सहेजी गई स्किन और कस्टम मॉड भी हटाएँ?%n%n%1%n%nउन्हें रखने के लिए "नहीं" चुनें।
 brazilianportuguese.AppLanguageCode=PT
 english.AppLanguageCode=EN
 spanish.AppLanguageCode=ES
@@ -163,6 +177,13 @@ arabic.AppLanguageCode=AR
 dutch.AppLanguageCode=NL
 swedish.AppLanguageCode=SV
 czech.AppLanguageCode=CS
+hungarian.AppLanguageCode=HU
+romanian.AppLanguageCode=RO
+greek.AppLanguageCode=EL
+ukrainian.AppLanguageCode=UK
+vietnamese.AppLanguageCode=VI
+indonesian.AppLanguageCode=ID
+hindi.AppLanguageCode=HI
 
 [Code]
 function ShouldRelaunch: Boolean;

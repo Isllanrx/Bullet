@@ -36,7 +36,7 @@ included in each crate's source, which is available from crates.io at the versio
 | --- | --- | --- |
 | [Slint](https://slint.dev) (`slint`, `i-slint-*`) | Draws Bullet's windows; linked into `bullet.exe` | Slint Royalty-free License 2.0 (chosen from `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`); attribution is the "Made with Slint" badge on the project page |
 | [Inno Setup](https://jrsoftware.org/isinfo.php) | Builds the Windows installer | Inno Setup License (permissive) |
-| Inno Setup Chinese Simplified and Chinese Traditional messages (`installer/Languages/*.isl`, from the Inno Setup source repository) | Installer text in Chinese | Inno Setup License (permissive) |
+| Inno Setup messages for Chinese (Simplified, Traditional), Vietnamese, Indonesian, Romanian, Greek and Hindi (`installer/Languages/`, from the Inno Setup source repository, official and user-contributed) | Installer text in Chinese | Inno Setup License (permissive) |
 | `relay-worker` dev tooling (`wrangler`, `typescript`, `@cloudflare/workers-types`) | Build and deploy only; not shipped to users | MIT / Apache-2.0 |
 
 ## Reference projects
