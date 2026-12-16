@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::path::Path;
 
+#[cfg(windows)]
 use tracing::warn;
 
 use crate::error::PlatformError;
