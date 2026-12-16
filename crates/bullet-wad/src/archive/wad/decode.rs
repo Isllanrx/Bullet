@@ -115,16 +115,17 @@ pub(super) fn decompress_entry(
     toc: Option<&SubchunkToc>,
 ) -> Result<Vec<u8>, WadError> {
     let failed = |e: std::io::Error| -> WadError {
-        debug!(
-            path_hash = entry.path_hash,
-            offset = entry.offset,
-            compressed = entry.compressed_size,
-            uncompressed = entry.uncompressed_size,
-            compression = ?entry.compression,
-            error = %e,
-            "WAD entry could not be decompressed"
-        );
-        WadError::Decompression(e)
+        WadError::Decompression(std::io::Error::new(
+            e.kind(),
+            format!(
+                "entry {:#018x} at offset {} ({:?}, {} stored bytes, {} declared): {e}",
+                entry.path_hash,
+                entry.offset,
+                entry.compression,
+                entry.compressed_size,
+                entry.uncompressed_size
+            ),
+        ))
     };
 
     let decoded = match entry.compression {
@@ -148,7 +149,7 @@ pub(super) fn decompress_entry(
             match (streamed, toc) {
                 (Ok(decoded), _) if decoded.len() == entry.uncompressed_size => decoded,
                 (_, Some(toc)) if entry.subchunk_count > 0 => {
-                    debug!(
+                    trace!(
                         path_hash = entry.path_hash,
                         subchunks = entry.subchunk_count,
                         "Type-4 entry decoded through the subchunk table"
@@ -162,15 +163,9 @@ pub(super) fn decompress_entry(
     };
 
     if decoded.len() != entry.uncompressed_size {
-        debug!(
-            path_hash = entry.path_hash,
-            compression = ?entry.compression,
-            declared = entry.uncompressed_size,
-            actual = decoded.len(),
-            "WAD entry decoded to a size other than its TOC declares"
-        );
         return Err(WadError::SizeMismatch {
             path_hash: entry.path_hash,
+            offset: entry.offset,
             declared: entry.uncompressed_size,
             actual: decoded.len(),
         });

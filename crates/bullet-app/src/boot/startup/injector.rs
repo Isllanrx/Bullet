@@ -45,13 +45,15 @@ pub fn injector_unusable(paths: &trigger::ResolvedPaths) -> bool {
                         files = dirty.len(),
                         "on-disk WAD patches from a previous session detected; restoring game WADs"
                     );
+                    let started = std::time::Instant::now();
                     match bullet_inject::wadalign::restore_from_disk(&paths.game_dir) {
                         Ok(n) => info!(
                             restored = n,
+                            elapsed_ms = started.elapsed().as_millis(),
                             "previous-session WAD patches restored at startup"
                         ),
                         Err(e) => {
-                            warn!(error = %e, "could not restore previous-session WAD patches; manual recovery may be needed")
+                            warn!(error = %e, elapsed_ms = started.elapsed().as_millis(), "could not restore previous-session WAD patches; manual recovery may be needed")
                         }
                     }
                 }
@@ -60,14 +62,29 @@ pub fn injector_unusable(paths: &trigger::ResolvedPaths) -> bool {
             return false;
         }
 
-        let (title, body) = match injector_refusal(&paths.native_host_exe, &paths.native_dll_path) {
+        let refusal = injector_refusal(&paths.native_host_exe, &paths.native_dll_path);
+        if let Some(refusal) = &refusal {
+            let installed = std::env::current_exe()
+                .is_ok_and(|exe| bullet_app::self_update::is_installed_copy(&exe));
+            let game_known = paths.game_dir.join("DATA").join("FINAL").is_dir();
+            if bullet_app::startup::waits_for_game_folder(refusal, installed, game_known) {
+                warn!(
+                    tools = %paths.tools_dir.display(),
+                    diagnostics = %selection.summary(),
+                    "No injection provider yet: this copy was not installed by the setup and the League folder is not known; Bullet starts and looks for the game again when a skin is prepared"
+                );
+                return false;
+            }
+        }
+        let (title, body) = match refusal {
             None => {
                 info!(
+                    provider = "native",
                     host = %paths.native_host_exe.display(),
                     dll = %paths.native_dll_path.display(),
                     diagnostics = %selection.summary(),
                     bullet_version = %bullet_platform::version::display_version(),
-                    "Native engine found and accepted"
+                    "Injection provider accepted at startup"
                 );
                 warn_if_manager_outdated(text);
                 let _ = bullet_app::control_panel::de_elevate_riot_client(false); // ignore-ok: startup background Riot de-elevation count is informational

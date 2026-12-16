@@ -63,6 +63,7 @@ pub(crate) fn generated_bin_record(
         generated_checksum = %generated_checksum,
         source_objects = before.objects,
         kept_objects = after.objects,
+        source_links = before.links.len(),
         links = after.links.len(),
         classification_before = ?before.classification,
         classification_after = ?after.classification,

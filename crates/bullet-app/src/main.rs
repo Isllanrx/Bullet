@@ -30,7 +30,14 @@ fn main() -> Result<()> {
     boot::cli::run_macos_main(BLOCKING_TASKS_GRACE, || Box::pin(run()))
 }
 
+fn lap(phase: &mut std::time::Instant) -> u128 {
+    let ms = phase.elapsed().as_millis();
+    *phase = std::time::Instant::now();
+    ms
+}
+
 async fn run() -> Result<()> {
+    let started = std::time::Instant::now();
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = boot::cli::handle_cli_args(&args).await? {
         std::process::exit(code);
@@ -40,6 +47,13 @@ async fn run() -> Result<()> {
     let state_dir_path = state_dir_resolved
         .as_ref()
         .map_or_else(|_| std::env::temp_dir().join("Bullet_state"), Clone::clone);
+    let logs_dir_resolved = bullet_platform::paths::logs_dir();
+    let logs_dir_path = logs_dir_resolved.as_ref().map_or_else(
+        |_| std::env::temp_dir().join("Bullet").join("logs"),
+        Clone::clone,
+    );
+    let logging = logging::init_or_explain(&logs_dir_path)?;
+    logging::install_panic_hook();
     bullet_platform::i18n::init_language_store(&state_dir_path);
     bullet_platform::paths::init_game_dir_choice(&state_dir_path);
 
@@ -65,13 +79,6 @@ async fn run() -> Result<()> {
         }
     };
 
-    let logs_dir_resolved = bullet_platform::paths::logs_dir();
-    let logs_dir_path = logs_dir_resolved.as_ref().map_or_else(
-        |_| std::env::temp_dir().join("Bullet").join("logs"),
-        Clone::clone,
-    );
-    let logging = logging::init_or_explain(&logs_dir_path)?;
-    logging::install_panic_hook();
     let elevated = bullet_platform::elevation::is_elevated();
 
     info!(
@@ -81,6 +88,7 @@ async fn run() -> Result<()> {
         elevated,
         "Bullet starting"
     );
+    bullet_app::host::log_host_profile();
 
     boot::reports::log_profile_resolution();
     boot::reports::report_dir_fallback("state", &state_dir_resolved, &state_dir_path);
@@ -92,10 +100,17 @@ async fn run() -> Result<()> {
     if !elevated && boot::relaunch_for_sealed_client(&args)? {
         return Ok(());
     }
+    let mut phase = std::time::Instant::now();
     let mut paths = trigger::ResolvedPaths::discover();
+    let paths_ms = lap(&mut phase);
 
-    if !boot::star_gate::enforce_star_gate(&state_dir_path).await? {
-        info!("Bullet startup cancelled: StarGate verification not completed");
+    let star_gate_passed = boot::star_gate::enforce_star_gate(&state_dir_path).await?;
+    let star_gate_ms = lap(&mut phase);
+    if !star_gate_passed {
+        info!(
+            elapsed_ms = star_gate_ms,
+            "Bullet startup cancelled: StarGate verification not completed"
+        );
         return Ok(());
     }
 
@@ -137,8 +152,12 @@ async fn run() -> Result<()> {
         party_mgr.run(t, party_rx).await;
     });
 
+    phase = std::time::Instant::now();
     let (library_root, library_has_content) = boot::library::resolve_library(&mut paths);
+    let library_ms = lap(&mut phase);
+    boot::library::spawn_storage_profile(&mut supervisor, &paths.game_dir, &state_dir_path);
 
+    bullet_app::full_load::start(&mut supervisor, &paths.game_dir, &state_dir_path);
     let custom_mods_notice = bullet_app::mod_repair::CustomModsNotice::default();
     let (custom_mods_tx, custom_mods_rx) =
         tokio::sync::oneshot::channel::<bullet_app::mod_repair::ScanSummary>();
@@ -152,10 +171,11 @@ async fn run() -> Result<()> {
     );
 
     if library_has_content {
-        info!(library = %library_root.display(), "Skin library resolved");
+        info!(library = %library_root.display(), elapsed_ms = library_ms, "Skin library resolved");
     } else {
-        warn!(
+        info!(
             library = %library_root.display(),
+            elapsed_ms = library_ms,
             "Skin library is empty or missing; official skins will be generated from the installed game"
         );
     }
@@ -174,33 +194,15 @@ async fn run() -> Result<()> {
         text.status_waiting_league
     };
 
+    phase = std::time::Instant::now();
     let tray = bullet_platform::tray::SystemTray::spawn(initial_status)
         .map_err(|e| {
             error!(error = %e, "Could not create the system tray icon; Bullet has no visible UI and can only be closed from the Task Manager");
             e
         })
         .ok();
-    let injection = bullet_platform::preferences::INJECTION.load();
-    info!(enabled = injection, "Skin injection setting loaded");
-    let random_skin = bullet_platform::preferences::RANDOM_SKIN.load();
-    info!(
-        enabled = random_skin,
-        "Random skin when none is chosen setting loaded"
-    );
-    let light_loading = bullet_platform::preferences::LIGHT_LOADING.load();
-    info!(
-        enabled = light_loading,
-        "Light match loading setting loaded"
-    );
-    let in_client_ui = bullet_platform::preferences::IN_CLIENT_UI.load();
-    info!(
-        enabled = in_client_ui,
-        "In-client skin selection setting loaded"
-    );
-    let reduce_motion = bullet_platform::preferences::load_reduce_motion();
-    info!(enabled = reduce_motion, "Reduced motion setting loaded");
-    let notifications = bullet_platform::preferences::NOTIFICATIONS.load();
-    info!(enabled = notifications, "Notifications setting loaded");
+    let ui_ms = lap(&mut phase);
+    boot::reports::log_settings();
 
     let update_notice = bullet_app::update_check::UpdateNotice::default();
     let live_game = bullet_app::live_game::LiveGame::default();
@@ -320,11 +322,6 @@ async fn run() -> Result<()> {
         );
     }
 
-    let auto_accept = bullet_platform::preferences::AUTO_ACCEPT.load();
-    info!(
-        enabled = auto_accept,
-        "Automatic match accept setting loaded"
-    );
     let state_rx_accept = state_rx.clone();
     supervisor.spawn_essential("auto-accept", move |child_token| {
         bullet_app::auto_accept::run(state_rx_accept, child_token)
@@ -372,6 +369,10 @@ async fn run() -> Result<()> {
         trigger.run(t).await;
     });
 
+    info!(
+        total_ms = started.elapsed().as_millis(),
+        paths_ms, star_gate_ms, library_ms, ui_ms, "Bullet ready"
+    );
     tokio::select! {
         _ = tokio::signal::ctrl_c() => { info!("Received shutdown signal (Ctrl+C)"); }
         _ = shutdown_token.cancelled() => { info!("Shutdown token triggered"); }

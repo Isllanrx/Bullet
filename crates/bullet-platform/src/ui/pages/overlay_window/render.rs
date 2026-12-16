@@ -115,6 +115,11 @@ impl Overlay {
                 first_skin, "Skin tiles could not be decoded; their cards show no image"
             );
         }
+        debug!(
+            skins = catalog.skins.len(),
+            tiles = tiles.len(),
+            "Overlay catalog set"
+        );
         self.tiles = tiles;
         self.mods = catalog.mods.clone();
         self.catalog = catalog;

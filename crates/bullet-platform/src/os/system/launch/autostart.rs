@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use tracing::debug;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, WIN32_ERROR};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
@@ -35,14 +36,26 @@ pub fn enable() -> Result<(), PlatformError> {
         )
     };
     win32_result(status)
+        .inspect_err(|_| debug!(action = "enable", status = status.0, "Run key write failed"))?;
+    debug!(command, "Start with Windows enabled");
+    Ok(())
 }
 
 pub fn disable() -> Result<(), PlatformError> {
     let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_SUBKEY, VALUE_NAME) };
     if status == ERROR_FILE_NOT_FOUND {
+        debug!(present = false, "Start with Windows disabled");
         return Ok(());
     }
-    win32_result(status)
+    win32_result(status).inspect_err(|_| {
+        debug!(
+            action = "disable",
+            status = status.0,
+            "Run key delete failed"
+        )
+    })?;
+    debug!(present = true, "Start with Windows disabled");
+    Ok(())
 }
 
 pub fn toggle() -> Result<bool, PlatformError> {

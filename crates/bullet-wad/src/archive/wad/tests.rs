@@ -372,3 +372,18 @@ fn test_read_prefix_decodes_only_the_head_of_every_compression() {
     assert_eq!(file.read_prefix(0x9, 4).expect("absent"), None);
     let _ = std::fs::remove_file(&path); // ignore-ok: cleanup temporary fixture file
 }
+
+#[test]
+fn test_every_table_of_contents_read_from_disk_is_counted() {
+    let wad = build_synthetic_wad(&[(0xA1, CompressionType::Raw, b"one", 3)]);
+    let path = std::env::temp_dir().join(format!("bullet_toc_count_{}.wad", std::process::id()));
+    std::fs::write(&path, &wad).expect("write wad");
+    let (reads, bytes) = (toc_reads(), toc_bytes());
+
+    WadFile::open_toc_only(&path).expect("open");
+    WadFile::open_toc_only(&path).expect("open again");
+
+    assert!(toc_reads() >= reads + 2);
+    assert!(toc_bytes() >= bytes + 2 * (WAD_HEADER_SIZE + WAD_ENTRY_SIZE) as u64);
+    let _ = std::fs::remove_file(&path); // ignore-ok: cleanup temporary fixture file
+}

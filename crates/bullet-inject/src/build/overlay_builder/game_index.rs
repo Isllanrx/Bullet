@@ -19,7 +19,19 @@ pub fn persist_game_index_in(dir: &Path) {
 
 static PREWARM_RUNNING: AtomicBool = AtomicBool::new(false);
 
+static POISON_WARNED: AtomicBool = AtomicBool::new(false);
+
+fn lock_cache() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, CachedIndex>> {
+    GAME_INDEX_CACHE.lock().unwrap_or_else(|poisoned| {
+        if !POISON_WARNED.swap(true, Ordering::Relaxed) {
+            warn!("Game WAD index cache lock was poisoned by a panic; its contents are reused");
+        }
+        poisoned.into_inner()
+    })
+}
+
 pub fn get_or_index_game(game_dir: &Path) -> Result<Arc<GameIndexMap>, InjectError> {
+    let started = Instant::now();
     let mut files = Vec::new();
     let unlisted = collect_game_wads(&game_dir.join("DATA").join("FINAL"), &mut files);
     if let Some(first) = unlisted.first() {
@@ -37,21 +49,37 @@ pub fn get_or_index_game(game_dir: &Path) -> Result<Arc<GameIndexMap>, InjectErr
         .unwrap_or_else(|_| game_dir.to_path_buf());
 
     {
-        let cache = GAME_INDEX_CACHE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cache = lock_cache();
         if let Some(cached) = cache.get(&key) {
             if cached.fingerprint == fingerprint {
                 return Ok(Arc::clone(&cached.index));
             }
-            info!(game = %game_dir.display(), "Game WAD files changed since they were indexed; indexing again");
+            debug!(game = %game_dir.display(), "Game WAD files changed since they were indexed");
         }
     }
     let saved = INDEX_CACHE_FILE.get();
-    let index = match saved.and_then(|file| load_index(file, fingerprint, game_dir)) {
-        Some(index) => Arc::new(index),
-        None => {
+    let loaded = saved.map_or(Err("index_not_persisted"), |file| {
+        load_index_or_reason(file, fingerprint, game_dir)
+    });
+    let index = match loaded {
+        Ok(index) => {
+            debug!(
+                wads = index.len(),
+                elapsed_ms = ms(started),
+                "Game WAD index loaded from disk"
+            );
+            Arc::new(index)
+        }
+        Err(reason) => {
+            let file_count = files.len();
             let (index, unreadable) = index_game(game_dir, files)?;
+            info!(
+                reason,
+                files = file_count,
+                wads = index.len(),
+                elapsed_ms = ms(started),
+                "Game WADs indexed"
+            );
             if unreadable > 0 || !unlisted.is_empty() {
                 return Ok(Arc::new(index));
             }
@@ -61,9 +89,7 @@ pub fn get_or_index_game(game_dir: &Path) -> Result<Arc<GameIndexMap>, InjectErr
             Arc::new(index)
         }
     };
-    let mut cache = GAME_INDEX_CACHE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut cache = lock_cache();
     cache.insert(
         key,
         CachedIndex {
@@ -95,7 +121,12 @@ pub(super) fn files_fingerprint(game_dir: &Path, files: &[PathBuf]) -> u64 {
     hasher.digest()
 }
 
+fn ms(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 pub(super) fn store_index(file: &Path, fingerprint: u64, index: &GameIndexMap) {
+    let started = Instant::now();
     let mut out = INDEX_CACHE_MAGIC.to_vec();
     out.extend_from_slice(&fingerprint.to_le_bytes());
     out.extend_from_slice(&(index.len() as u64).to_le_bytes());
@@ -112,21 +143,41 @@ pub(super) fn store_index(file: &Path, fingerprint: u64, index: &GameIndexMap) {
     }
     match bullet_platform::fs::atomic_write(file, &out, false) {
         Ok(()) => {
-            debug!(file = %file.display(), bytes = out.len(), "Game WAD index saved for the next start")
+            debug!(file = %file.display(), bytes = out.len(), elapsed_ms = ms(started), "Game WAD index saved for the next start")
         }
         Err(e) => {
-            warn!(file = %file.display(), error = %e, "Game WAD index not saved; the next start indexes again")
+            warn!(file = %file.display(), error = %e, elapsed_ms = ms(started), "Game WAD index not saved; the next start indexes again")
         }
     }
 }
 
+#[cfg(test)]
 pub(super) fn load_index(file: &Path, fingerprint: u64, game_dir: &Path) -> Option<GameIndexMap> {
-    let bytes = std::fs::read(file).ok()?;
-    let index = parse_index(&bytes, fingerprint, game_dir);
-    if index.is_none() {
-        debug!(file = %file.display(), "Saved game WAD index is stale or unreadable; indexing again");
-    }
-    index
+    load_index_or_reason(file, fingerprint, game_dir).ok()
+}
+
+fn load_index_or_reason(
+    file: &Path,
+    fingerprint: u64,
+    game_dir: &Path,
+) -> Result<GameIndexMap, &'static str> {
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("no_saved_index"),
+        Err(e) => {
+            debug!(file = %file.display(), error = %e, "Saved game WAD index unreadable");
+            return Err("saved_index_unreadable");
+        }
+    };
+    parse_index(&bytes, fingerprint, game_dir).ok_or_else(|| {
+        let same_format = bytes.get(..8) == Some(INDEX_CACHE_MAGIC.as_slice());
+        let same_game = bytes.get(8..16) == Some(fingerprint.to_le_bytes().as_slice());
+        if same_format && !same_game {
+            "game_wads_changed"
+        } else {
+            "saved_index_corrupt"
+        }
+    })
 }
 
 struct IndexReader<'a> {
@@ -269,13 +320,11 @@ pub(super) fn index_game(
         };
         let wad = match WadFile::open_toc_only(&path) {
             Ok(wad) if wad.minor() == 4 => wad,
-            Ok(wad) => {
-                debug!(path = %path.display(), minor = wad.minor(), "Game WAD is not version 3.4; left out");
+            Ok(_) => {
                 skipped += 1;
                 continue;
             }
             Err(e) => {
-                debug!(path = %path.display(), error = %e, "Game WAD unreadable; left out");
                 unreadable += 1;
                 first_error.get_or_insert_with(|| format!("{}: {e}", path.display()));
                 continue;

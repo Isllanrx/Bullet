@@ -73,31 +73,41 @@ pub fn companion_cache_is_current(game_dir: &Path, cache_dir: &Path, alias: &str
 pub fn prewarm_companions(game_dir: &Path, cache_dir: &Path, gate: impl Fn() -> PrewarmGate) {
     let started = std::time::Instant::now();
     let aliases = champion_aliases(game_dir);
-    let mut indexed = 0usize;
+    let (mut cache_hits, mut rebuilt, mut failed, mut stopped) = (0usize, 0usize, 0usize, false);
     'champions: for alias in &aliases {
         loop {
             match gate() {
                 PrewarmGate::Go => break,
                 PrewarmGate::Wait => std::thread::sleep(PREWARM_WAIT),
-                PrewarmGate::Stop => break 'champions,
+                PrewarmGate::Stop => {
+                    stopped = true;
+                    break 'champions;
+                }
             }
         }
         if companion_cache_is_current(game_dir, cache_dir, alias) {
-            indexed += 1;
+            cache_hits += 1;
             continue;
         }
         match StandardChampion::open(game_dir, alias) {
             Ok(champion) => {
                 champion.with_cache_dir(cache_dir).scanned_names(true);
-                indexed += 1;
+                rebuilt += 1;
             }
-            Err(e) => debug!(alias, error = %e, "Champion not indexed ahead of time"),
+            Err(e) => {
+                failed += 1;
+                debug!(alias, error = %e, "Champion not indexed ahead of time");
+            }
         }
     }
     info!(
         champions = aliases.len(),
-        indexed,
-        elapsed_s = started.elapsed().as_secs(),
+        indexed = cache_hits + rebuilt,
+        cache_hits,
+        rebuilt,
+        failed,
+        stopped,
+        elapsed_ms = super::reuse::ms_since(started),
         "Companion characters indexed ahead of champion select"
     );
 }

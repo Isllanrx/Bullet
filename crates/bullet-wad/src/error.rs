@@ -18,9 +18,12 @@ pub enum WadError {
     #[error("decompression failed: {0}")]
     Decompression(#[from] std::io::Error),
 
-    #[error("entry {path_hash:#018x} decoded to {actual} bytes, TOC declares {declared}")]
+    #[error(
+        "entry {path_hash:#018x} at offset {offset} decoded to {actual} bytes, TOC declares {declared}"
+    )]
     SizeMismatch {
         path_hash: u64,
+        offset: usize,
         declared: usize,
         actual: usize,
     },

@@ -1,4 +1,5 @@
 use super::*;
+use bullet_wad::error::WadError;
 
 type RepairedProp = (Vec<u8>, Vec<Relink>);
 
@@ -10,6 +11,7 @@ pub struct Repairer<'a> {
     game_formats: HashMap<String, Option<BTreeSet<AssetFormat>>>,
     unread: usize,
     first_unread: Option<String>,
+    not_relinked: BTreeMap<&'static str, usize>,
 }
 
 impl<'a> Repairer<'a> {
@@ -23,12 +25,18 @@ impl<'a> Repairer<'a> {
             game_formats: HashMap::new(),
             unread: 0,
             first_unread: None,
+            not_relinked: BTreeMap::new(),
         }
     }
 
     fn unread(&mut self, what: String) {
         self.unread += 1;
         self.first_unread.get_or_insert(what);
+    }
+
+    fn skip_relink(&mut self, reason: &'static str) -> Result<Option<RepairedProp>, WadError> {
+        *self.not_relinked.entry(reason).or_default() += 1;
+        Ok(None)
     }
 
     fn report_unread(&mut self, wad: &Path, before: usize) {
@@ -169,20 +177,16 @@ impl<'a> Repairer<'a> {
         &mut self,
         bytes: &[u8],
         own: &HashSet<u64>,
-    ) -> Result<Option<RepairedProp>, bullet_wad::error::WadError> {
+    ) -> Result<Option<RepairedProp>, WadError> {
         if !bytes.starts_with(b"PROP") {
             return Ok(None);
         }
         let mut prop = match parse_prop_file(bytes) {
             Ok(prop) => prop,
-            Err(e) => {
-                debug!(error = %e, "Mod bin not relinked: it does not parse");
-                return Ok(None);
-            }
+            Err(_) => return self.skip_relink("unparsable"),
         };
         if !serialize_prop_file(&prop).is_ok_and(|again| again == bytes) {
-            debug!("Mod bin not relinked: it does not round-trip byte for byte");
-            return Ok(None);
+            return self.skip_relink("no_round_trip");
         }
         let game_hashes = self.game_hashes;
         let in_game = |path: &str| game_hashes.contains(&wad_path_hash(path));
@@ -203,8 +207,7 @@ impl<'a> Repairer<'a> {
                 continue;
             }
             let Some(old) = shared_bin(link) else {
-                debug!(link = %link, "Mod bin not relinked: the missing link is not a shared skin bin");
-                return Ok(None);
+                return self.skip_relink("link_not_shared_bin");
             };
             if !self.pools.contains_key(&old.folder) {
                 let pool = self.game_shared_bins(&old.folder);
@@ -215,8 +218,7 @@ impl<'a> Repairer<'a> {
                 .get(&old.folder)
                 .and_then(|pool| successor(&old, &known, pool))
             else {
-                debug!(link = %link, "Mod bin not relinked: the game has no single successor for this link");
-                return Ok(None);
+                return self.skip_relink("no_single_successor");
             };
             found.push((at, new.clone()));
         }
@@ -230,8 +232,7 @@ impl<'a> Repairer<'a> {
                     .any(|(other, link)| other != *at && link.eq_ignore_ascii_case(new))
         });
         if clashes {
-            debug!("Mod bin not relinked: two links would point at the same file");
-            return Ok(None);
+            return self.skip_relink("link_clash");
         }
 
         let mut relinks = Vec::new();
@@ -263,16 +264,27 @@ impl<'a> Repairer<'a> {
     }
 
     pub fn repair(&mut self, wad: &Path, mod_hashes: &HashSet<u64>) -> Result<Repair, InjectError> {
+        let started = std::time::Instant::now();
         let before = self.unread;
+        self.not_relinked.clear();
         let repaired = self.repair_wad(wad, mod_hashes);
         self.report_unread(wad, before);
+        if let Ok(done) = &repaired {
+            debug!(
+                wad = %wad.display(),
+                files = done.files.len(),
+                relinks = done.relinks.len(),
+                not_relinked = ?self.not_relinked,
+                elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "Mod bins checked for relinking"
+            );
+        }
         repaired
     }
 
     fn repair_wad(&mut self, wad: &Path, mod_hashes: &HashSet<u64>) -> Result<Repair, InjectError> {
-        let overlay = |e: bullet_wad::error::WadError| {
-            InjectError::Overlay(format!("repair of '{}': {e}", wad.display()))
-        };
+        let overlay =
+            |e: WadError| InjectError::Overlay(format!("repair of '{}': {e}", wad.display()));
         let mut repair = Repair::default();
 
         if wad.is_dir() {

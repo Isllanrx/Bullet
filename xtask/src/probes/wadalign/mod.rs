@@ -146,7 +146,24 @@ pub(super) fn decoded_bin(entry: &OverlayEntry) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn run_wadalign_probe(args: &[String]) {
-    let (game_dir, _, specs) = parse_root(args);
+    let (game_dir, _, rest) = parse_root(args);
+    let mut repeat = 1usize;
+    let mut warm = false;
+    let mut specs = Vec::new();
+    let mut iter = rest.into_iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--warm" {
+            warm = true;
+        } else if arg == "--repeat" {
+            repeat = iter.next().and_then(|n| n.parse().ok()).unwrap_or(1).max(1);
+        } else if arg == "--cache" {
+            if let Some(dir) = iter.next() {
+                bullet_wad::align::set_large_chunk_cache_dir(Path::new(&dir));
+            }
+        } else {
+            specs.push(arg);
+        }
+    }
     let specs = if specs.is_empty() {
         vec![
             "Viego:43".to_owned(),
@@ -247,8 +264,24 @@ pub(crate) fn run_wadalign_probe(args: &[String]) {
             });
         }
 
+        if warm {
+            let started = Instant::now();
+            let warmed = bullet_inject::provider::on_disk::warm::warm_blocking(
+                &game_dir,
+                &staging,
+                &active_mods,
+                &cancel,
+            );
+            println!("  [warm] {}ms {warmed:?}", started.elapsed().as_millis());
+        }
+        for round in 1..repeat {
+            let (_, timing) = timed_build(&game_dir, &inputs, &cancel);
+            println!("  [round {round}] {timing}");
+        }
         let t2 = Instant::now();
-        match build_patch_with_stats(&game_dir, &inputs, &cancel) {
+        let (built, timing) = timed_build(&game_dir, &inputs, &cancel);
+        println!("  [round {repeat}] {timing}");
+        match built {
             Ok((patch, stats)) => {
                 let build_ms = t2.elapsed().as_millis();
                 let integrity_errors = integrity::verify_patch_bit_for_bit(&game_dir, &patch);
@@ -279,6 +312,10 @@ pub(crate) fn run_wadalign_probe(args: &[String]) {
                 if !stats.unplaced.is_empty() {
                     println!("  UNPLACED: {:?}", stats.unplaced);
                 }
+                println!(
+                    "  BANKS off_map={:?} shared_ids={:?}",
+                    stats.bank_risks.off_map, stats.bank_risks.shared_ids
+                );
                 if !integrity_errors.is_empty() {
                     println!("  INTEGRITY_ERRORS: {:?}", integrity_errors);
                     failures += 1;
@@ -304,4 +341,40 @@ pub(crate) fn run_wadalign_probe(args: &[String]) {
     if failures > 0 {
         std::process::exit(1);
     }
+}
+
+fn timed_build(
+    game_dir: &Path,
+    inputs: &[WadAlignInput],
+    cancel: &AtomicBool,
+) -> (
+    Result<
+        (
+            bullet_inject::wadalign::WadAlignPatch,
+            bullet_inject::wadalign::PatchStats,
+        ),
+        bullet_inject::error::InjectError,
+    >,
+    String,
+) {
+    let started = Instant::now();
+    bullet_inject::wadalign::stats::begin();
+    let built = build_patch_with_stats(game_dir, inputs, cancel);
+    let s = bullet_inject::wadalign::stats::finish();
+    let own_ms = s.step_ms(bullet_inject::wadalign::stats::Step::Own);
+    let timing = format!(
+        "total={}ms own={own_ms}ms compress={}ms solve={}ms verify={}ms zstd={} ldm={} mem_hits={} disk_hits={} misses={} warm_hits={} top_own=[{}]",
+        started.elapsed().as_millis(),
+        s.align.compress.as_millis(),
+        s.align.solve.as_millis(),
+        s.align.verify.as_millis(),
+        s.align.zstd_attempts,
+        s.align.ldm_attempts,
+        s.align.mem_hits,
+        s.align.disk_hits,
+        s.align.misses,
+        s.align.warm_hits,
+        s.top_own_line()
+    );
+    (built, timing)
 }

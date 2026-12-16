@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
-use tracing::{debug, error, info, warn};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use tracing::{error, info, trace, warn};
 use xxhash_rust::xxh3::xxh3_64;
 
 fn resolve(game_dir: &Path, wad_path: &Path) -> PathBuf {
@@ -107,12 +107,22 @@ fn slot_still_patched(
     Ok(xxh3_64(&current) == checksum)
 }
 
+pub(in crate::build::wadalign) static HOLD_READ_WARNED: AtomicBool = AtomicBool::new(false);
+
 pub(super) fn slot_holds_patch(file: &mut std::fs::File, offset: u64, len: usize) -> bool {
-    if file.seek(SeekFrom::Start(offset)).is_err() {
-        return false;
-    }
     let mut current = vec![0u8; len];
-    file.read_exact(&mut current).is_ok() && holds_patch(&current)
+    let read = file
+        .seek(SeekFrom::Start(offset))
+        .and_then(|_| file.read_exact(&mut current));
+    match read {
+        Ok(()) => holds_patch(&current),
+        Err(e) => {
+            if !HOLD_READ_WARNED.swap(true, Ordering::Relaxed) {
+                warn!(offset, len, error = %e, "Slot not readable while checking for a Bullet patch; it counts as unpatched, later failures in this plan are not logged");
+            }
+            false
+        }
+    }
 }
 
 pub(super) fn original_times(file: &std::fs::File) -> Option<std::fs::FileTimes> {
@@ -165,7 +175,7 @@ pub fn apply(game_dir: &Path, patch: &WadAlignPatch) -> Result<usize, InjectErro
             file.write_all(&sp.chunk).map_err(io)?;
             written += 1;
             wad_bytes += sp.chunk.len() as u64;
-            debug!(wad = %full.display(), offset = sp.data_offset, len = sp.chunk.len(), "Slot bytes written in place");
+            trace!(wad = %full.display(), offset = sp.data_offset, len = sp.chunk.len(), "Slot bytes written in place");
         }
         file.flush().map_err(io)?;
         restore_times(&file, stamp, &full);

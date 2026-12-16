@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use slint::ComponentHandle;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use super::runtime;
 use super::views::{PartyDialog, PartyInvite};
@@ -89,12 +89,15 @@ pub fn show_lobby_invite() -> Result<bool, PlatformError> {
             answer.give(false);
         }
     })?;
-    answer_rx.recv().map_err(|_| {
+    let accepted = answer_rx.recv().map_err(|_| {
         PlatformError::Window("the lobby party invite closed without an answer".into())
-    })
+    })?;
+    info!(accepted, "Lobby party invite answered");
+    Ok(accepted)
 }
 
 fn run_modal(content: PartyContent) -> Result<Option<String>, PlatformError> {
+    let dialog = if content.read_only { "created" } else { "join" };
     let (answer_tx, answer_rx) = mpsc::channel();
     runtime::run_on_ui(move || {
         let answer = Answer::new(answer_tx);
@@ -103,9 +106,15 @@ fn run_modal(content: PartyContent) -> Result<Option<String>, PlatformError> {
             answer.give(None);
         }
     })?;
-    answer_rx
+    let answer = answer_rx
         .recv()
-        .map_err(|_| PlatformError::Window("the party dialog closed without an answer".into()))
+        .map_err(|_| PlatformError::Window("the party dialog closed without an answer".into()))?;
+    info!(
+        dialog,
+        confirmed = answer.is_some(),
+        "Party dialog answered"
+    );
+    Ok(answer)
 }
 
 pub fn dismiss_lobby_invite() -> Result<(), PlatformError> {

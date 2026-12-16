@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use bullet_core::state::InjectionStatus;
-use tracing::info;
+use tracing::debug;
 
 use crate::error::InjectError;
 use crate::overlay_process::eol::inspect_standalone_dll;
@@ -75,7 +75,7 @@ impl InjectorProvider for BulletNativeProvider {
         mods: &[String],
         game_pid: u32,
     ) -> Result<InjectionOutcome, InjectError> {
-        info!(
+        debug!(
             provider = self.name(),
             game_pid, "Executing Bullet Native Provider"
         );
@@ -134,7 +134,7 @@ impl InjectorProvider for LtkStandaloneProvider {
         mods: &[String],
         game_pid: u32,
     ) -> Result<InjectionOutcome, InjectError> {
-        info!(
+        debug!(
             provider = self.name(),
             game_pid, "Executing LTK Standalone Provider"
         );
@@ -185,7 +185,7 @@ impl InjectorProvider for LtfProvider {
         mods: &[String],
         game_pid: u32,
     ) -> Result<InjectionOutcome, InjectError> {
-        info!(
+        debug!(
             provider = self.name(),
             game_pid, "Executing LTF Bridge Provider"
         );

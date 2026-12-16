@@ -1,4 +1,4 @@
-use tracing::debug;
+use tracing::{debug, info, warn};
 use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
     CreateEventW, EVENT_MODIFY_STATE, OpenEventW, SetEvent, WaitForSingleObject,
@@ -61,7 +61,11 @@ pub fn request_activation(name: &str) -> Result<bool, PlatformError> {
         let _ = CloseHandle(handle); // ignore-ok: the handle is dropped either way
     }
 
-    signaled?;
+    if let Err(e) = signaled {
+        warn!(error = %e, "Could not signal the running instance to come forward");
+        return Err(e.into());
+    }
+    info!("Running instance signalled to come forward");
     Ok(true)
 }
 

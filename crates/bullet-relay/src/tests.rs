@@ -65,12 +65,12 @@ fn test_valid_room_key() {
 fn test_extract_room_key() {
     let req = "GET /room?key=0123456789abcdef0123456789abcdef HTTP/1.1\r\nHost: localhost\r\n";
     assert_eq!(
-        RelayServer::extract_room_key(req),
+        extract_room_key(req),
         Some("0123456789abcdef0123456789abcdef".to_string())
     );
 
     let bad_req = "GET /room?key=badkey HTTP/1.1\r\n";
-    assert_eq!(RelayServer::extract_room_key(bad_req), None);
+    assert_eq!(extract_room_key(bad_req), None);
 }
 
 #[test]
@@ -166,4 +166,19 @@ fn test_per_ip_connection_limit_is_enforced_and_released() {
     drop(p1);
     let _p3 = limiter.try_acquire(ip).expect("third after release");
     drop(p2);
+}
+
+#[test]
+fn throttle_admits_one_warning_per_window_and_counts_the_rest() {
+    let throttle = limits::Throttle::new();
+    assert_eq!(throttle.admit_at(1_000, 1), Some(1));
+    assert_eq!(throttle.admit_at(1_010, 1), None);
+    assert_eq!(throttle.admit_at(1_020, 3), None);
+    assert_eq!(throttle.admit_at(1_060, 1), Some(5));
+    assert_eq!(throttle.admit_at(1_061, 1), None);
+}
+
+#[test]
+fn room_prefix_never_exposes_more_than_eight_characters() {
+    assert_eq!(room_prefix("0123456789abcdef0123456789abcdef"), "01234567");
 }

@@ -1,61 +1,24 @@
+mod cache;
+mod fit;
+mod stats;
+#[cfg(test)]
+mod tests;
+
+pub use cache::{rearm_cache_warnings, set_large_chunk_cache_dir};
+pub use stats::{AlignStats, peek_align_stats, take_align_stats};
+
 use super::constructions::{SolveError, prefix_budget, solve_xxh3_64_suffix};
 use crate::wad::{CompressionType, WadFile};
+use cache::Hit;
 use std::collections::HashMap;
-use std::io::Write;
-use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 use xxhash_rust::xxh3::xxh3_64;
 
 pub const SKIP_MAGIC: u32 = 0x184D_2A50;
 pub const SKIPPABLE_HEADER: usize = 8;
 
-const ZSTD_LEVELS: [i32; 6] = [3, 6, 9, 14, 19, 22];
-const ZSTD_LEVELS_LARGE: [i32; 2] = [3, 9];
-const ZSTD_LDM_FALLBACKS: [(i32, u32); 4] = [(17, 25), (19, 23), (19, 25), (22, 23)];
-const LARGE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
-const HEAVY_SKIN_PAYLOAD_BYTES: usize = 512 * 1024;
-const HIGH_RATIO_LDM_FACTOR: usize = 6;
-const MAX_LARGE_CACHE: usize = 16;
 const RAW_HEADROOM: usize = 2048;
 const MIN_SLOT_CSZ: usize = 241;
-
-type LargeCacheKey = (usize, usize, u64, u64);
-type LargeCacheEntry = (LargeCacheKey, Vec<u8>);
-
-static LARGE_CHUNK_CACHE: OnceLock<Mutex<Vec<LargeCacheEntry>>> = OnceLock::new();
-static LARGE_CACHE_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
-
-pub fn set_large_chunk_cache_dir(dir: &std::path::Path) {
-    let path = dir.join("wad_chunks_v1");
-    let _ = std::fs::create_dir_all(&path); // ignore-ok: disk chunk cache is optional
-    let _ = LARGE_CACHE_DIR.set(path); // ignore-ok: first caller sets process-wide cache dir
-}
-
-fn disk_cache_path(key: LargeCacheKey) -> Option<std::path::PathBuf> {
-    let dir = LARGE_CACHE_DIR.get()?;
-    Some(dir.join(format!(
-        "{}_{}_{:016x}_{:016x}.zst",
-        key.0, key.1, key.2, key.3
-    )))
-}
-
-fn load_disk_cached(key: LargeCacheKey, csz: usize, checksum: u64) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(disk_cache_path(key)?).ok()?;
-    (bytes.len() == csz && xxh3_64(&bytes) == checksum).then_some(bytes)
-}
-
-fn save_disk_cached(key: LargeCacheKey, bytes: &[u8]) {
-    let Some(path) = disk_cache_path(key) else {
-        return;
-    };
-    let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, &path); // ignore-ok: best-effort atomic chunk cache write
-    }
-}
-
-fn large_cache() -> &'static Mutex<Vec<LargeCacheEntry>> {
-    LARGE_CHUNK_CACHE.get_or_init(|| Mutex::new(Vec::new()))
-}
 
 #[derive(Debug)]
 pub enum AlignError {
@@ -128,36 +91,6 @@ impl std::fmt::Display for AlignError {
 
 impl std::error::Error for AlignError {}
 
-fn compress_mt(payload: &[u8], level: i32) -> Result<Vec<u8>, AlignError> {
-    let mut encoder = zstd::stream::Encoder::new(Vec::new(), level).map_err(AlignError::Zstd)?;
-    let workers = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(1, 16) as u32)
-        .unwrap_or(4);
-    let _ = encoder.multithread(workers); // ignore-ok: single-threaded zstd fallback if multithread unavailable
-    encoder
-        .set_pledged_src_size(Some(payload.len() as u64))
-        .map_err(AlignError::Zstd)?;
-    encoder.write_all(payload).map_err(AlignError::Zstd)?;
-    encoder.finish().map_err(AlignError::Zstd)
-}
-
-fn compress_ldm(payload: &[u8], level: i32, window_log: u32) -> Result<Vec<u8>, AlignError> {
-    let mut encoder = zstd::stream::Encoder::new(Vec::new(), level).map_err(AlignError::Zstd)?;
-    let workers = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(1, 16) as u32)
-        .unwrap_or(4);
-    let _ = encoder.multithread(workers); // ignore-ok: single-threaded zstd fallback if multithread unavailable
-    encoder
-        .set_pledged_src_size(Some(payload.len() as u64))
-        .map_err(AlignError::Zstd)?;
-    encoder
-        .long_distance_matching(true)
-        .map_err(AlignError::Zstd)?;
-    encoder.window_log(window_log).map_err(AlignError::Zstd)?;
-    encoder.write_all(payload).map_err(AlignError::Zstd)?;
-    encoder.finish().map_err(AlignError::Zstd)
-}
-
 #[must_use = "the aligned chunk must be written into the slot"]
 pub fn align_zstd_chunk(
     payload: &[u8],
@@ -165,102 +98,48 @@ pub fn align_zstd_chunk(
     usz: usize,
     checksum: u64,
 ) -> Result<Vec<u8>, AlignError> {
+    stats::record(|s| s.calls += 1);
     if payload.len() > usz {
         return Err(AlignError::UncompressedTooLarge {
             payload: payload.len(),
             usz,
         });
     }
-    let is_large = payload.len() > LARGE_PAYLOAD_BYTES;
-    let large_key = is_large.then(|| (csz, usz, checksum, xxh3_64(payload)));
-    if let Some(key) = large_key {
-        if let Ok(guard) = large_cache().lock()
-            && let Some((_, cached)) = guard.iter().find(|(k, _)| *k == key)
-        {
-            return Ok(cached.clone());
-        }
-        if let Some(disk_hit) = load_disk_cached(key, csz, checksum) {
-            if let Ok(mut guard) = large_cache().lock() {
-                if guard.len() >= MAX_LARGE_CACHE {
-                    guard.remove(0);
-                }
-                guard.push((key, disk_hit.clone()));
-            }
-            return Ok(disk_hit);
-        }
+    let name = cache::chunk_name(csz, usz, checksum, xxh3_64(payload));
+    let accept = |bytes: &[u8]| bytes.len() == csz && verify(bytes, checksum, payload).is_ok();
+    if let Some((hit, kind)) = cache::chunks().get(&name, csz, accept) {
+        stats::record(|s| match kind {
+            Hit::Memory => s.mem_hits += 1,
+            Hit::Disk => s.disk_hits += 1,
+        });
+        return Ok(hit);
     }
-    let budget = prefix_budget(csz);
-    let mut frame = None;
-    let mut smallest = usize::MAX;
-    let levels: &[i32] = if is_large {
-        &ZSTD_LEVELS_LARGE
-    } else {
-        &ZSTD_LEVELS
-    };
-    let skip_to_ldm = is_large && payload.len() >= budget.saturating_mul(HIGH_RATIO_LDM_FACTOR);
-    let mut skip_mid_levels = false;
-    if !skip_to_ldm {
-        for (idx, &level) in levels.iter().enumerate() {
-            if skip_mid_levels && level < 14 {
-                continue;
-            }
-            let candidate = if is_large {
-                compress_mt(payload, level)?
-            } else {
-                zstd::bulk::compress(payload, level).map_err(AlignError::Zstd)?
-            };
-            smallest = smallest.min(candidate.len());
-            if candidate.len() + SKIPPABLE_HEADER <= budget {
-                frame = Some(candidate);
-                break;
-            }
-            if is_large && idx == 0 && candidate.len() > budget.saturating_add(budget / 6) {
-                break;
-            }
-            if !is_large
-                && idx == 0
-                && payload.len() >= HEAVY_SKIN_PAYLOAD_BYTES
-                && candidate.len() > budget.saturating_add(budget / 10)
-            {
-                skip_mid_levels = true;
-            }
-        }
-    }
-    if frame.is_none() && is_large {
-        for &(level, window_log) in &ZSTD_LDM_FALLBACKS {
-            let candidate = compress_ldm(payload, level, window_log)?;
-            smallest = smallest.min(candidate.len());
-            if candidate.len() + SKIPPABLE_HEADER <= budget {
-                frame = Some(candidate);
-                break;
-            }
-        }
-    }
-    let frame = frame.ok_or(AlignError::PayloadTooLarge {
-        compressed: smallest + SKIPPABLE_HEADER,
-        budget,
-        csz,
-    })?;
-
-    let mut prefix = frame;
-    let skip_len = csz - prefix.len() - 8;
+    stats::record(|s| s.misses += 1);
+    let mut prefix = fit::fit_frame(payload, csz, usz, checksum)?;
+    let skip_len = csz - prefix.len() - SKIPPABLE_HEADER;
     prefix.extend_from_slice(&SKIP_MAGIC.to_le_bytes());
     prefix.extend_from_slice(&(skip_len as u32).to_le_bytes());
     let filler = vec![0u8; csz - prefix.len()];
 
-    let aligned =
-        solve_xxh3_64_suffix(&prefix, csz, checksum, &filler).map_err(AlignError::Solve)?;
-    verify(&aligned, checksum, payload)?;
-    if let Some(key) = large_key {
-        save_disk_cached(key, &aligned);
-        if let Ok(mut guard) = large_cache().lock() {
-            if guard.len() >= MAX_LARGE_CACHE {
-                guard.remove(0);
-            }
-            guard.push((key, aligned.clone()));
-        }
-    }
+    let aligned = solve_timed(&prefix, csz, checksum, &filler)?;
+    let started = Instant::now();
+    let verified = verify(&aligned, checksum, payload);
+    stats::record(|s| s.verify += started.elapsed());
+    verified?;
+    cache::chunks().put(&name, &aligned);
     Ok(aligned)
+}
+
+fn solve_timed(
+    prefix: &[u8],
+    csz: usize,
+    checksum: u64,
+    filler: &[u8],
+) -> Result<Vec<u8>, AlignError> {
+    let started = Instant::now();
+    let solved = solve_xxh3_64_suffix(prefix, csz, checksum, filler).map_err(AlignError::Solve);
+    stats::record(|s| s.solve += started.elapsed());
+    solved
 }
 
 #[must_use = "the aligned chunk must be written into the slot"]
@@ -269,6 +148,7 @@ pub fn align_zstd_compressed(
     csz: usize,
     checksum: u64,
 ) -> Result<Vec<u8>, AlignError> {
+    stats::record(|s| s.calls += 1);
     let budget = prefix_budget(csz);
     if compressed.len() + SKIPPABLE_HEADER > budget {
         return Err(AlignError::PayloadTooLarge {
@@ -283,8 +163,7 @@ pub fn align_zstd_compressed(
     prefix.extend_from_slice(&(skip_len as u32).to_le_bytes());
     let filler = vec![0u8; csz - prefix.len()];
 
-    let aligned =
-        solve_xxh3_64_suffix(&prefix, csz, checksum, &filler).map_err(AlignError::Solve)?;
+    let aligned = solve_timed(&prefix, csz, checksum, &filler)?;
     let got = xxh3_64(&aligned);
     if got != checksum {
         return Err(AlignError::HashMismatch {
@@ -300,6 +179,7 @@ pub fn align_zstd_compressed(
 
 #[must_use = "the aligned chunk must be written into the slot"]
 pub fn align_raw_chunk(data: &[u8], csz: usize, checksum: u64) -> Result<Vec<u8>, AlignError> {
+    stats::record(|s| s.calls += 1);
     if data.len() + RAW_HEADROOM > csz {
         return Err(AlignError::RawTooLarge {
             data: data.len(),
@@ -307,7 +187,7 @@ pub fn align_raw_chunk(data: &[u8], csz: usize, checksum: u64) -> Result<Vec<u8>
         });
     }
     let filler = vec![0u8; csz - data.len()];
-    let aligned = solve_xxh3_64_suffix(data, csz, checksum, &filler).map_err(AlignError::Solve)?;
+    let aligned = solve_timed(data, csz, checksum, &filler)?;
     let got = xxh3_64(&aligned);
     if got != checksum {
         return Err(AlignError::HashMismatch {

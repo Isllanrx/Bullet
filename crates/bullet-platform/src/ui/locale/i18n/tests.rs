@@ -69,6 +69,7 @@ fn templates_are_filled_and_every_dictionary_keeps_its_placeholders() {
             (text.update_available_title, "version"),
             (text.update_offer_title, "version"),
             (text.update_offer_body, "version"),
+            (text.update_waiting_title, "version"),
             (text.panel_update_line, "version"),
             (text.panel_update_line, "current"),
             (text.overlay_no_results_sub, "term"),

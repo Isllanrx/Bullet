@@ -3,10 +3,11 @@ use crate::i18n::Language;
 use i_slint_backend_testing::ElementHandle;
 use slint::Model;
 
-const ACTIONS: [PanelAction; 27] = [
+const ACTIONS: [PanelAction; 28] = [
     PanelAction::ToggleInjection,
     PanelAction::ToggleRandomSkin,
     PanelAction::ToggleLightLoading,
+    PanelAction::ToggleFullLoading,
     PanelAction::ToggleInClientUi,
     PanelAction::ToggleAutoAccept,
     PanelAction::ToggleAutostart,
@@ -52,6 +53,8 @@ fn snapshot() -> PanelSnapshot {
         injection: true,
         random_skin: false,
         light_loading: true,
+        full_loading: false,
+        full_loading_ssd: false,
         in_client_ui: false,
         autostart: false,
         reduce_motion: false,
@@ -102,6 +105,25 @@ fn the_real_panel_shows_the_snapshot_and_a_toggle_sends_its_action() {
         .next()
         .expect("light loading toggle");
     assert_eq!(light.accessible_checked(), Some(true));
+    let full = ElementHandle::find_by_accessible_label(&window, text.menu_full_loading)
+        .next()
+        .expect("full loading toggle");
+    assert_eq!(full.accessible_checked(), Some(false));
+    assert_eq!(
+        full.accessible_description().as_deref(),
+        Some(text.panel_full_loading_hint)
+    );
+    let mut on_ssd = snapshot();
+    on_ssd.full_loading_ssd = true;
+    render(&window, &on_ssd);
+    let full = ElementHandle::find_by_accessible_label(&window, text.menu_full_loading)
+        .next()
+        .expect("full loading toggle on an SSD");
+    assert_eq!(
+        full.accessible_description().as_deref(),
+        Some(text.panel_full_loading_ssd)
+    );
+    render(&window, &snapshot());
     let random = ElementHandle::find_by_accessible_label(&window, text.menu_random_skin)
         .next()
         .expect("random skin toggle");
@@ -189,6 +211,7 @@ fn every_button_and_toggle_of_the_panel_sends_its_own_action() {
         (0, text.panel_open_project, PanelAction::OpenProject),
         (1, text.menu_random_skin, PanelAction::ToggleRandomSkin),
         (1, text.menu_light_loading, PanelAction::ToggleLightLoading),
+        (1, text.menu_full_loading, PanelAction::ToggleFullLoading),
         (1, text.menu_auto_accept, PanelAction::ToggleAutoAccept),
         (1, text.menu_autostart, PanelAction::ToggleAutostart),
         (1, text.menu_notifications, PanelAction::ToggleNotifications),

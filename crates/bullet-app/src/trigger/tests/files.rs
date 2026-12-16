@@ -321,3 +321,24 @@ fn test_at_injection_an_unreadable_wad_is_kept_and_a_wad_that_cannot_be_rewritte
     std::fs::set_permissions(&locked, permissions).expect("writable");
     let _ = std::fs::remove_dir_all(&root); // ignore-ok: cleanup
 }
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn test_tools_become_ready_once_the_game_folder_is_discovered_after_startup() {
+    let root = std::env::temp_dir().join(format!("bullet_tools_late_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root); // ignore-ok: fixture may not exist yet
+    let mut paths = ResolvedPaths::discover_in(root.join("state"), root.join("data"));
+    paths.game_dir = PathBuf::new();
+    paths.tools_dir = root.join("no_tools");
+    paths.native_host_exe = paths.tools_dir.join(NATIVE_HOST_EXE);
+    paths.native_dll_path = paths.tools_dir.join(NATIVE_DLL_FILE);
+    let game = root.join("Game");
+    std::fs::create_dir_all(game.join("DATA").join("FINAL")).expect("game folder");
+    assert!(!tools_ready_with(&paths, || None));
+    assert!(tools_ready_with(&paths, || Some(game.clone())));
+    paths.game_dir = game.clone();
+    assert!(tools_ready_with(&paths, || {
+        panic!("a known game folder needs no discovery")
+    }));
+    let _ = std::fs::remove_dir_all(&root); // ignore-ok: fixture cleanup
+}

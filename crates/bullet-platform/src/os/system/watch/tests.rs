@@ -60,3 +60,11 @@ fn folder_watch_detects_creation_ready_wake_and_timeout() {
 
     let _ = std::fs::remove_dir_all(&dir); // ignore-ok: test cleanup
 }
+
+#[cfg(windows)]
+#[test]
+fn an_unwatchable_folder_warns_once() {
+    let folder = PathBuf::from(r"Z:\bullet_unwatchable_test_folder");
+    assert!(windows::first_failure(&folder));
+    assert!(!windows::first_failure(&folder));
+}

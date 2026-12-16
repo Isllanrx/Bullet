@@ -3,9 +3,64 @@ use super::super::place::{BorrowOutcome, host_overflow};
 use super::super::pool::CandidatePool;
 use super::repoint_mod_bins;
 use crate::build::wadalign::plan::ModEntry;
+use crate::build::wadalign::stats;
 use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::{is_prop, parse_prop_file};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
+
+pub(super) fn collect_bin_references(entries: &[ModEntry]) -> (HashSet<u64>, HashSet<String>) {
+    let mut hashes = HashSet::new();
+    let mut strings_lower = HashSet::new();
+    for entry in entries {
+        let Some(payload) = entry.payload() else {
+            continue;
+        };
+        if !is_prop(&payload) {
+            continue;
+        }
+        if let Ok(file) = parse_prop_file(&payload) {
+            for link in &file.links {
+                let lower = link.to_ascii_lowercase();
+                hashes.insert(wad_path_hash(&lower));
+                strings_lower.insert(lower);
+            }
+        }
+        if let Some((files, strings)) = stats::parsed(prop_file_references(&payload)) {
+            hashes.extend(files);
+            for raw in strings {
+                let lower = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+                hashes.insert(wad_path_hash(&lower));
+                strings_lower.insert(lower);
+            }
+        }
+    }
+    (hashes, strings_lower)
+}
+
+pub(super) fn entries_touch_tft(entries: &[ModEntry]) -> bool {
+    entries.iter().any(|entry| {
+        let lower_path = entry.path.to_ascii_lowercase();
+        if lower_path.contains("/pettft")
+            || lower_path.contains("/tft")
+            || lower_path.contains("map22")
+        {
+            return true;
+        }
+        entry
+            .game_wad
+            .as_deref()
+            .and_then(|w| w.file_name())
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| {
+                let lower = name.to_ascii_lowercase();
+                lower.starts_with("companions.")
+                    || lower.starts_with("tft")
+                    || lower.starts_with("map22.")
+                    || lower.starts_with("map21.")
+            })
+    })
+}
 
 fn references_any(entry: &ModEntry, targets: &HashSet<u64>) -> bool {
     let Some(payload) = entry.payload() else {
@@ -45,6 +100,7 @@ pub(super) fn host_staged(
     borrowable: &[usize],
     prop_flags: &[bool],
     paths: &HashMap<u64, String>,
+    cancel: &AtomicBool,
 ) -> (BorrowOutcome, HashSet<u64>) {
     let borrow_hashes: HashSet<u64> = borrowable
         .iter()
@@ -67,7 +123,7 @@ pub(super) fn host_staged(
 
     let mut picked1: Vec<&ModEntry> = stage1.iter().filter_map(|&i| entries.get(i)).collect();
     picked1.sort_by_key(|e| std::cmp::Reverse(e.uncompressed_size));
-    let mut hosted = host_overflow(pool, &picked1);
+    let mut hosted = host_overflow(pool, &picked1, cancel);
     let mut pre_covered = HashSet::new();
 
     if stage2.is_empty() {
@@ -93,7 +149,7 @@ pub(super) fn host_staged(
 
     let mut picked2: Vec<&ModEntry> = stage2.iter().filter_map(|&i| entries.get(i)).collect();
     picked2.sort_by_key(|e| std::cmp::Reverse(e.uncompressed_size));
-    let second = host_overflow(pool, &picked2);
+    let second = host_overflow(pool, &picked2, cancel);
     for (target_hash, parents) in stage2_covered {
         if parents.iter().any(|p| second.redirects.contains_key(p)) {
             pre_covered.insert(target_hash);
@@ -170,6 +226,7 @@ mod tests {
             &[0, 1],
             &[true, true],
             &HashMap::new(),
+            &AtomicBool::new(false),
         );
         assert!(pre_covered.contains(&wad_path_hash(anim)));
         let anim_donor = outcome.redirects[&wad_path_hash(anim)]

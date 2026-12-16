@@ -6,6 +6,7 @@ impl WadWriter {
         path: &Path,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<WriteOutcome, WadError> {
+        let started = std::time::Instant::now();
         let io = |p: &Path| {
             let p = p.display().to_string();
             move |source: std::io::Error| WadError::FileIo {
@@ -43,6 +44,19 @@ impl WadWriter {
                 source: e,
             }
         })?;
+        let reused_entries = self
+            .entries
+            .values()
+            .filter(|entry| matches!(entry.payload, Payload::File { .. }))
+            .count();
+        info!(
+            path = %path.display(),
+            entries = self.entries.len(),
+            reused_entries,
+            bytes = layout.total,
+            elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "WAD rewritten"
+        );
         Ok(WriteOutcome::Written {
             bytes: layout.total,
         })

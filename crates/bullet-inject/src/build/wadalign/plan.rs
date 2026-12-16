@@ -1,3 +1,5 @@
+pub use super::host_index::{is_map_wad_path, map_copy_slots};
+
 use super::host_index::{HostIndex, HostSlot};
 use crate::error::InjectError;
 use bullet_wad::align::{
@@ -10,9 +12,8 @@ use bullet_wad::{bgra_tex_as_dxt5, smaller_textures};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use tracing::debug;
-
-const MAP_MOUNTS: [&str; 4] = ["map11", "map12", "map30", "map453"];
+use std::sync::atomic::{AtomicBool, Ordering};
+use tracing::{debug, trace};
 
 #[derive(Debug, Clone)]
 pub struct ModEntry {
@@ -30,7 +31,7 @@ impl ModEntry {
         match self.compression {
             CompressionType::Raw => Some(self.data.clone()),
             CompressionType::Zstd | CompressionType::ZstdChunked => {
-                zstd::decode_all(&self.data[..]).ok()
+                super::stats::decode_payload(&self.data)
             }
             _ => None,
         }
@@ -70,12 +71,25 @@ fn read_slot_head(slot: &HostSlot) -> Option<[u8; 12]> {
     if slot.spec.kind != CompressionType::Zstd {
         return None;
     }
-    let mut file = std::fs::File::open(&slot.wad_path).ok()?;
-    file.seek(SeekFrom::Start(slot.data_offset)).ok()?;
-    let mut compressed = vec![0u8; slot.spec.csz];
-    file.read_exact(&mut compressed).ok()?;
-    let decoded = zstd::decode_all(&compressed[..]).ok()?;
+    super::stats::record(|s| s.slot_head_reads += 1);
+    let decoded = match read_slot_bytes(slot) {
+        Ok(decoded) => decoded,
+        Err(e) => {
+            if super::stats::failed(super::stats::Failure::SlotHead) {
+                debug!(wad = %slot.wad_path.display(), offset = slot.data_offset, error = %e, "Game slot head not readable; the texture keeps its own format");
+            }
+            return None;
+        }
+    };
     decoded.get(..12)?.try_into().ok()
+}
+
+fn read_slot_bytes(slot: &HostSlot) -> std::io::Result<Vec<u8>> {
+    let mut file = std::fs::File::open(&slot.wad_path)?;
+    file.seek(SeekFrom::Start(slot.data_offset))?;
+    let mut compressed = vec![0u8; slot.spec.csz];
+    file.read_exact(&mut compressed)?;
+    zstd::decode_all(&compressed[..])
 }
 
 fn try_dxt5_for_slot(slot: &HostSlot, payload: &[u8]) -> Option<Vec<u8>> {
@@ -164,37 +178,6 @@ pub fn align_payload_into(
         }
         other => Err(AlignError::UnsupportedKind(other as u8)),
     }
-}
-
-pub fn is_map_wad_path(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .map(bullet_wad::hash::mount_name)
-        .is_some_and(|mount| MAP_MOUNTS.contains(&mount.as_str()))
-}
-
-pub fn map_copy_slots<'a>(
-    hosts: &'a HostIndex,
-    hash: u64,
-    primary_wad: &Path,
-    used: &HashSet<(PathBuf, u64)>,
-) -> Vec<&'a HostSlot> {
-    let mut out = Vec::new();
-    for mount in MAP_MOUNTS {
-        let Some(slots) = hosts.get(mount) else {
-            continue;
-        };
-        for slot in slots {
-            if slot.path_hash == hash
-                && !slot.shared
-                && slot.wad_path != primary_wad
-                && !used.contains(&(slot.wad_path.clone(), slot.data_offset))
-            {
-                out.push(slot);
-            }
-        }
-    }
-    out
 }
 
 fn shared_all_alike(hosts: &HostIndex, entries: &[ModEntry]) -> HashSet<(PathBuf, u64)> {
@@ -306,7 +289,9 @@ fn place_own_slot_in(
         } else if used.contains(&key) {
             continue;
         }
-        if let Ok(chunk) = align_payload_into(slot, &payload, index, allow_downscale) {
+        if let Some(chunk) =
+            super::stats::aligned(align_payload_into(slot, &payload, index, allow_downscale))
+        {
             used.insert(key.clone());
             if slot.shared {
                 written_shared.insert(key);
@@ -319,9 +304,12 @@ fn place_own_slot_in(
             }];
             if is_bin {
                 for map_slot in map_copy_slots(hosts, entry.hash, &slot.wad_path, used) {
-                    if let Ok(map_chunk) =
-                        align_payload_into(map_slot, &payload, index, allow_downscale)
-                    {
+                    if let Some(map_chunk) = super::stats::aligned(align_payload_into(
+                        map_slot,
+                        &payload,
+                        index,
+                        allow_downscale,
+                    )) {
                         used.insert((map_slot.wad_path.clone(), map_slot.data_offset));
                         placed.push(Placement {
                             wad_path: map_slot.wad_path.clone(),
@@ -338,7 +326,11 @@ fn place_own_slot_in(
     None
 }
 
-pub fn compute(hosts: &HostIndex, entries: &[ModEntry]) -> Result<PlanOutcome, InjectError> {
+pub fn compute(
+    hosts: &HostIndex,
+    entries: &[ModEntry],
+    cancel: &AtomicBool,
+) -> Result<PlanOutcome, InjectError> {
     let mut by_hash: HashMap<u64, Vec<&HostSlot>> = HashMap::new();
     for slots in hosts.values() {
         for slot in slots {
@@ -351,12 +343,15 @@ pub fn compute(hosts: &HostIndex, entries: &[ModEntry]) -> Result<PlanOutcome, I
     let empty: Vec<&HostSlot> = Vec::new();
 
     for (index, entry) in entries.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(InjectError::Cancelled);
+        }
         let candidates = by_hash.get(&entry.hash).unwrap_or(&empty);
         if candidates
             .iter()
             .any(|slot| !slot.shared && entry.checksum == slot.spec.checksum)
         {
-            debug!(
+            trace!(
                 path = %entry.path,
                 slot_hash = format!("{:016x}", entry.hash),
                 "Mod entry identical to the game file; nothing to write"
@@ -365,18 +360,22 @@ pub fn compute(hosts: &HostIndex, entries: &[ModEntry]) -> Result<PlanOutcome, I
             out.placed_entries.insert(entry.hash);
             continue;
         }
-        if let Some(placements) = place_own_slot(
+        let started = std::time::Instant::now();
+        let before = bullet_wad::align::peek_align_stats();
+        let placed = place_own_slot(
             hosts,
             entry,
             index,
             &mut out.used,
             &allow_shared,
             &mut written_shared,
-        ) {
+        );
+        super::stats::own_cost(entry, before, started.elapsed());
+        if let Some(placements) = placed {
             out.placements.extend(placements);
             out.placed_entries.insert(entry.hash);
         } else {
-            debug!(
+            trace!(
                 hash = format!("{:016x}", entry.hash),
                 bytes = entry.data.len(),
                 own_slots = candidates.len(),

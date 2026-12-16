@@ -12,13 +12,8 @@ struct DiskFontCache {
 }
 
 fn font_cache_file() -> Option<PathBuf> {
-    let base = std::env::var("LOCALAPPDATA").ok()?;
-    Some(
-        PathBuf::from(base)
-            .join("Bullet")
-            .join("cache")
-            .join("font_donors.json"),
-    )
+    let base = bullet_platform::paths::data_dir().ok()?;
+    Some(base.join("cache").join("font_donors.json"))
 }
 
 pub(super) fn sorted_locales(locales: &HashSet<String>) -> Vec<String> {

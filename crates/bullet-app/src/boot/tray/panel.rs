@@ -59,6 +59,8 @@ pub fn panel_links_for(
             injection: bullet_platform::preferences::INJECTION.is_enabled(),
             random_skin: bullet_platform::preferences::RANDOM_SKIN.is_enabled(),
             light_loading: bullet_platform::preferences::LIGHT_LOADING.is_enabled(),
+            full_loading: bullet_platform::preferences::FULL_LOADING.is_enabled(),
+            full_loading_ssd: bullet_app::full_load::game_on_ssd(&game_dir),
             in_client_ui: bullet_platform::preferences::IN_CLIENT_UI.is_enabled(),
             autostart,
             reduce_motion: bullet_platform::preferences::REDUCE_MOTION.is_enabled(),
@@ -79,22 +81,21 @@ pub fn panel_links_for(
             repair: notices.repair.snapshot(),
         };
         let snapshot = bullet_app::control_panel::snapshot(&facts, bullet_platform::i18n::text());
-        let failing: Vec<String> = snapshot
-            .checks
-            .iter()
-            .filter(|check| !check.ok)
-            .map(|check| format!("{}: {}", check.label, check.detail))
-            .collect();
+        let failing = snapshot.checks.iter().filter(|check| !check.ok);
+        let labels: Vec<String> = failing.clone().map(|check| check.label.clone()).collect();
         let mut last = last_failing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if *last != failing {
-            if failing.is_empty() {
-                info!("Control panel checks all pass");
+        if *last != labels {
+            if labels.is_empty() {
+                info!(recovered = ?*last, "Control panel checks recovered; all pass");
             } else {
-                warn!(failing = ?failing, "Control panel shows failing checks");
+                let details: Vec<String> = failing
+                    .map(|check| format!("{}: {}", check.label, check.detail))
+                    .collect();
+                warn!(failing = ?details, "Control panel shows failing checks");
             }
-            *last = failing;
+            *last = labels;
         }
         snapshot
     };
@@ -190,6 +191,11 @@ impl TrayActions {
                     Err(e) => warn!(error = %e, "Could not change the random skin setting"),
                 }
             }
+            bullet_platform::tray::TrayEvent::ToggleLightLoading
+                if bullet_platform::preferences::FULL_LOADING.is_enabled() =>
+            {
+                info!("Light loading stays off while full loading is on");
+            }
             bullet_platform::tray::TrayEvent::ToggleLightLoading => {
                 match bullet_platform::preferences::LIGHT_LOADING.toggle() {
                     Ok(enabled) => info!(
@@ -197,6 +203,18 @@ impl TrayActions {
                         "Light match loading changed from the control panel"
                     ),
                     Err(e) => warn!(error = %e, "Could not change the light match loading setting"),
+                }
+            }
+            bullet_platform::tray::TrayEvent::ToggleFullLoading => {
+                match bullet_platform::preferences::FULL_LOADING.toggle() {
+                    Ok(enabled) => {
+                        info!(enabled, "Full loading changed from the control panel");
+                        if enabled {
+                            bullet_app::full_load::turned_on();
+                            bullet_platform::panel::refresh_open_panel();
+                        }
+                    }
+                    Err(e) => warn!(error = %e, "Could not change the full loading setting"),
                 }
             }
             bullet_platform::tray::TrayEvent::ToggleInClientUi => {

@@ -80,7 +80,7 @@ export function parseMessage(message: string | ArrayBuffer): Parsed {
       return { ok: false, reason: 'not_an_object', fields: {} };
     }
     return { ok: true, msg: parsed as Record<string, unknown> };
-  } catch (error) {
-    return { ok: false, reason: 'invalid_json', fields: { error: reasonOf(error) } };
+  } catch {
+    return { ok: false, reason: 'invalid_json', fields: { bytes } };
   }
 }

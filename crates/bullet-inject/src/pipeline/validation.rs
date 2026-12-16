@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use bullet_platform::process::{ProcessFinder, ProcessInstance};
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::error::InjectError;
 use crate::pipeline::{PipelineConfig, SAFE_HOOK_WINDOW};
@@ -24,10 +24,12 @@ impl LeftoverGames {
     }
 
     pub fn record_running(&mut self) {
-        if let Ok(running) =
-            ProcessFinder::find_running_game_instances(&bullet_platform::game_version::GAME_EXES)
+        match ProcessFinder::find_running_game_instances(&bullet_platform::game_version::GAME_EXES)
         {
-            self.record(running);
+            Ok(running) => self.record(running),
+            Err(e) => {
+                warn!(error = %e, "Could not list running games; earlier games are not remembered")
+            }
         }
     }
 
@@ -51,10 +53,14 @@ impl LeftoverGames {
         if self.seen.is_empty() {
             return HashSet::new();
         }
-        let Ok(running) =
-            ProcessFinder::find_running_game_instances(&bullet_platform::game_version::GAME_EXES)
-        else {
-            return HashSet::new();
+        let running = match ProcessFinder::find_running_game_instances(
+            &bullet_platform::game_version::GAME_EXES,
+        ) {
+            Ok(running) => running,
+            Err(e) => {
+                debug!(error = %e, "Could not list running games; no earlier game is excluded");
+                return HashSet::new();
+            }
         };
         self.prune_with(&running)
     }
@@ -72,9 +78,12 @@ pub fn find_new_game_in(
 pub fn find_new_game(exclude: &HashSet<ProcessInstance>) -> Option<ProcessInstance> {
     let running =
         ProcessFinder::find_running_game_instances(&bullet_platform::game_version::GAME_EXES)
+            .inspect_err(|e| debug!(error = %e, "Could not list running games; no new game seen"))
             .ok()?;
     find_new_game_in(&running, exclude)
 }
+
+static AGE_UNREADABLE_PID: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
 
 #[must_use]
 pub fn game_already_loading_excluding(
@@ -91,10 +100,14 @@ pub fn game_already_loading_excluding(
     };
     let (pid, _) = find_new_game_in(&running, exclude)?;
     let Some(age) = ProcessFinder::process_age(pid) else {
-        warn!(
-            pid,
-            "The running game's age could not be read; it is treated as not loading yet"
-        );
+        if crate::log_once::changed(&AGE_UNREADABLE_PID, pid) {
+            warn!(
+                pid,
+                "The running game's age could not be read; it is treated as not loading yet"
+            );
+        } else {
+            debug!(pid, "The running game's age is still unreadable");
+        }
         return None;
     };
     (age > SAFE_HOOK_WINDOW).then_some((pid, age))
@@ -110,6 +123,7 @@ impl super::InjectionPipeline {
         tracing::warn!(
             provider = ?self.config.provider_kind,
             error_code = code,
+            reason = %reason,
             "Game integration unavailable before filesystem or process operations"
         );
         self.publish(bullet_core::state::InjectionStatus::Failed {

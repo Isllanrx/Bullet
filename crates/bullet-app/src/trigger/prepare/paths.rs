@@ -77,7 +77,8 @@ impl ResolvedPaths {
             None => {
                 warn!(
                     "League install not found yet (client closed and no install registered by the \
-                     Riot Client; the discovery reasons are logged at debug, BULLET_LOG=debug);                      it will be looked up again when a skin is prepared"
+                     Riot Client; the discovery reasons are logged at debug, BULLET_LOG=debug); \
+                     it will be looked up again when a skin is prepared"
                 );
                 PathBuf::new()
             }
@@ -164,7 +165,25 @@ pub fn required_tool_files(paths: &ResolvedPaths) -> Vec<PathBuf> {
     }
 }
 
+static LATE_GAME_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 pub fn tools_ready(paths: &ResolvedPaths) -> bool {
-    paths.game_dir.join("DATA").join("FINAL").is_dir()
+    tools_ready_with(paths, || {
+        if let Some(dir) = LATE_GAME_DIR.get().filter(|dir| dir.join("DATA").is_dir()) {
+            return Some(dir.clone());
+        }
+        let dir = bullet_platform::paths::discover_game_dir()?;
+        let _cached = LATE_GAME_DIR.get_or_init(|| dir.clone());
+        Some(dir)
+    })
+}
+
+pub(crate) fn tools_ready_with(
+    paths: &ResolvedPaths,
+    discover: impl FnOnce() -> Option<PathBuf>,
+) -> bool {
+    let holds_game = |dir: &Path| dir.join("DATA").join("FINAL").is_dir();
+    holds_game(&paths.game_dir)
         || required_tool_files(paths).iter().all(|file| file.is_file())
+        || discover().is_some_and(|dir| holds_game(&dir))
 }

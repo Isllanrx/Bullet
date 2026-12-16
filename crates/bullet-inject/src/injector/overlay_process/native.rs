@@ -1,11 +1,10 @@
 use std::path::Path;
 use std::process::Stdio;
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
-use tracing::{debug, error, info, warn};
+use tracing::{error, info, warn};
 
-use super::{OverlayProcess, PatcherSignal};
+use super::{HostOutput, OverlayProcess, PatcherSignal, read_host_output};
 use crate::error::InjectError;
 
 const STAR_GATE_FILE_ENV: &str = "BULLET_STAR_GATE_FILE";
@@ -63,67 +62,35 @@ pub(super) async fn spawn_native_host(
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
 
+    let mut child = cmd.spawn().map_err(|e| {
+        InjectError::Process(format!("failed to spawn native host '{program_str}': {e}"))
+    })?;
+    let spawned = std::time::Instant::now();
     info!(
+        pid = ?child.id(),
         host = %program_str,
         overlay = %overlay_dir.display(),
         pipe = pipe_name,
         target_pid = ?target_pid,
-        "Spawning Bullet Native Host process"
+        "Bullet Native Host spawned"
     );
 
-    let mut child = cmd.spawn().map_err(|e| {
-        InjectError::Process(format!("failed to spawn native host '{program_str}': {e}"))
-    })?;
-
     let stdin = child.stdin.take();
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
     let (tx, rx) = mpsc::unbounded_channel();
-
-    let tx_stdout = tx.clone();
-    let stdout_reader = stdout.map(|out| {
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(out);
-            let mut line = String::new();
-            while let Ok(n) = reader.read_line(&mut line).await {
-                if n == 0 {
-                    break;
-                }
-                let trimmed = line.trim();
-                debug!(target: "overlay::native-host", "{}", trimmed);
-                if let Some(signal) = native_signal(trimmed) {
-                    let _ = tx_stdout.send(signal); // ignore-ok: dispatch observed native host state
-                }
-                line.clear();
-            }
-        })
-    });
-
-    let tx_stderr = tx.clone();
-    let stderr_reader = stderr.map(|err| {
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(err);
-            let mut line = String::new();
-            while let Ok(n) = reader.read_line(&mut line).await {
-                if n == 0 {
-                    break;
-                }
-                let trimmed = line.trim();
-                warn!(target: "overlay::native-stderr", "{}", trimmed);
-                if let Some(failure) = parse_native_failure(trimmed) {
-                    error!(
-                        target: "overlay::native-structured-error",
-                        category = ?failure.category,
-                        win32_code = ?failure.win32_code.map(|c| format!("0x{c:08x}")),
-                        message = %failure.raw_message,
-                        "Native host reported failure on stderr"
-                    );
-                    let _ = tx_stderr.send(PatcherSignal::Failed); // ignore-ok: dispatch failed signal to receiver
-                }
-                line.clear();
-            }
-        })
-    });
+    let output = |stream, classify| HostOutput {
+        host: "native",
+        stream,
+        spawned,
+        classify,
+    };
+    let stdout_reader = child
+        .stdout
+        .take()
+        .map(|out| read_host_output(output("stdout", native_signal), out, tx.clone()));
+    let stderr_reader = child
+        .stderr
+        .take()
+        .map(|err| read_host_output(output("stderr", native_stderr_signal), err, tx));
 
     Ok(OverlayProcess::from_subprocess(
         child,
@@ -273,6 +240,18 @@ fn extract_win32_hex_code(line: &str) -> Option<u32> {
         }
     }
     None
+}
+
+fn native_stderr_signal(line: &str) -> Option<PatcherSignal> {
+    let failure = parse_native_failure(line)?;
+    error!(
+        target: "overlay::native-structured-error",
+        category = ?failure.category,
+        win32_code = ?failure.win32_code.map(|c| format!("0x{c:08x}")),
+        message = %failure.raw_message,
+        "Native host reported failure on stderr"
+    );
+    Some(PatcherSignal::Failed)
 }
 
 pub fn native_signal(line: &str) -> Option<PatcherSignal> {

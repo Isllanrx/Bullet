@@ -97,6 +97,7 @@ impl OverlayController {
 
     fn post(&self, work: impl FnOnce(&mut Overlay) + Send + 'static) {
         if !self.alive.load(Ordering::SeqCst) {
+            debug!("Overlay window closed; the request is dropped");
             return;
         }
         if let Err(e) = runtime::run_on_ui(move || with_overlay(work)) {

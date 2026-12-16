@@ -92,7 +92,13 @@ pub(crate) fn identity_at(wad: &WadFile, character: &str, slot: u32) -> Option<S
                 None
             }
         },
-        Ok(None) => None,
+        Ok(None) => {
+            debug!(
+                character,
+                slot, "Slot bin not in the game; the source skin keeps its own identity"
+            );
+            None
+        }
         Err(e) => {
             warn!(character, slot, error = %e, "Slot bin unreadable; the source skin keeps its own identity");
             None

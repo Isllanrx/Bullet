@@ -52,6 +52,7 @@ pub(super) fn read_modpkg(
         path: path.display().to_string(),
         source,
     })?;
+    let _archive = tracing::info_span!("mod_archive", path = %path.display()).entered();
     bullet_wad::modpkg::ModPkg::read_index(std::io::BufReader::new(file))
 }
 
@@ -59,8 +60,8 @@ pub(crate) fn unpack_modpkg(path: &Path, name: &str, into: &Path) -> Result<usiz
     let failed = |e: &dyn std::fmt::Display| format!("mod package '{}': {e}", path.display());
     let package = read_modpkg(path).map_err(|e| failed(&e))?;
     let file = std::fs::File::open(path).map_err(|e| failed(&e))?;
-    let wads = package
-        .all_wads(std::io::BufReader::new(file))
+    let wads = tracing::info_span!("mod_archive", path = %path.display())
+        .in_scope(|| package.all_wads(std::io::BufReader::new(file)))
         .map_err(|e| failed(&e))?;
     let wad_dir = into.join("WAD");
     std::fs::create_dir_all(&wad_dir).map_err(|e| failed(&e))?;
@@ -117,6 +118,7 @@ pub(super) fn stage_one(entry: &ModEntry, mods_dir: &Path) -> Result<String, Str
                 }
             }
 
+            let started = std::time::Instant::now();
             let seq = PARTIAL_SEQ.fetch_add(1, Ordering::Relaxed);
             let partial = mods_dir.join(format!("{name}.{}.{seq}.partial", std::process::id()));
             if partial.exists() {
@@ -147,7 +149,14 @@ pub(super) fn stage_one(entry: &ModEntry, mods_dir: &Path) -> Result<String, Str
             }
             std::fs::rename(&partial, &dst)
                 .map_err(|e| format!("could not move the extraction into place: {e}"))?;
-            info!(mod_id = %entry.id, staged = %name, files, "Custom mod archive extracted");
+            info!(
+                mod_id = %entry.id,
+                staged = %name,
+                files,
+                bytes = unpacked,
+                elapsed_ms = started.elapsed().as_millis(),
+                "Custom mod archive extracted"
+            );
             Ok(name)
         }
     }

@@ -52,7 +52,7 @@ fn env_relay_list() -> Option<Vec<String>> {
     }
 }
 
-fn read_party_file(state_dir: &Path) -> Result<PartyFile, PartyError> {
+fn read_party_file(state_dir: &Path) -> Result<(PartyFile, &'static str), PartyError> {
     let path = state_dir.join(RELAY_FILE);
     if !path.exists() {
         let written = std::fs::create_dir_all(state_dir)
@@ -64,13 +64,14 @@ fn read_party_file(state_dir: &Path) -> Result<PartyFile, PartyError> {
                 "Could not write the default party.json; using the built-in relay"
             );
         }
-        return Ok(PartyFile {
+        let file = PartyFile {
             relay_url: DEFAULT_RELAY_URL.to_owned(),
             fallback_relay_urls: FALLBACK_RELAY_URLS
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),
-        });
+        };
+        return Ok((file, "default"));
     }
     let bytes = std::fs::read(&path)
         .map_err(|e| PartyError::NoRelay(format!("failed to read {}: {e}", path.display())))?;
@@ -84,17 +85,30 @@ fn read_party_file(state_dir: &Path) -> Result<PartyFile, PartyError> {
             .iter()
             .map(|s| (*s).to_owned())
             .collect();
-        let _ = std::fs::write(&path, default_party_json()); // ignore-ok: best-effort migration of default party.json
+        if let Err(e) = std::fs::write(&path, default_party_json()) {
+            tracing::debug!(path = %path.display(), error = %e, "Could not migrate party.json to the current default relay");
+        }
     }
-    Ok(file)
+    Ok((file, "file"))
+}
+
+#[must_use]
+pub(crate) fn relay_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or_default()
 }
 
 pub fn relay_url(state_dir: &Path) -> Result<String, PartyError> {
-    if let Some(list) = env_relay_list() {
-        return validate_relay_url(&list[0]);
-    }
-    let file = read_party_file(state_dir)?;
-    validate_relay_url(file.relay_url.trim())
+    let (raw, source) = match env_relay_list() {
+        Some(list) => (list[0].clone(), "env"),
+        None => {
+            let (file, source) = read_party_file(state_dir)?;
+            (file.relay_url.trim().to_owned(), source)
+        }
+    };
+    let url = validate_relay_url(&raw)?;
+    tracing::info!(source, relay_host = relay_host(&url), "Party relay chosen");
+    Ok(url)
 }
 
 #[must_use]
@@ -102,31 +116,40 @@ pub fn fallback_relay_urls(state_dir: &Path, primary: &str) -> Vec<String> {
     let primary_norm = primary.trim().trim_end_matches('/');
     let candidates: Vec<String> = if let Some(list) = env_relay_list() {
         list.into_iter().skip(1).collect()
-    } else if let Ok(file) = read_party_file(state_dir) {
-        if file.fallback_relay_urls.is_empty() && primary_norm == DEFAULT_RELAY_URL {
-            FALLBACK_RELAY_URLS
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect()
-        } else {
-            file.fallback_relay_urls
-        }
-    } else if primary_norm == DEFAULT_RELAY_URL {
-        FALLBACK_RELAY_URLS
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect()
     } else {
-        Vec::new()
+        match read_party_file(state_dir) {
+            Ok((file, _)) => {
+                if file.fallback_relay_urls.is_empty() && primary_norm == DEFAULT_RELAY_URL {
+                    FALLBACK_RELAY_URLS
+                        .iter()
+                        .map(|s| (*s).to_owned())
+                        .collect()
+                } else {
+                    file.fallback_relay_urls
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Could not read party.json; using the built-in fallback relays");
+                if primary_norm == DEFAULT_RELAY_URL {
+                    FALLBACK_RELAY_URLS
+                        .iter()
+                        .map(|s| (*s).to_owned())
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            }
+        }
     };
 
     let mut out = Vec::new();
     for raw in candidates {
-        if let Ok(valid) = validate_relay_url(raw.trim())
-            && valid != primary_norm
-            && !out.contains(&valid)
-        {
-            out.push(valid);
+        match validate_relay_url(raw.trim()) {
+            Ok(valid) if valid != primary_norm && !out.contains(&valid) => out.push(valid),
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(relay_host = relay_host(raw.trim()), error = %e, "Fallback relay URL rejected")
+            }
         }
     }
     out

@@ -1,4 +1,5 @@
 use super::*;
+use crate::build::wadalign::stats::{self, Step};
 
 pub(super) fn index_mod(mod_dir: &Path, name: &str) -> Result<ModIndex, InjectError> {
     if !mod_dir.join("META").join("info.json").is_file() {
@@ -118,7 +119,7 @@ pub(super) fn retype_stale_bins(
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    debug!(mod_name = %index.name, mount = %mount, path_hash = format!("{hash:016x}"), error = %e, "Mod bin not checked against the game's property types");
+                    tracing::trace!(mod_name = %index.name, mount = %mount, path_hash = format!("{hash:016x}"), error = %e, "Mod bin not checked against the game's property types");
                     unchecked += 1;
                     first_error.get_or_insert_with(|| format!("{mount} {hash:016x}: {e}"));
                 }
@@ -295,7 +296,7 @@ pub(super) fn drop_entries_identical_to_game(
     let base_wad = match WadFile::open(&base.path) {
         Ok(wad) => wad,
         Err(e) => {
-            debug!(wad = %base.path.display(), error = %e, "Game WAD unreadable; mod entries are not compared against it");
+            warn!(wad = %base.path.display(), error = %e, "Game WAD unreadable; mod entries are not compared against it");
             return entries.clone();
         }
     };
@@ -330,13 +331,28 @@ pub struct OverlayEntry {
     pub checksum: u64,
 }
 
+impl OverlayEntry {
+    #[must_use]
+    pub fn decoded(&self) -> Option<Vec<u8>> {
+        match CompressionType::from_type_byte(self.kind) {
+            Ok(CompressionType::Raw) => Some(self.data.clone()),
+            Ok(CompressionType::Zstd) => {
+                bullet_wad::writer::decode_zstd_bounded(&self.data, self.uncompressed_size)
+            }
+            _ => None,
+        }
+    }
+}
+
 pub fn plan_entries(
     game_dir: &Path,
     mods_dir: &Path,
     mods: &[String],
     cancel: &AtomicBool,
 ) -> Result<Vec<OverlayEntry>, InjectError> {
-    let (_, overlay, _) = plan(game_dir, mods_dir, mods, cancel)?;
+    let (_, overlay, (indexed, mods_time)) = plan(game_dir, mods_dir, mods, cancel)?;
+    stats::add_time(Step::GameIndex, indexed);
+    stats::add_time(Step::Mods, mods_time);
     let mut out = Vec::new();
     for wad in overlay.values() {
         for (path_hash, entry) in wad.writer.inserted() {

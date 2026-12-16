@@ -71,7 +71,9 @@ pub fn import_archive(
             return Err(ImportRefusal::NoContent);
         }
     } else {
-        let shape = bullet_wad::fantome::mod_archive_shape(open()?)
+        let archive = open()?;
+        let shape = tracing::info_span!("mod_archive", path = %source.display())
+            .in_scope(|| bullet_wad::fantome::mod_archive_shape(archive))
             .map_err(|e| ImportRefusal::NotAModPackage(e.to_string()))?;
         if !shape.manifest {
             return Err(ImportRefusal::NoManifest);

@@ -55,6 +55,7 @@ CloseApplications=yes
 RestartApplications=no
 ShowLanguageDialog=yes
 UsePreviousLanguage=no
+SetupLogging=yes
 UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
@@ -187,21 +188,89 @@ indonesian.AppLanguageCode=ID
 hindi.AppLanguageCode=HI
 
 [Code]
+var
+  SetupInitialized, InstallSucceeded: Boolean;
+
+function YesNo(Value: Boolean): String;
+begin
+  if Value then
+    Result := 'yes'
+  else
+    Result := 'no';
+end;
+
 function ShouldRelaunch: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+  Log('Bullet: relaunch after install=' + YesNo(Result));
 end;
 
-procedure CurStepChanged(CurStep: TSetupStep);
+function InitializeSetup: Boolean;
+var
+  Previous: String;
+begin
+  if not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{D387A5B1-8C56-4D2A-94B8-975DE11C6B45}_is1', 'DisplayVersion', Previous) then
+    Previous := 'none';
+  Log(Format('Bullet: setup %s starting; previous version=%s silent=%s language=%s relaunch param=%s', ['{#MyAppVersion}', Previous, YesNo(WizardSilent), ActiveLanguage, ExpandConstant('{param:relaunch|0}')]));
+  SetupInitialized := True;
+  Result := True;
+end;
+
+function PreviousAppDir: String;
+begin
+  Result := ExpandConstant('{param:dir|}');
+  if Result = '' then
+    if not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{D387A5B1-8C56-4D2A-94B8-975DE11C6B45}_is1', 'Inno Setup: App Path', Result) then
+      Result := '';
+end;
+
+procedure RelaunchAfterFailedUpdate;
+var
+  AppDir, AppExe: String;
+  ResultCode: Integer;
+begin
+  if not SetupInitialized or InstallSucceeded or not WizardSilent or (ExpandConstant('{param:relaunch|0}') <> '1') then
+    Exit;
+  AppDir := PreviousAppDir;
+  AppExe := AppDir + '\{#MyAppExeName}';
+  if (AppDir = '') or not FileExists(AppExe) then
+    Log('Bullet: update not installed; Bullet not reopened because no installed copy was found in ' + AppDir)
+  else if ExecAsOriginalUser(AppExe, '', AppDir, SW_SHOWNORMAL, ewNoWait, ResultCode) then
+    Log('Bullet: update not installed; the previous Bullet was reopened from ' + AppExe)
+  else
+    Log('Bullet: update not installed; Bullet could not be reopened: ' + SysErrorMessage(ResultCode));
+end;
+
+procedure DeinitializeSetup;
+begin
+  RelaunchAfterFailedUpdate;
+end;
+
+procedure LogLanguageChoice;
 var
   StateDir, LanguageFile: String;
 begin
-  if (CurStep = ssPostInstall) and not WizardSilent then
+  StateDir := ExpandConstant('{localappdata}\Bullet\state');
+  LanguageFile := StateDir + '\language.json';
+  if WizardSilent then
+    Log('Bullet: language.json skipped (silent install keeps the language Bullet already uses)')
+  else if FileExists(LanguageFile) then
+    Log('Bullet: language.json kept (already present): ' + LanguageFile)
+  else if not ForceDirectories(StateDir) then
+    Log('Bullet: language.json not written; folder could not be created: ' + StateDir)
+  else if SaveStringToFile(LanguageFile, '{"code": "' + CustomMessage('AppLanguageCode') + '"}', False) then
+    Log('Bullet: language.json written with code ' + CustomMessage('AppLanguageCode') + ': ' + LanguageFile)
+  else
+    Log('Bullet: language.json could not be written: ' + LanguageFile);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
   begin
-    StateDir := ExpandConstant('{localappdata}\Bullet\state');
-    LanguageFile := StateDir + '\language.json';
-    if not FileExists(LanguageFile) and ForceDirectories(StateDir) then
-      SaveStringToFile(LanguageFile, '{"code": "' + CustomMessage('AppLanguageCode') + '"}', False);
+    InstallSucceeded := True;
+    LogLanguageChoice;
+    Log(Format('Bullet: installed in %s; tools folder %s exists=%s; desktop icon=%s autostart=%s', [ExpandConstant('{app}'), ExpandConstant('{app}\tools'), YesNo(DirExists(ExpandConstant('{app}\tools'))), YesNo(WizardIsTaskSelected('desktopicon')), YesNo(WizardIsTaskSelected('autostart'))]));
   end;
 end;
 

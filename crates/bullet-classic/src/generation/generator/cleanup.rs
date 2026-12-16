@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -37,6 +38,7 @@ pub fn remove_stale_generated(game_dir: &Path, mods_dir: &Path, stop: impl Fn() 
         }
     };
     let mut removed = 0usize;
+    let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut problems = Problems::default();
     for entry in entries {
         if stop() {
@@ -58,15 +60,18 @@ pub fn remove_stale_generated(game_dir: &Path, mods_dir: &Path, stop: impl Fn() 
             }
         }
         let path = entry.path();
-        if !is_stale(game_dir, &path, &mut problems) {
+        if stale_reason(game_dir, &path, &mut problems).is_none() {
             continue;
         }
         let _claim = Claim::wait_for(&build_target(&path));
-        if !is_stale(game_dir, &path, &mut problems) {
+        let Some(reason) = stale_reason(game_dir, &path, &mut problems) else {
             continue;
-        }
+        };
         match remove_if_present(&path) {
-            Ok(()) => removed += 1,
+            Ok(()) => {
+                removed += 1;
+                *reasons.entry(reason).or_default() += 1;
+            }
             Err(e) => problems.note(format!("{}: {e}", path.display())),
         }
     }
@@ -80,6 +85,7 @@ pub fn remove_stale_generated(game_dir: &Path, mods_dir: &Path, stop: impl Fn() 
     if removed > 0 {
         info!(
             removed,
+            reasons = ?reasons,
             "Removed generated skins that could no longer be reused"
         );
     }
@@ -93,22 +99,20 @@ fn build_target(path: &Path) -> PathBuf {
     }
 }
 
-fn is_stale(game_dir: &Path, path: &Path, problems: &mut Problems) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
+fn stale_reason(game_dir: &Path, path: &Path, problems: &mut Problems) -> Option<&'static str> {
+    let name = path.file_name().and_then(|n| n.to_str())?;
     let generated_name =
         name.starts_with(STANDARD_MOD_PREFIX) || name.starts_with(CLASSIC_MOD_PREFIX);
     if !generated_name || !path.exists() {
-        return false;
+        return None;
     }
     if name.ends_with(PARTIAL_SUFFIX) {
-        return true;
+        return Some("partial");
     }
     if name.starts_with(CLASSIC_MOD_PREFIX) {
-        return written_by_bullet(path, problems);
+        return written_by_bullet(path, problems).then_some("rift_classic");
     }
-    standard_is_outdated(game_dir, path, problems)
+    standard_outdated(game_dir, path, problems)
 }
 
 fn written_by_bullet(path: &Path, problems: &mut Problems) -> bool {
@@ -116,25 +120,31 @@ fn written_by_bullet(path: &Path, problems: &mut Problems) -> bool {
         .is_some_and(|info| info.get("Author").and_then(Value::as_str) == Some(GENERATED_AUTHOR))
 }
 
-fn standard_is_outdated(game_dir: &Path, path: &Path, problems: &mut Problems) -> bool {
-    let Some(manifest) = read_meta(path, "manifest.json", problems) else {
-        return false;
-    };
+fn standard_outdated(
+    game_dir: &Path,
+    path: &Path,
+    problems: &mut Problems,
+) -> Option<&'static str> {
+    let manifest = read_meta(path, "manifest.json", problems)?;
     let field = |key: &str| manifest.get(key).and_then(Value::as_str);
     let (Some(alias), Some(generator), Some(game_wad)) =
         (field("alias"), field("generator"), field("game_wad"))
     else {
-        return false;
+        return None;
     };
     if !is_safe_alias(alias) {
-        return false;
+        return None;
     }
     let wad = game_dir
         .join("DATA")
         .join("FINAL")
         .join("Champions")
         .join(format!("{alias}.wad.client"));
-    generator != generator_stamp() || game_wad != wad_stamp(&wad)
+    if generator != generator_stamp() {
+        Some("bullet_changed")
+    } else {
+        (game_wad != wad_stamp(&wad)).then_some("game_changed")
+    }
 }
 
 fn read_meta(path: &Path, file: &str, problems: &mut Problems) -> Option<Value> {

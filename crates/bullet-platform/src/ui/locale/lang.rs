@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
 use serde::{Deserialize, Serialize};
-use tracing::warn;
+use tracing::{info, warn};
 
 use super::i18n::{
     ARABIC, CHINESE_SIMPLIFIED, CHINESE_TRADITIONAL, CZECH, DUTCH, ENGLISH, FRENCH, GERMAN, GREEK,
@@ -182,10 +182,13 @@ impl Language {
         let lang_id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
         let primary = lang_id & 0x3ff;
         let sub = (lang_id >> 10) & 0x3f;
-        if primary == 0x04 && matches!(sub, 0x01 | 0x03 | 0x05) {
-            return Self::ChineseTraditional;
-        }
-        Self::from_primary_lang_id(primary)
+        let lang = if primary == 0x04 && matches!(sub, 0x01 | 0x03 | 0x05) {
+            Self::ChineseTraditional
+        } else {
+            Self::from_primary_lang_id(primary)
+        };
+        tracing::debug!(lang_id, language = lang.code(), "System UI language read");
+        lang
     }
 
     #[cfg(target_os = "macos")]
@@ -281,16 +284,33 @@ static STORE_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
 pub fn init_language_store(state_dir: &Path) {
     *STORE_DIR.write().unwrap_or_else(|e| e.into_inner()) = Some(state_dir.to_path_buf());
     let path = state_dir.join(LANGUAGE_FILE);
-    if let Ok(raw) = std::fs::read_to_string(&path)
-        && let Ok(saved) = serde_json::from_str::<SavedLanguage>(&raw)
-        && let Some(lang) = Language::from_code(&saved.code)
-    {
-        *USER_OVERRIDE.write().unwrap_or_else(|e| e.into_inner()) = Some(lang);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            warn!(path = %path.display(), error = %e, "Saved language unreadable; following the client");
+            return;
+        }
+    };
+    let saved = match serde_json::from_str::<SavedLanguage>(&raw) {
+        Ok(saved) => saved,
+        Err(e) => {
+            warn!(path = %path.display(), error = %e, "Saved language malformed; following the client");
+            return;
+        }
+    };
+    match Language::from_code(&saved.code) {
+        Some(lang) => {
+            *USER_OVERRIDE.write().unwrap_or_else(|e| e.into_inner()) = Some(lang);
+            info!(language = lang.code(), "Saved language loaded");
+        }
+        None => warn!(code = %saved.code, "Saved language unknown; following the client"),
     }
 }
 
 pub fn set_user_language(lang: Language) {
     *USER_OVERRIDE.write().unwrap_or_else(|e| e.into_inner()) = Some(lang);
+    info!(language = lang.code(), "Language chosen by the user");
     let dir = STORE_DIR
         .read()
         .unwrap_or_else(|e| e.into_inner())
@@ -305,17 +325,29 @@ pub fn set_user_language(lang: Language) {
         {
             warn!(error = %e, "Could not persist selected language");
         }
+    } else {
+        warn!(
+            language = lang.code(),
+            "State folder unknown; the chosen language lasts this session only"
+        );
     }
 }
 
 pub fn clear_user_language() {
     *USER_OVERRIDE.write().unwrap_or_else(|e| e.into_inner()) = None;
+    info!("Language choice cleared; following the client");
 }
 
 pub fn set_active_locale(locale: &str) {
     match Language::from_locale(locale) {
         Some(lang) => {
-            *ACTIVE_LANGUAGE.write().unwrap_or_else(|e| e.into_inner()) = Some(lang);
+            let previous = ACTIVE_LANGUAGE
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .replace(lang);
+            if previous != Some(lang) {
+                info!(locale, language = lang.code(), "Client language applied");
+            }
         }
         None => tracing::debug!(locale, "Unsupported locale; the language is unchanged"),
     }

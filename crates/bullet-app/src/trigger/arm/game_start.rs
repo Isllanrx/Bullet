@@ -119,6 +119,7 @@ impl InjectionTrigger {
             }
 
             warn!(
+                arm_id = armed.arm_id,
                 armed_key = ?armed.key,
                 live_key = ?key,
                 "The armed patcher was built for another selection; rebuilding against the running game"
@@ -149,24 +150,29 @@ impl InjectionTrigger {
 
         let entry_id = armed.key.entry_for(champ_id);
         let hook_ms = started_at.elapsed().as_millis();
+        let since_arm_ms = armed.armed_at.elapsed().as_millis();
         if status == InjectionStatus::Confirmed {
             info!(
+                arm_id = armed.arm_id,
                 champ_id,
                 entry_id = ?entry_id,
                 status = ?status,
                 armed_before_game = armed.armed_before_game,
                 registered_lcu_skin = ?armed.lcu_skin,
                 hook_ms,
+                since_arm_ms,
                 "Injection completed from the pre-armed patcher"
             );
         } else {
             warn!(
+                arm_id = armed.arm_id,
                 champ_id,
                 entry_id = ?entry_id,
                 status = ?status,
                 armed_before_game = armed.armed_before_game,
                 registered_lcu_skin = ?armed.lcu_skin,
                 hook_ms,
+                since_arm_ms,
                 "The pre-armed patcher did not confirm the hook; the skin may not load"
             );
         }
@@ -192,10 +198,11 @@ impl InjectionTrigger {
              skin is what loads"
         );
 
-        let mods = self.collect_mods(key).await?;
+        let mods = self.collect_mods(key, true).await?;
 
         let mut game_pid = None;
-        let last_lookup_error: Option<String> = None;
+        let mut last_lookup_error: Option<String> = None;
+        let mut lookups: u32 = 0;
         let discovery_started = tokio::time::Instant::now();
         let max_wait = Duration::from_secs(60);
 
@@ -205,9 +212,14 @@ impl InjectionTrigger {
                 bullet_inject::pipeline::find_new_game(&exclude_copy).map(|(pid, _)| pid)
             })
             .await;
-            if let Ok(Some(pid)) = found {
-                game_pid = Some(pid);
-                break;
+            lookups += 1;
+            match found {
+                Ok(Some(pid)) => {
+                    game_pid = Some(pid);
+                    break;
+                }
+                Ok(None) => {}
+                Err(e) => last_lookup_error = Some(e.to_string()),
             }
             tokio::time::sleep(GAME_PROCESS_POLL).await;
         }
@@ -216,6 +228,8 @@ impl InjectionTrigger {
             Some(pid) => pid,
             None => {
                 warn!(
+                    lookups,
+                    elapsed_ms = discovery_started.elapsed().as_millis(),
                     last_lookup_error = last_lookup_error.as_deref().unwrap_or("-"),
                     "Timed out waiting for the game process to spawn"
                 );

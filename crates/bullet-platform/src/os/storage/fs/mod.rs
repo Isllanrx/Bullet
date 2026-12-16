@@ -27,6 +27,7 @@ use windows::path_units;
 pub use windows::{MAX_PATH_CHARS, get_disk_free_space};
 
 pub fn atomic_write(target_path: &Path, content: &[u8], sync: bool) -> Result<(), PlatformError> {
+    let started = std::time::Instant::now();
     let parent = target_path.parent().ok_or_else(|| {
         PlatformError::Path(format!(
             "target path '{}' has no parent directory",
@@ -93,6 +94,10 @@ pub fn atomic_write(target_path: &Path, content: &[u8], sync: bool) -> Result<()
                         attempts = attempt,
                         "Atomic write succeeded after retrying a locked target"
                     );
+                }
+                let elapsed_ms = elapsed_ms(started);
+                if elapsed_ms > SLOW_WRITE_MS {
+                    debug!(target = %target_path.display(), bytes = content.len(), sync, elapsed_ms, "Slow atomic write");
                 }
                 return Ok(());
             }
@@ -173,6 +178,12 @@ pub fn atomic_write(target_path: &Path, content: &[u8], sync: bool) -> Result<()
     Ok(())
 }
 
+const SLOW_WRITE_MS: u64 = 250;
+
+fn elapsed_ms(started: std::time::Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MirrorStats {
     pub linked: usize,
@@ -183,6 +194,36 @@ pub struct MirrorStats {
 }
 
 pub fn mirror_tree(src: &Path, dst: &Path) -> Result<MirrorStats, PlatformError> {
+    let started = std::time::Instant::now();
+    let mut bytes = 0u64;
+    let result = mirror_into(src, dst, &mut bytes);
+    let elapsed_ms = elapsed_ms(started);
+    match &result {
+        Ok((stats, first_link_error)) if stats.copied > 0 || stats.skipped > 0 => warn!(
+            src = %src.display(),
+            linked = stats.linked,
+            copied = stats.copied,
+            skipped = stats.skipped,
+            bytes,
+            elapsed_ms,
+            first_link_error = first_link_error.as_ref().map(ToString::to_string),
+            "Mirror could not hard-link everything"
+        ),
+        Ok((stats, _)) => {
+            info!(src = %src.display(), files = stats.linked, bytes, elapsed_ms, "Mirror built with hard links")
+        }
+        Err(e) => {
+            warn!(src = %src.display(), dst = %dst.display(), bytes, elapsed_ms, error = %e, "Mirror failed")
+        }
+    }
+    result.map(|(stats, _)| stats)
+}
+
+fn mirror_into(
+    src: &Path,
+    dst: &Path,
+    bytes: &mut u64,
+) -> Result<(MirrorStats, Option<std::io::Error>), PlatformError> {
     if dst.exists() {
         return Err(PlatformError::Io {
             context: format!("mirror destination '{}' already exists", dst.display()),
@@ -226,12 +267,11 @@ pub fn mirror_tree(src: &Path, dst: &Path) -> Result<MirrorStats, PlatformError>
                 )));
             }
 
-            let kind = std::fs::symlink_metadata(&from)
-                .map_err(|e| PlatformError::Io {
-                    context: format!("failed to stat '{}'", from.display()),
-                    source: e,
-                })?
-                .file_type();
+            let meta = std::fs::symlink_metadata(&from).map_err(|e| PlatformError::Io {
+                context: format!("failed to stat '{}'", from.display()),
+                source: e,
+            })?;
+            let kind = meta.file_type();
 
             if kind.is_dir() {
                 stack.push((from, to));
@@ -250,25 +290,14 @@ pub fn mirror_tree(src: &Path, dst: &Path) -> Result<MirrorStats, PlatformError>
                 } else {
                     stats.linked += 1;
                 }
+                *bytes += meta.len();
             } else {
                 stats.skipped += 1;
             }
         }
     }
 
-    if stats.copied > 0 || stats.skipped > 0 {
-        warn!(
-            src = %src.display(),
-            linked = stats.linked,
-            copied = stats.copied,
-            skipped = stats.skipped,
-            first_link_error = first_link_error.as_ref().map(ToString::to_string),
-            "Mirror could not hard-link everything"
-        );
-    } else {
-        debug!(src = %src.display(), linked = stats.linked, "Mirror built with hard links");
-    }
-    Ok(stats)
+    Ok((stats, first_link_error))
 }
 
 #[cfg(test)]

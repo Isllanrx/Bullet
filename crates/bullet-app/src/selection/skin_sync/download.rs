@@ -263,6 +263,8 @@ pub(super) async fn download_missing(
         return report;
     }
 
+    let started = Instant::now();
+    let mut downloaded_bytes = 0u64;
     let total_bytes: u64 = todo.iter().map(|t| t.size).sum::<u64>().max(1);
     info!(
         files = todo.len(),
@@ -304,6 +306,7 @@ pub(super) async fn download_missing(
             FileOutcome::Ok => {
                 verified_bytes = entry.size;
                 verified_files = 1;
+                downloaded_bytes += entry.size;
                 report.downloaded += 1;
                 if let Ok(meta) = std::fs::metadata(&entry.local_path) {
                     state.files.insert(
@@ -316,7 +319,11 @@ pub(super) async fn download_missing(
                 had_error = true;
                 report.failed += 1;
                 report.pending.push(entry.repo_path.clone());
-                warn!(path = %entry.repo_path, detail = %detail, "Could not download skin file");
+                if report.failed == 1 {
+                    warn!(path = %entry.repo_path, detail = %detail, "Could not download skin file");
+                } else {
+                    debug!(path = %entry.repo_path, detail = %detail, "Could not download skin file");
+                }
             }
             FileOutcome::Throttled(detail) => {
                 had_error = true;
@@ -360,5 +367,14 @@ pub(super) async fn download_missing(
         report.pending.push(rest.repo_path);
     }
     report.complete = report.pending.is_empty();
+    info!(
+        files = report.downloaded,
+        bytes = downloaded_bytes,
+        failed = report.failed,
+        pending = report.pending.len(),
+        throttled = report.throttled,
+        elapsed_ms = started.elapsed().as_millis(),
+        "Skin library files downloaded"
+    );
     report
 }

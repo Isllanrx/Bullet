@@ -3,7 +3,7 @@ use crate::build::wadalign::patch::WadAlignPatch;
 use crate::error::InjectError;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use xxhash_rust::xxh3::xxh3_64;
 
 fn state_dir() -> Option<PathBuf> {
@@ -131,7 +131,7 @@ pub fn scan_unrestored(_game_dir: &Path) -> Vec<PathBuf> {
         }
     }
     if !dirty.is_empty() {
-        info!(
+        debug!(
             files = dirty.len(),
             "on-disk WAD patches not restored from a previous session"
         );

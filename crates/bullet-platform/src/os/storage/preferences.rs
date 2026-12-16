@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::error::PlatformError;
 
@@ -23,6 +23,12 @@ pub static INJECTION: Preference = Preference::new("injection.json", "skin injec
 
 pub static LIGHT_LOADING: Preference =
     Preference::new("light_loading.json", "light game loading", true);
+
+pub static FULL_LOADING: Preference = Preference::new(
+    "full_loading.json",
+    "full game loading when Bullet starts",
+    false,
+);
 
 pub static IN_CLIENT_UI: Preference = Preference::new(
     "in_client_ui.json",
@@ -72,10 +78,21 @@ pub fn load_reduce_motion() -> bool {
         .map(|d| d.join(REDUCE_MOTION.file))
         .is_some_and(|p| p.exists());
     if custom {
-        return REDUCE_MOTION.load();
+        let enabled = REDUCE_MOTION.load();
+        debug!(
+            enabled,
+            source = "saved",
+            "Reduced motion preference loaded"
+        );
+        return enabled;
     }
     let preferred = system_prefers_reduced_motion();
     REDUCE_MOTION.value.store(preferred, Ordering::Relaxed);
+    debug!(
+        enabled = preferred,
+        source = "system",
+        "Reduced motion preference loaded"
+    );
     preferred
 }
 
@@ -83,6 +100,7 @@ pub fn reset_defaults() -> Result<(), PlatformError> {
     INJECTION.set_enabled(INJECTION.default)?;
     RANDOM_SKIN.set_enabled(RANDOM_SKIN.default)?;
     LIGHT_LOADING.set_enabled(LIGHT_LOADING.default)?;
+    FULL_LOADING.set_enabled(FULL_LOADING.default)?;
     IN_CLIENT_UI.set_enabled(IN_CLIENT_UI.default)?;
     AUTO_ACCEPT.set_enabled(AUTO_ACCEPT.default)?;
     REDUCE_MOTION.set_enabled(system_prefers_reduced_motion())?;
@@ -277,6 +295,10 @@ mod tests {
         assert!(
             !HOOK_LOADING_GAME.default,
             "a late pick must not hook a game that is already loading by default"
+        );
+        assert!(
+            !FULL_LOADING.default,
+            "full loading blocks Bullet at start and is opt-in"
         );
         assert!(
             IN_CLIENT_UI.default,

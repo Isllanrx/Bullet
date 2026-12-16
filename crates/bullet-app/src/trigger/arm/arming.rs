@@ -7,43 +7,16 @@ pub(crate) struct ArmedPatcher {
     pub(crate) armed_before_game: bool,
 
     pub(crate) lcu_skin: Option<u32>,
+
+    pub(crate) arm_id: u64,
+
+    pub(crate) armed_at: std::time::Instant,
 }
 
 pub(crate) struct Arming<'a> {
     pub(crate) key: ArmKey,
     pub(crate) task:
         std::pin::Pin<Box<dyn std::future::Future<Output = Option<ArmedPatcher>> + Send + 'a>>,
-}
-
-pub(crate) fn resume_for_reconnect(
-    running: Option<bullet_inject::overlay_process::OverlayProcess>,
-    wanted: WantedSkin,
-) -> (
-    Option<ArmedPatcher>,
-    Option<bullet_inject::overlay_process::OverlayProcess>,
-) {
-    let running = running.and_then(|mut overlay| match overlay.ready_for_next_game() {
-        Ok(()) => Some(overlay),
-        Err(exit_code) => {
-            warn!(
-                exit_code,
-                "The patcher exited with the game; the reconnect will build a new one"
-            );
-            None
-        }
-    });
-    match (running, wanted) {
-        (Some(overlay), WantedSkin::Skin(key)) => (
-            Some(ArmedPatcher {
-                overlay,
-                key,
-                armed_before_game: true,
-                lcu_skin: None,
-            }),
-            None,
-        ),
-        (running, _) => (None, running),
-    }
 }
 
 pub(crate) async fn next_armed(arming: &mut Option<Arming<'_>>) -> Option<ArmedPatcher> {
@@ -114,8 +87,11 @@ impl InjectionTrigger {
             lobby,
             ..
         } = key;
+        let arm_id = session::next_arm_id();
+        let started = std::time::Instant::now();
 
         info!(
+            arm_id,
             champ_id,
             entry_id = ?entry_id,
             second = ?second,
@@ -154,22 +130,49 @@ impl InjectionTrigger {
             }
         };
         let (armed, lcu_skin) = tokio::join!(self.build_and_arm(key, &exclude), registration);
-        let (overlay, build) = armed?;
+        bullet_app::host::log_resource_sample("arm_end");
+        let Some((overlay, build, provider)) = armed else {
+            debug!(
+                arm_id,
+                total_ms = started.elapsed().as_millis(),
+                "Arm attempt ended without a patcher"
+            );
+            return None;
+        };
 
         let game_already_running = bullet_inject::pipeline::find_new_game(&exclude).is_some();
+        let in_place = provider == bullet_inject::provider::ProviderKind::OnDisk;
         if game_already_running {
             warn!(
+                arm_id,
                 champ_id,
                 entry_id = ?entry_id,
+                provider = ?provider,
                 build_ms = build.elapsed.as_millis(),
+                total_ms = started.elapsed().as_millis(),
                 "Patcher armed after the game process already existed; the hook may land too late for the skin to load"
+            );
+        } else if in_place {
+            info!(
+                arm_id,
+                champ_id,
+                entry_id = ?entry_id,
+                provider = ?provider,
+                lcu_skin = ?lcu_skin,
+                total_ms = started.elapsed().as_millis(),
+                "Patcher armed; the game will be hooked as soon as it starts"
             );
         } else {
             info!(
+                arm_id,
                 champ_id,
                 entry_id = ?entry_id,
+                provider = ?provider,
                 wad_files = build.wad_files,
+                bytes = build.bytes,
                 lcu_skin = ?lcu_skin,
+                build_ms = build.elapsed.as_millis(),
+                total_ms = started.elapsed().as_millis(),
                 "Patcher armed; the game will be hooked as soon as it starts"
             );
         }
@@ -178,6 +181,8 @@ impl InjectionTrigger {
             key,
             armed_before_game: !game_already_running,
             lcu_skin,
+            arm_id,
+            armed_at: std::time::Instant::now(),
         })
     }
 
@@ -188,17 +193,19 @@ impl InjectionTrigger {
     ) -> Option<(
         bullet_inject::overlay_process::OverlayProcess,
         bullet_inject::pipeline::OverlayBuild,
+        bullet_inject::provider::ProviderKind,
     )> {
-        let mods = self.collect_mods(key).await?;
+        let mods = self.collect_mods(key, true).await?;
         let game_dir = self.effective_game_dir(None);
         if bullet_platform::preferences::LIGHT_LOADING.is_enabled() {
             prefer_lazy_wad_checks(&game_dir);
         }
-        let pipeline =
-            InjectionPipeline::new(self.pipeline_config(game_dir), Some(self.state_tx.clone()));
+        let config = self.pipeline_config(game_dir);
+        let provider = config.provider_kind;
+        let pipeline = InjectionPipeline::new(config, Some(self.state_tx.clone()));
 
         match pipeline.arm_excluding(&mods, exclude).await {
-            Ok(armed) => Some(armed),
+            Ok((overlay, build)) => Some((overlay, build, provider)),
             Err(e) => {
                 warn!(
                     error = %e,

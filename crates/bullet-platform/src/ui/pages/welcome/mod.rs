@@ -56,6 +56,11 @@ pub fn show_about_window() {
 }
 
 fn show(content: WelcomeContent, auto_dismiss: Option<Duration>) {
+    debug!(
+        pill = content.pill,
+        auto_dismiss = auto_dismiss.is_some(),
+        "Welcome window requested"
+    );
     if let Err(e) = runtime::run_on_ui(move || open(&content, auto_dismiss)) {
         warn!(error = %e, "The welcome window could not be opened");
     }

@@ -1,19 +1,20 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::Instant;
 
-use bullet_wad::wad::WadFile;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
 use crate::generator::StandardChampion;
+use locale::read_table_cached;
 
+mod locale;
 mod records;
 pub mod rst;
 
 #[cfg(test)]
 mod tests;
 
+pub use locale::{client_locale, language_wad, strategy_for};
 pub use records::{champion_aliases, ships_language_table};
 
 pub const MOD_FOLDER: &str = "bullet_loading_name";
@@ -31,126 +32,6 @@ pub enum Strategy {
     StringOverrides,
     LooseTable,
     Unsupported,
-}
-
-struct CachedTable {
-    path: PathBuf,
-    len: u64,
-    modified: u64,
-    bytes: Arc<Vec<u8>>,
-}
-
-static TABLE_CACHE: Mutex<Option<CachedTable>> = Mutex::new(None);
-
-#[must_use]
-pub fn client_locale(game_dir: &Path) -> Option<String> {
-    let install = game_dir.parent()?;
-    let candidates = [
-        install.join("Config").join("LeagueClientSettings.yaml"),
-        install
-            .join("LeagueClient")
-            .join("Config")
-            .join("LeagueClientSettings.yaml"),
-    ];
-    let text = candidates
-        .iter()
-        .find_map(|p| std::fs::read_to_string(p).ok())?;
-    let mut in_globals = false;
-    let mut globals_indent = 0usize;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let indent = line
-            .bytes()
-            .take_while(|&b| b == b' ' || b == b'\t')
-            .count();
-        if !in_globals {
-            if trimmed == "globals:" {
-                in_globals = true;
-                globals_indent = indent;
-            }
-            continue;
-        }
-        if indent <= globals_indent {
-            break;
-        }
-        if let Some(rest) = trimmed.strip_prefix("locale:") {
-            let val = rest.trim().trim_matches('"').trim_matches('\'');
-            let bytes = val.as_bytes();
-            if bytes.len() == 5
-                && bytes[2] == b'_'
-                && bytes[0].is_ascii_alphabetic()
-                && bytes[1].is_ascii_alphabetic()
-                && bytes[3].is_ascii_alphabetic()
-                && bytes[4].is_ascii_alphabetic()
-            {
-                return Some(val.to_owned());
-            }
-        }
-    }
-    None
-}
-
-#[must_use]
-pub fn language_wad(game_dir: &Path) -> Option<PathBuf> {
-    let wads = records::language_wads(game_dir);
-    if let Some(locale) = client_locale(game_dir) {
-        let target = format!("global.{}.wad.client", locale.to_ascii_lowercase());
-        if let Some(found) = wads.iter().find(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case(&target))
-        }) {
-            return Some(found.clone());
-        }
-    }
-    if wads.len() == 1 {
-        return wads.into_iter().next();
-    }
-    None
-}
-
-#[must_use]
-pub fn strategy_for(game_dir: &Path) -> Strategy {
-    if language_wad(game_dir).is_some() {
-        Strategy::LooseTable
-    } else {
-        Strategy::Unsupported
-    }
-}
-
-fn read_table_cached(wad_path: &Path) -> Option<Arc<Vec<u8>>> {
-    let meta = std::fs::metadata(wad_path).ok()?;
-    let len = meta.len();
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-
-    if let Ok(guard) = TABLE_CACHE.lock()
-        && let Some(cached) = guard.as_ref()
-        && cached.path == wad_path
-        && cached.len == len
-        && cached.modified == modified
-    {
-        return Some(Arc::clone(&cached.bytes));
-    }
-
-    let wad = WadFile::open(wad_path).ok()?;
-    let raw = wad.read(rst::table_hash()).ok()??;
-    let arc = Arc::new(raw);
-    if let Ok(mut guard) = TABLE_CACHE.lock() {
-        *guard = Some(CachedTable {
-            path: wad_path.to_path_buf(),
-            len,
-            modified,
-            bytes: Arc::clone(&arc),
-        });
-    }
-    Some(arc)
 }
 
 fn resolve_skin_display_name(
@@ -218,8 +99,10 @@ pub fn build_loading_name_mod(
 
     let strategy = strategy_for(game_dir);
     if strategy == Strategy::Unsupported {
-        info!(
-            "Install has Global.en_US.wad.client alongside another locale; keeping champion name on loading screen"
+        warn!(
+            language_wads = records::language_wads(game_dir).len(),
+            locale = ?client_locale(game_dir),
+            "Game language archive not resolved; the loading screen keeps the champion name"
         );
         remove_dir_quiet(&final_dir);
         return None;
@@ -236,28 +119,35 @@ pub fn build_loading_name_mod(
     }
 
     let Some(wad_path) = language_wad(game_dir) else {
-        debug!("Game language WAD could not be resolved; skipping loading screen skin name");
+        warn!("Game language archive not resolved; the loading screen keeps the champion name");
         remove_dir_quiet(&final_dir);
         return None;
     };
     let stamp = records::loading_stamp(&wad_path, &active_picks);
-    if std::fs::read_to_string(final_dir.join("META").join("stamp.txt"))
-        .ok()
-        .as_deref()
-        == Some(stamp.as_str())
-    {
-        debug!("Loading screen skin name mod reused unchanged");
-        return Some(MOD_FOLDER.to_owned());
-    }
-    let Some(table) = read_table_cached(&wad_path) else {
-        warn!(wad = %wad_path.display(), "Could not read lol.stringtable from language WAD");
-        remove_dir_quiet(&final_dir);
-        return None;
+    let rebuild = match std::fs::read_to_string(final_dir.join("META").join("stamp.txt")) {
+        Ok(previous) if previous == stamp => {
+            info!(
+                elapsed_ms = started.elapsed().as_millis(),
+                "Loading screen skin name mod reused unchanged"
+            );
+            return Some(MOD_FOLDER.to_owned());
+        }
+        Ok(_) => "stamp_changed",
+        Err(_) => "no_stamp",
+    };
+    let (table, table_cached) = match read_table_cached(&wad_path) {
+        Ok(table) => table,
+        Err(e) => {
+            warn!(wad = %wad_path.display(), error = %e, "Could not read lol.stringtable from language WAD");
+            remove_dir_quiet(&final_dir);
+            return None;
+        }
     };
 
     let partial = mods_dir.join(format!("{MOD_FOLDER}.partial"));
     remove_dir_quiet(&partial);
-    if std::fs::create_dir_all(partial.join("META")).is_err() {
+    if let Err(e) = std::fs::create_dir_all(partial.join("META")) {
+        warn!(folder = %partial.display(), error = %e, "Loading screen skin name mod folder not created");
         return None;
     }
     let (mut texts, mut descriptions, mut total_repointed) = (BTreeMap::new(), Vec::new(), 0usize);
@@ -310,6 +200,9 @@ pub fn build_loading_name_mod(
     }
 
     if texts.is_empty() {
+        info!(
+            "No skin display name found in the string table; the loading screen keeps the champion name"
+        );
         remove_dir_quiet(&partial);
         remove_dir_quiet(&final_dir);
         return None;
@@ -327,6 +220,10 @@ pub fn build_loading_name_mod(
             let Some(patched_table) = rst::with_texts_compact(&table, &updates)
                 .or_else(|| rst::with_texts(&table, &updates))
             else {
+                warn!(
+                    names = updates.len(),
+                    "lol.stringtable could not take the skin names; the loading screen keeps the champion name"
+                );
                 remove_dir_quiet(&partial);
                 return None;
             };
@@ -337,13 +234,13 @@ pub fn build_loading_name_mod(
                 .join("menu")
                 .join("en_us")
                 .join("lol.stringtable");
-            if let Some(parent) = table_dst.parent()
-                && std::fs::create_dir_all(parent).is_err()
-            {
-                remove_dir_quiet(&partial);
-                return None;
+            let written = match table_dst.parent() {
+                Some(parent) => std::fs::create_dir_all(parent),
+                None => Ok(()),
             }
-            if std::fs::write(&table_dst, patched_table).is_err() {
+            .and_then(|()| std::fs::write(&table_dst, patched_table));
+            if let Err(e) = written {
+                warn!(path = %table_dst.display(), error = %e, "Loading screen string table not written");
                 remove_dir_quiet(&partial);
                 return None;
             }
@@ -373,11 +270,11 @@ pub fn build_loading_name_mod(
         }
     };
 
-    let Ok(info_bytes) = serde_json::to_vec(&info_json) else {
-        remove_dir_quiet(&partial);
-        return None;
-    };
-    if std::fs::write(partial.join("META").join("info.json"), info_bytes).is_err() {
+    let written = serde_json::to_vec(&info_json)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| std::fs::write(partial.join("META").join("info.json"), bytes));
+    if let Err(e) = written {
+        warn!(error = %e, "Loading screen skin name mod info not written");
         remove_dir_quiet(&partial);
         return None;
     }
@@ -388,6 +285,6 @@ pub fn build_loading_name_mod(
         remove_dir_quiet(&partial);
         return None;
     }
-    info!(names = ?descriptions, strategy = ?strategy, repointed_records = total_repointed, elapsed_ms = started.elapsed().as_millis(), "Loading screen skin name mod built");
+    info!(names = ?descriptions, strategy = ?strategy, repointed_records = total_repointed, rebuild, table_cached, elapsed_ms = started.elapsed().as_millis(), "Loading screen skin name mod built");
     Some(MOD_FOLDER.to_owned())
 }

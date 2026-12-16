@@ -1,0 +1,255 @@
+use super::*;
+use bullet_inject::provider::on_disk::warm::{WarmOutcome, WarmReport, warm_plan};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+mod plan;
+#[cfg(test)]
+mod tests;
+
+use plan::{WARM_DEBOUNCE, WarmReason, WarmTracker, predicted_pick};
+
+#[derive(Debug)]
+pub(super) enum WarmEnd {
+    Done(WarmReport),
+    Cancelled { started: bool },
+    Skipped(&'static str),
+    Failed(String),
+}
+
+const STOP_GRACE: Duration = Duration::from_millis(250);
+
+type WarmTask<'a> = Pin<Box<dyn Future<Output = WarmEnd> + Send + 'a>>;
+
+struct Running<'a> {
+    key: ArmKey,
+    token: CancellationToken,
+    cancel: Arc<AtomicBool>,
+    started: std::time::Instant,
+    task: WarmTask<'a>,
+}
+
+pub(super) struct Finished {
+    key: ArmKey,
+    end: WarmEnd,
+    elapsed: Duration,
+}
+
+pub(super) struct Ahead<'a> {
+    pub(super) prefetch: bullet_app::prefetch::WadPrefetcher,
+    tracker: WarmTracker,
+    running: Option<Running<'a>>,
+}
+
+impl<'a> Ahead<'a> {
+    pub(super) fn new() -> Self {
+        Self {
+            prefetch: bullet_app::prefetch::WadPrefetcher::new(),
+            tracker: WarmTracker::default(),
+            running: None,
+        }
+    }
+
+    fn launch(
+        &mut self,
+        key: ArmKey,
+        make: impl FnOnce(CancellationToken, Arc<AtomicBool>) -> WarmTask<'a>,
+    ) {
+        let token = CancellationToken::new();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let task = make(token.clone(), Arc::clone(&cancel));
+        self.running = Some(Running {
+            key,
+            token,
+            cancel,
+            started: std::time::Instant::now(),
+            task,
+        });
+    }
+
+    fn cancel_running(&self) {
+        if let Some(running) = &self.running {
+            running.token.cancel();
+            running.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub(super) async fn next_done(&mut self) -> Finished {
+        let Some(running) = self.running.as_mut() else {
+            return std::future::pending().await;
+        };
+        let end = running.task.as_mut().await;
+        let finished = Finished {
+            key: running.key,
+            end,
+            elapsed: running.started.elapsed(),
+        };
+        self.running = None;
+        finished
+    }
+
+    pub(super) async fn stop(&mut self) {
+        self.prefetch.cancel();
+        if !self.tracker.stop() {
+            return;
+        }
+        self.cancel_running();
+        if let Some(running) = self.running.take() {
+            let end = match tokio::time::timeout(STOP_GRACE, running.task).await {
+                Ok(end) => end,
+                Err(_) => {
+                    warn!(
+                        champ_id = running.key.champ_id,
+                        entry_id = ?running.key.entry_id,
+                        grace_ms = STOP_GRACE.as_millis(),
+                        "Pick warm-up did not stop in time; it is dropped so the arm does not wait, and its blocking work ends at its next entry"
+                    );
+                    WarmEnd::Cancelled { started: true }
+                }
+            };
+            log_end(running.key, &end, running.started.elapsed());
+            self.tracker
+                .finished(running.key, matches!(end, WarmEnd::Done(_)));
+        }
+    }
+}
+
+fn log_end(key: ArmKey, end: &WarmEnd, elapsed: Duration) {
+    let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    let (champ_id, entry_id) = (key.champ_id, key.entry_id);
+    match end {
+        WarmEnd::Done(report) => info!(
+            champ_id,
+            entry_id = ?entry_id,
+            elapsed_ms,
+            entries = report.entries,
+            placed = report.placed,
+            hits = report.hits,
+            misses = report.misses,
+            own_ms = report.own_ms,
+            outcome = "done",
+            "Pick warm-up finished; the arm for this skin reuses its compressed payloads"
+        ),
+        WarmEnd::Cancelled { started: true } => info!(
+            champ_id,
+            entry_id = ?entry_id,
+            elapsed_ms,
+            outcome = "cancelled",
+            "Pick warm-up stopped: the selection changed or the real arm started"
+        ),
+        WarmEnd::Cancelled { started: false } => debug!(
+            champ_id,
+            entry_id = ?entry_id,
+            "Pick warm-up dropped during its debounce"
+        ),
+        WarmEnd::Skipped(reason @ ("already_warmed" | "patch_on_disk")) => info!(
+            champ_id,
+            entry_id = ?entry_id,
+            elapsed_ms,
+            reason,
+            outcome = "skipped",
+            "Pick warm-up skipped"
+        ),
+        WarmEnd::Skipped(reason) => debug!(
+            champ_id,
+            entry_id = ?entry_id,
+            reason,
+            "Pick warm-up not needed"
+        ),
+        WarmEnd::Failed(error) => info!(
+            champ_id,
+            entry_id = ?entry_id,
+            elapsed_ms,
+            error = %error,
+            outcome = "failed",
+            "Pick warm-up failed; the arm computes the payloads itself"
+        ),
+    }
+}
+
+impl InjectionTrigger {
+    pub(super) fn update_warm<'a>(
+        &'a self,
+        ahead: &mut Ahead<'a>,
+        state: &bullet_core::state::AppState,
+        busy: bool,
+    ) {
+        let predicted = predicted_pick(state);
+        let step = ahead.tracker.observe(predicted.map(|(key, _)| key), busy);
+        if step.cancel_running {
+            ahead.cancel_running();
+        }
+        if let Some(key) = step.skipped {
+            log_end(key, &WarmEnd::Skipped("already_warmed"), Duration::ZERO);
+        }
+        if let Some(key) = step.start {
+            let reason = predicted.map_or(WarmReason::ChampSelect, |(_, reason)| reason);
+            self.launch_warm(ahead, key, reason);
+        }
+    }
+
+    pub(super) fn warm_finished<'a>(&'a self, ahead: &mut Ahead<'a>, done: Finished) {
+        log_end(done.key, &done.end, done.elapsed);
+        let warmed = matches!(done.end, WarmEnd::Done(_));
+        if let Some(next) = ahead.tracker.finished(done.key, warmed) {
+            let reason = predicted_pick(&self.state_rx.borrow())
+                .map_or(WarmReason::ChampSelect, |(_, reason)| reason);
+            self.launch_warm(ahead, next, reason);
+        }
+    }
+
+    fn launch_warm<'a>(&'a self, ahead: &mut Ahead<'a>, key: ArmKey, reason: WarmReason) {
+        ahead.launch(key, |token, cancel| {
+            Box::pin(self.warm_pick(key, reason, token, cancel))
+        });
+    }
+
+    async fn warm_pick(
+        &self,
+        key: ArmKey,
+        reason: WarmReason,
+        token: CancellationToken,
+        cancel: Arc<AtomicBool>,
+    ) -> WarmEnd {
+        tokio::select! {
+            () = token.cancelled() => return WarmEnd::Cancelled { started: false },
+            () = tokio::time::sleep(WARM_DEBOUNCE) => {}
+        }
+        if !bullet_platform::preferences::INJECTION.is_enabled() || !tools_ready(&self.paths) {
+            return WarmEnd::Skipped("injection_unavailable");
+        }
+        let config = self.pipeline_config(self.effective_game_dir(None));
+        if config.provider_kind != bullet_inject::provider::ProviderKind::OnDisk {
+            return WarmEnd::Skipped("provider");
+        }
+        debug!(
+            champ_id = key.champ_id,
+            entry_id = ?key.entry_id,
+            reason = ?reason,
+            "Pick warm-up started: building this skin's payloads before the arm"
+        );
+        let collected = tokio::select! {
+            mods = prepare::Prep::Warm.scope(self.collect_mods(key, false)) => mods,
+            () = token.cancelled() => return WarmEnd::Cancelled { started: true },
+        };
+        let Some(mods) = collected else {
+            return WarmEnd::Failed("nothing could be prepared".to_owned());
+        };
+        let plan = warm_plan(&config, &mods, cancel);
+        tokio::pin!(plan);
+        let result = tokio::select! {
+            result = &mut plan => result,
+            () = token.cancelled() => return WarmEnd::Cancelled { started: true },
+        };
+        match result {
+            Ok(WarmOutcome::Done(report)) => WarmEnd::Done(report),
+            Ok(WarmOutcome::PatchOnDisk) => WarmEnd::Skipped("patch_on_disk"),
+            Err(bullet_inject::error::InjectError::Cancelled) => {
+                WarmEnd::Cancelled { started: true }
+            }
+            Err(e) => WarmEnd::Failed(e.to_string()),
+        }
+    }
+}

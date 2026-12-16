@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tracing::debug;
+use tracing::warn;
 
 use super::TrayEvent;
 use crate::error::PlatformError;
@@ -62,11 +62,11 @@ impl TrayController {
             .name("bullet-notify".into())
             .spawn(move || {
                 if !crate::shell::notify(&title, &body) {
-                    debug!(title, "The macOS notification was not shown");
+                    warn!(title, "The macOS notification was not shown");
                 }
             });
         if let Err(e) = spawned {
-            debug!(error = %e, "The macOS notification thread could not start");
+            warn!(error = %e, "The macOS notification thread could not start");
         }
     }
 

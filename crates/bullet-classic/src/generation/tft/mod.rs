@@ -102,14 +102,14 @@ fn read_target_bytes(
     game_dir: &Path,
     category: TftCategory,
     target_hash: u64,
-) -> Result<Option<Vec<u8>>, ClassicError> {
+) -> Result<Option<(Vec<u8>, PathBuf)>, ClassicError> {
     for wad_file_path in candidate_wads_for(game_dir, category) {
         if !wad_file_path.is_file() {
             continue;
         }
         let wad = WadFile::open(&wad_file_path)?;
         if let Some(raw) = wad.read(target_hash)? {
-            return Ok(Some(raw));
+            return Ok(Some((raw, wad_file_path)));
         }
     }
     Ok(None)
@@ -120,24 +120,26 @@ fn apply_swap(
     partial_dir: &Path,
     category: TftCategory,
     swap: &TftSwap,
-) -> Result<bool, ClassicError> {
+) -> Result<Option<usize>, ClassicError> {
     let Some(donor) = normalize_asset_path(&swap.donor_path) else {
         warn!(donor = %swap.donor_path, ?category, "Invalid TFT donor path; skipped");
-        return Ok(false);
+        return Ok(None);
     };
     let Some(target) = normalize_asset_path(&swap.target_path) else {
         warn!(target = %swap.target_path, ?category, "Invalid TFT target path; skipped");
-        return Ok(false);
+        return Ok(None);
     };
     if donor == target {
-        return Ok(false);
+        debug!(target = %target, ?category, "TFT swap names the same entry twice; skipped");
+        return Ok(None);
     }
 
     let hash = wad_path_hash(&target);
-    let Some(raw) = read_target_bytes(game_dir, category, hash)? else {
-        debug!(target = %target, ?category, "TFT target entry missing in WAD");
-        return Ok(false);
+    let Some((raw, wad)) = read_target_bytes(game_dir, category, hash)? else {
+        warn!(target = %target, ?category, "TFT target entry missing in the game archives; skipped");
+        return Ok(None);
     };
+    debug!(target = %target, ?category, wad = %wad.display(), "TFT target entry read");
 
     let output = if target.ends_with(".bin") && donor.ends_with(".bin") {
         remap_prop_bytes(&raw, &donor, &target)?
@@ -152,8 +154,9 @@ fn apply_swap(
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let bytes = output.len();
     std::fs::write(&dst, output)?;
-    Ok(true)
+    Ok(Some(bytes))
 }
 
 fn remove_dir_quiet(path: &Path) {
@@ -167,6 +170,7 @@ pub fn build_tft_mod(
     mods_dir: &Path,
     loadout: &TftLoadout,
 ) -> Result<Option<String>, ClassicError> {
+    let started = std::time::Instant::now();
     let final_dir = mods_dir.join(TFT_MOD_FOLDER);
     if loadout.is_empty() {
         remove_dir_quiet(&final_dir);
@@ -177,7 +181,7 @@ pub fn build_tft_mod(
     remove_dir_quiet(&partial);
     std::fs::create_dir_all(partial.join("META"))?;
 
-    let mut applied = Vec::new();
+    let (mut applied, mut skipped, mut bytes) = (Vec::new(), 0usize, 0usize);
     let pairs = [
         (TftCategory::Tactician, loadout.tactician.as_ref()),
         (TftCategory::Boom, loadout.boom.as_ref()),
@@ -185,15 +189,24 @@ pub fn build_tft_mod(
         (TftCategory::Arena, loadout.arena.as_ref()),
     ];
 
-    for (category, maybe_swap) in pairs {
-        if let Some(swap) = maybe_swap
-            && apply_swap(game_dir, &partial, category, swap)?
-        {
-            applied.push(swap.name.clone());
+    for (category, swap) in pairs
+        .into_iter()
+        .filter_map(|(category, swap)| Some((category, swap?)))
+    {
+        match apply_swap(game_dir, &partial, category, swap)? {
+            Some(written) => {
+                applied.push(swap.name.clone());
+                bytes += written;
+            }
+            None => skipped += 1,
         }
     }
 
     if applied.is_empty() {
+        warn!(
+            skipped,
+            "No TFT cosmetic could be applied; the TFT mod is not built"
+        );
         remove_dir_quiet(&partial);
         remove_dir_quiet(&final_dir);
         return Ok(None);
@@ -211,7 +224,13 @@ pub fn build_tft_mod(
 
     remove_dir_quiet(&final_dir);
     std::fs::rename(&partial, &final_dir)?;
-    info!(items = ?applied, "TFT cosmetics mod built");
+    info!(
+        items = ?applied,
+        skipped,
+        bytes,
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "TFT cosmetics mod built"
+    );
     Ok(Some(TFT_MOD_FOLDER.to_owned()))
 }
 

@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
-use tracing::debug;
+use tracing::{debug, info, warn};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_CANCELLED, ERROR_NO_MORE_ITEMS, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
@@ -32,6 +32,7 @@ const ELEVATED_WAIT_MS: u32 = 120_000;
 pub use super::ElevatedRun;
 
 pub fn run_elevated(exe: &Path, parameters: &str) -> Result<ElevatedRun, PlatformError> {
+    let started = std::time::Instant::now();
     let file = HSTRING::from(exe.as_os_str());
     let parameters = HSTRING::from(parameters);
     let mut info = SHELLEXECUTEINFOW {
@@ -45,6 +46,7 @@ pub fn run_elevated(exe: &Path, parameters: &str) -> Result<ElevatedRun, Platfor
     };
     if let Err(e) = unsafe { ShellExecuteExW(&mut info) } {
         if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+            info!(exe = %exe.display(), elapsed_ms = elapsed_ms(started), "UAC prompt declined");
             return Ok(ElevatedRun::Declined);
         }
         return Err(e.into());
@@ -67,7 +69,20 @@ pub fn run_elevated(exe: &Path, parameters: &str) -> Result<ElevatedRun, Platfor
         Err(PlatformError::Win32(windows::core::Error::from_thread()))
     };
     let _ = unsafe { CloseHandle(info.hProcess) }; // ignore-ok: the handle is released whether the elevated process finished or not
+    let elapsed_ms = elapsed_ms(started);
+    match &result {
+        Ok(code) => {
+            info!(exe = %exe.display(), exit_code = code, elapsed_ms, "Elevated process finished")
+        }
+        Err(e) => {
+            warn!(exe = %exe.display(), elapsed_ms, error = %e, "Elevated process did not finish")
+        }
+    }
     result.map(ElevatedRun::Finished)
+}
+
+fn elapsed_ms(started: std::time::Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 pub fn is_elevated() -> bool {
@@ -103,11 +118,15 @@ pub fn is_process_elevated(pid: u32) -> Option<bool> {
         return None;
     }
     unsafe {
-        let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let unreadable =
+            |e: &windows::core::Error| debug!(pid, error = %e, "Process elevation unreadable");
+        let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+            .inspect_err(unreadable)
+            .ok()?;
         let mut token = HANDLE::default();
         let opened = OpenProcessToken(proc, TOKEN_QUERY, &mut token);
         let _ = CloseHandle(proc); // ignore-ok: process handle released after token open
-        opened.ok()?;
+        opened.inspect_err(unreadable).ok()?;
         let mut elevation = TOKEN_ELEVATION::default();
         let mut ret_len = 0u32;
         let ok = GetTokenInformation(
@@ -118,7 +137,9 @@ pub fn is_process_elevated(pid: u32) -> Option<bool> {
             &mut ret_len,
         );
         let _ = CloseHandle(token); // ignore-ok: token handle released after query
-        ok.ok().map(|()| elevation.TokenIsElevated != 0)
+        ok.inspect_err(unreadable)
+            .ok()
+            .map(|()| elevation.TokenIsElevated != 0)
     }
 }
 
@@ -157,12 +178,12 @@ fn strip_runas_tokens(value: &str) -> Option<String> {
     }
 }
 
-fn clear_layers_hive(hive: HKEY) -> usize {
+fn clear_layers_hive(hive: HKEY, hive_name: &'static str) -> usize {
     let sub: Vec<u16> = "Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers\0"
         .encode_utf16()
         .collect();
     let mut key = HKEY::default();
-    if unsafe {
+    let opened = unsafe {
         RegOpenKeyExW(
             hive,
             PCWSTR(sub.as_ptr()),
@@ -170,9 +191,13 @@ fn clear_layers_hive(hive: HKEY) -> usize {
             KEY_READ | KEY_SET_VALUE,
             &mut key,
         )
-    }
-    .is_err()
-    {
+    };
+    if opened.is_err() {
+        debug!(
+            hive = hive_name,
+            status = opened.0,
+            "Compatibility layers key not writable"
+        );
         return 0;
     }
     let mut updates: Vec<(String, String)> = Vec::new();
@@ -217,28 +242,40 @@ fn clear_layers_hive(hive: HKEY) -> usize {
             updates.push((name, cleaned));
         }
     }
-    let mut fixed = 0usize;
+    let mut fixed = Vec::new();
+    let mut failed = Vec::new();
     for (name, cleaned) in updates {
         let name_w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        let ok = if cleaned.is_empty() {
-            unsafe { RegDeleteValueW(key, PCWSTR(name_w.as_ptr())) }.is_ok()
+        let action = if cleaned.is_empty() {
+            "deleted"
+        } else {
+            "rewritten"
+        };
+        let status = if cleaned.is_empty() {
+            unsafe { RegDeleteValueW(key, PCWSTR(name_w.as_ptr())) }
         } else {
             let val_w: Vec<u16> = cleaned.encode_utf16().chain(std::iter::once(0)).collect();
             let raw =
                 unsafe { std::slice::from_raw_parts(val_w.as_ptr().cast::<u8>(), val_w.len() * 2) };
             unsafe { RegSetValueExW(key, PCWSTR(name_w.as_ptr()), Some(0), REG_SZ, Some(raw)) }
-                .is_ok()
         };
-        if ok {
-            fixed += 1;
+        if status.is_ok() {
+            fixed.push(format!("{name} ({action})"));
+        } else {
+            failed.push(format!("{name} ({action}, status {})", status.0));
         }
     }
     let _ = unsafe { RegCloseKey(key) }; // ignore-ok: close layers registry key
-    fixed
+    if !failed.is_empty() {
+        warn!(hive = hive_name, fixed = ?fixed, failed = ?failed, "Some Riot run-as-admin compatibility flags could not be cleared");
+    } else if !fixed.is_empty() {
+        info!(hive = hive_name, fixed = ?fixed, "Riot run-as-admin compatibility flags cleared");
+    }
+    fixed.len()
 }
 
 pub fn clear_riot_runas_compat_flags() -> usize {
-    clear_layers_hive(HKEY_CURRENT_USER) + clear_layers_hive(HKEY_LOCAL_MACHINE)
+    clear_layers_hive(HKEY_CURRENT_USER, "HKCU") + clear_layers_hive(HKEY_LOCAL_MACHINE, "HKLM")
 }
 
 fn wide_null(s: &OsStr) -> Vec<u16> {
@@ -252,10 +289,11 @@ pub fn spawn_unelevated(exe: &Path, args: &[&str]) -> Result<(), PlatformError> 
         if let Some(dir) = exe.parent() {
             cmd.current_dir(dir);
         }
-        cmd.spawn().map_err(|source| PlatformError::Io {
+        let child = cmd.spawn().map_err(|source| PlatformError::Io {
             context: format!("spawning {}", exe.display()),
             source,
         })?;
+        info!(exe = %exe.display(), child_pid = child.id(), via = "direct", "Unelevated process started");
         return Ok(());
     }
     unsafe {
@@ -341,34 +379,10 @@ pub fn spawn_unelevated(exe: &Path, args: &[&str]) -> Result<(), PlatformError> 
         res?;
         let _ = CloseHandle(pi.hThread); // ignore-ok: child thread handle released
         let _ = CloseHandle(pi.hProcess); // ignore-ok: child process handle released
+        info!(exe = %exe.display(), child_pid = pi.dwProcessId, via = "shell_token", shell_pid, "Unelevated process started");
         Ok(())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_is_elevated_and_process_elevation_query() {
-        let own = is_elevated();
-        assert_eq!(is_process_elevated(std::process::id()), Some(own));
-        assert_eq!(is_process_elevated(0), None);
-    }
-
-    #[test]
-    fn test_strip_runas_tokens_preserves_other_layers() {
-        assert_eq!(strip_runas_tokens("~ RUNASADMIN"), Some(String::new()));
-        assert_eq!(
-            strip_runas_tokens("~ RUNASADMIN WIN8RTM"),
-            Some("~ WIN8RTM".into())
-        );
-        assert_eq!(strip_runas_tokens("~ WIN8RTM"), None);
-        assert!(is_riot_or_league_exe_key(
-            r"D:\Riot Games\Riot Client\RiotClientServices.exe"
-        ));
-        assert!(!is_riot_or_league_exe_key(
-            r"C:\Program Files\Rose\Rose.exe"
-        ));
-    }
-}
+mod tests;

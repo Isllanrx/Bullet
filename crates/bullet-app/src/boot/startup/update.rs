@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bullet_app::ltk_update;
-use bullet_app::self_update::{self, Offer, PendingUpdate, StagedSetup};
+use bullet_app::self_update::{self, Offer, PendingUpdate, StagedSetup, handoff};
 use bullet_app::update_check;
 use bullet_core::phase::GamePhase;
 use bullet_core::state::StateReceiver;
@@ -12,10 +12,12 @@ use bullet_platform::i18n;
 use bullet_platform::single_instance::SingleInstanceGuard;
 use bullet_platform::tray::TrayController;
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 const DISMISS_RETRY: Duration = Duration::from_millis(200);
 const DISMISS_ATTEMPTS: u32 = 25;
+const SETUP_POLL: Duration = Duration::from_millis(100);
+const SETUP_WAIT_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone)]
 pub struct UpdateOffer {
@@ -68,7 +70,8 @@ pub async fn offer(ctx: UpdateOffer, offer: Offer) {
         }
     }
     info!(version, "The user accepted the update");
-    if !wait_until(&ctx, self_update::can_install).await {
+    let mut told_wait = false;
+    if !wait_for_idle(&ctx, &version, &mut told_wait).await {
         return;
     }
     let downloaded = tokio::select! {
@@ -91,7 +94,7 @@ pub async fn offer(ctx: UpdateOffer, offer: Offer) {
             return;
         }
     };
-    if !wait_until(&ctx, self_update::can_install).await {
+    if !wait_for_idle(&ctx, &version, &mut told_wait).await {
         return;
     }
     info!(version, setup = %setup.path.display(), "Update verified; closing Bullet to install it");
@@ -206,6 +209,20 @@ async fn ask_dialog(
     None
 }
 
+async fn wait_for_idle(ctx: &UpdateOffer, version: &str, told: &mut bool) -> bool {
+    let phase = ctx.state_rx.borrow().phase;
+    if self_update::must_announce_wait(phase, *told) {
+        *told = true;
+        let text = i18n::text();
+        info!(version, phase = ?phase, "The accepted update waits for the match to end before it installs");
+        ctx.tray.notify(
+            &i18n::fill(text.update_waiting_title, "version", version),
+            text.update_waiting_body,
+        );
+    }
+    wait_until(ctx, self_update::can_install).await
+}
+
 async fn wait_until(ctx: &UpdateOffer, ready: fn(GamePhase) -> bool) -> bool {
     let mut state_rx = ctx.state_rx.clone();
     while !ready(state_rx.borrow_and_update().phase) {
@@ -246,26 +263,111 @@ pub fn run_installer(install: Option<Install>, instance_guard: Option<SingleInst
     };
     let mut command = std::process::Command::new(&install.setup.path);
     command.args(self_update::SILENT_INSTALL);
-    #[cfg(windows)]
-    if let Some(dir) = std::env::current_exe()
+    let install_dir = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
-    {
-        command.raw_arg(format!("/DIR=\"{}\"", dir.display()));
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    let setup_log_file = setup_log_path(install.setup.version);
+    let extra_args = handoff::installer_args(install_dir.as_deref(), setup_log_file.as_deref());
+    #[cfg(windows)]
+    for arg in &extra_args {
+        command.raw_arg(arg);
     }
-    match command.spawn().and_then(|mut setup| setup.wait()) {
-        Ok(status) if status.success() => {}
-        Ok(status) => {
-            warn!(
-                exit_code = status.code(),
-                setup = %install.setup.path.display(),
-                "The installer stopped before updating, or Windows permission was declined"
+    let setup_started = || {
+        setup_log_file
+            .as_deref()
+            .map(|log| handoff::log_shows_setup_start(log).unwrap_or(false))
+    };
+    let setup_log = setup_log_file.as_ref().map_or_else(
+        || String::from("%TEMP%\\Setup Log <date> #<n>.txt"),
+        |log| log.display().to_string(),
+    );
+    let marker = match handoff::begin(&install.setup, &setup_log) {
+        Ok(marker) => Some(marker),
+        Err(e) => {
+            warn!(error = %e, "The update handoff was not recorded; the next start cannot confirm the update");
+            None
+        }
+    };
+    let started = std::time::Instant::now();
+    let setup_path = install.setup.path.display();
+    let spawned = command.spawn();
+    let followed = spawned.is_ok();
+    let wait = match spawned {
+        Ok(mut child) => {
+            info!(
+                pid = child.id(),
+                setup = %setup_path,
+                args = %format!("{} {}", self_update::SILENT_INSTALL.join(" "), extra_args.join(" ")),
+                setup_log,
+                "Installer started; Bullet waits until the setup takes over"
             );
-            relaunch();
+            let clock = handoff::WaitClock {
+                poll: SETUP_POLL,
+                limit: SETUP_WAIT_LIMIT,
+                elapsed: || started.elapsed(),
+            };
+            handoff::wait_for_setup(|| child.try_wait(), || setup_started() == Some(true), clock)
         }
         Err(e) => {
-            error!(error = %e, setup = %install.setup.path.display(), "The installer could not be started; Bullet reopens");
-            relaunch();
+            error!(error = %e, setup = %setup_path, "The installer could not be started; Bullet reopens");
+            handoff::SetupWait::Exited(Err(e))
+        }
+    };
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let ran = match wait {
+        handoff::SetupWait::TookOver => Some(true),
+        _ => setup_started(),
+    };
+    match &wait {
+        handoff::SetupWait::TookOver => info!(
+            elapsed_ms,
+            setup_log,
+            "The setup took over; Bullet exits so it can replace the files, and the setup reopens Bullet"
+        ),
+        handoff::SetupWait::Exited(Ok(status)) if status.success() => {
+            info!(
+                elapsed_ms,
+                setup_log, "Installer finished without closing Bullet"
+            );
+        }
+        handoff::SetupWait::Exited(Ok(status)) => warn!(
+            exit_code = status.code(),
+            elapsed_ms,
+            setup = %setup_path,
+            setup_log,
+            setup_ran = ?ran,
+            "The installer stopped before updating, or Windows permission was declined"
+        ),
+        handoff::SetupWait::Exited(Err(e)) if followed => {
+            warn!(error = %e, elapsed_ms, setup = %setup_path, "The installer could not be followed after it started; Bullet reopens");
+        }
+        handoff::SetupWait::Exited(Err(_)) => {}
+        handoff::SetupWait::TimedOut => warn!(
+            elapsed_ms,
+            setup = %setup_path,
+            setup_log,
+            "The installer neither took over nor finished within 10 minutes; Bullet exits without reopening itself and leaves the setup running"
+        ),
+    }
+    if handoff::parent_relaunches(&wait, ran) {
+        if let Some(marker) = marker
+            && let Err(e) = std::fs::remove_file(&marker)
+        {
+            debug!(path = %marker.display(), error = %e, "The update handoff was not removed after a failed install");
+        }
+        relaunch();
+    }
+}
+
+fn setup_log_path(version: update_check::Version) -> Option<PathBuf> {
+    let prepared = bullet_platform::paths::logs_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|dir| handoff::prepare_setup_log(&dir, version));
+    match prepared {
+        Ok(log) => Some(log),
+        Err(e) => {
+            warn!(error = %e, "The setup log cannot be written to the logs folder; the installer writes it to the temp folder");
+            None
         }
     }
 }

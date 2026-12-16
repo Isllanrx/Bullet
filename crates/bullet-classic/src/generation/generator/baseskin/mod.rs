@@ -5,7 +5,7 @@ use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::tree::{self, Value};
 use bullet_wad::prop::{parse_prop_file, serialize_prop_file};
 use bullet_wad::wad::WadFile;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::error::ClassicError;
 use crate::gear_toggle::{bin_error, h};
@@ -74,25 +74,30 @@ fn write_rebuilt_asset(
     data: Vec<u8>,
 ) -> Result<(), ClassicError> {
     let before_bytes = data.len();
-    let (data, transform) = mesh::rebuild_mesh(data);
+    let (data, transform, refused) = mesh::rebuild_mesh(data);
     let after_bytes = data.len();
     let dst = wad_root.join(base_path.to_ascii_lowercase());
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(dst, data)?;
-    info!(
-        source_path = %source_path.to_ascii_lowercase(),
-        base_path = %base_path.to_ascii_lowercase(),
-        transform,
-        before_bytes,
-        after_bytes,
-        "Base-skin mesh asset rebuilt"
-    );
+    let source_path = source_path.to_ascii_lowercase();
+    if let Some(reason) = refused {
+        warn!(source_path = %source_path, transform, reason, "Base-skin mesh not rebuilt structurally; padded instead");
+    } else {
+        debug!(source_path = %source_path, base_path = %base_path.to_ascii_lowercase(), transform, before_bytes, after_bytes, "Base-skin mesh asset rebuilt");
+    }
     Ok(())
 }
 
-fn log_post_rebase_summary(character: &str, fields: &[tree::Field]) {
+struct RebaseOutcome {
+    skin_name_rebased: bool,
+    meshes_rebuilt: usize,
+    mesh_skipped: Vec<String>,
+    audio_rebased: bool,
+}
+
+fn log_post_rebase_summary(character: &str, fields: &[tree::Field], outcome: &RebaseOutcome) {
     let skin_name = tree::field(fields, h("championSkinName")).and_then(raw_text);
     let mesh = tree::field(fields, h("skinMeshProperties")).and_then(Value::fields);
     let skeleton = mesh.and_then(|m| tree::field(m, h("skeleton")).and_then(raw_text));
@@ -142,6 +147,10 @@ fn log_post_rebase_summary(character: &str, fields: &[tree::Field]) {
         tag_event_list = ?tags,
         bank_units = ?unit_names,
         remaining_skin_refs = remaining_skin_refs.len(),
+        skin_name_rebased = outcome.skin_name_rebased,
+        meshes_rebuilt = outcome.meshes_rebuilt,
+        mesh_skipped = ?outcome.mesh_skipped,
+        audio_rebased = outcome.audio_rebased,
         "Base-skin identity rebase summary"
     );
     if !remaining_skin_refs.is_empty() {
@@ -189,6 +198,12 @@ pub(crate) fn rebase_slot0_identity(
     };
     let mut fields = tree::parse_fields(&entry.body).map_err(bin_error)?;
     let mut changed = false;
+    let mut outcome = RebaseOutcome {
+        skin_name_rebased: false,
+        meshes_rebuilt: 0,
+        mesh_skipped: Vec::new(),
+        audio_rebased: false,
+    };
 
     let current_skin_name = tree::field(&fields, h("championSkinName")).and_then(raw_text);
     let desired_skin_name = base.skin_name.clone().or_else(|| {
@@ -199,7 +214,7 @@ pub(crate) fn rebase_slot0_identity(
     });
     if let Some(ref base_name) = desired_skin_name {
         if current_skin_name.as_deref() != Some(base_name.as_str()) {
-            info!(
+            debug!(
                 character,
                 skin_name_before = ?current_skin_name,
                 skin_name_after = %base_name,
@@ -207,6 +222,7 @@ pub(crate) fn rebase_slot0_identity(
             );
             tree::set_field(&mut fields, h("championSkinName"), text(base_name));
             changed = true;
+            outcome.skin_name_rebased = true;
         }
     }
 
@@ -225,6 +241,9 @@ pub(crate) fn rebase_slot0_identity(
             };
             let skin_key = skin_path.to_ascii_lowercase();
             let Some(base_path) = base_path_opt else {
+                outcome
+                    .mesh_skipped
+                    .push(format!("{field_name}:base_names_none"));
                 continue;
             };
             let base_key = base_path.to_ascii_lowercase();
@@ -236,6 +255,7 @@ pub(crate) fn rebase_slot0_identity(
                     && let Some(bytes) = read_source_asset(wad, wad_root, &skin_path)?
                 {
                     write_rebuilt_asset(wad_root, &skin_path, &skin_path, bytes)?;
+                    outcome.meshes_rebuilt += 1;
                     shipped.insert(skin_key.clone(), skin_key);
                 }
                 continue;
@@ -245,6 +265,7 @@ pub(crate) fn rebase_slot0_identity(
                 if local.is_file() {
                     let bytes = std::fs::read(&local)?;
                     write_rebuilt_asset(wad_root, &skin_path, base_path, bytes)?;
+                    outcome.meshes_rebuilt += 1;
                 }
                 shipped.insert(base_key, skin_key);
                 continue;
@@ -252,15 +273,20 @@ pub(crate) fn rebase_slot0_identity(
             if wad.contains(wad_path_hash(&skin_key)) {
                 continue;
             }
-            if let Some(bytes) = read_source_asset(wad, wad_root, &skin_path)? {
-                write_rebuilt_asset(wad_root, &skin_path, base_path, bytes)?;
-                let local_src = wad_root.join(&skin_key);
-                if local_src.is_file() && skin_key != base_key {
-                    let _ = std::fs::remove_file(&local_src); // ignore-ok: remove duplicate generated mesh after relocating to base path
-                }
-                shipped.insert(base_key, skin_key);
-                updates.push((field_name, base_path.to_owned()));
+            let Some(bytes) = read_source_asset(wad, wad_root, &skin_path)? else {
+                outcome
+                    .mesh_skipped
+                    .push(format!("{field_name}:asset_missing"));
+                continue;
+            };
+            write_rebuilt_asset(wad_root, &skin_path, base_path, bytes)?;
+            outcome.meshes_rebuilt += 1;
+            let local_src = wad_root.join(&skin_key);
+            if local_src.is_file() && skin_key != base_key {
+                let _ = std::fs::remove_file(&local_src); // ignore-ok: remove duplicate generated mesh after relocating to base path
             }
+            shipped.insert(base_key, skin_key);
+            updates.push((field_name, base_path.to_owned()));
         }
         updates
     };
@@ -285,9 +311,10 @@ pub(crate) fn rebase_slot0_identity(
         shipped,
     )? {
         changed = true;
+        outcome.audio_rebased = true;
     }
 
-    log_post_rebase_summary(character, &fields);
+    log_post_rebase_summary(character, &fields, &outcome);
 
     if !changed {
         return Ok(generated);
@@ -301,5 +328,7 @@ mod banks;
 mod mesh;
 mod units;
 
+#[cfg(test)]
+mod audio_probe_tests;
 #[cfg(test)]
 mod tests;

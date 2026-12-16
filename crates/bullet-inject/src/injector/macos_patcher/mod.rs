@@ -27,8 +27,13 @@ pub fn prepare_macos_overlay_prefix(overlay_dir: &Path) -> Result<String, Inject
         if link_path.exists() || link_path.symlink_metadata().is_ok() {
             let _ = std::fs::remove_file(link_path); // ignore-ok: replace previous symlink
         }
-        if std::os::unix::fs::symlink(overlay_dir, link_path).is_ok() {
-            return Ok(format!("{MACOS_OVERLAY_SYMLINK}/"));
+        match std::os::unix::fs::symlink(overlay_dir, link_path) {
+            Ok(()) => return Ok(format!("{MACOS_OVERLAY_SYMLINK}/")),
+            Err(e) => warn!(
+                link = MACOS_OVERLAY_SYMLINK,
+                error = %e,
+                "Overlay symlink not created; the full overlay path is used as the prefix"
+            ),
         }
     }
     let mut raw = overlay_dir.display().to_string();
@@ -114,6 +119,7 @@ pub async fn spawn_macos_patcher(
     })?;
 
     OverlayManager::prepare_overlay_dir(&overlay_dir)?;
+    let started = std::time::Instant::now();
     let fresh =
         crate::overlay_cache::OverlayCache::is_fresh(&game_dir, mods_dir, &overlay_dir, mods);
     if fresh.is_none() {
@@ -127,7 +133,11 @@ pub async fn spawn_macos_patcher(
         })
         .await
         .map_err(|e| InjectError::Overlay(format!("macOS overlay build task failed: {e}")))??;
-        let _ = crate::overlay_cache::OverlayCache::record(&game_dir, mods_dir, &overlay_dir, mods); // ignore-ok: cache recording is best-effort
+        if let Err(e) =
+            crate::overlay_cache::OverlayCache::record(&game_dir, mods_dir, &overlay_dir, mods)
+        {
+            warn!(error = %e, "Overlay cache fingerprint not recorded; the next match rebuilds this overlay");
+        }
     }
 
     let prefix = prepare_macos_overlay_prefix(&overlay_dir)?;
@@ -135,6 +145,8 @@ pub async fn spawn_macos_patcher(
         prefix = %prefix,
         overlay = %overlay_dir.display(),
         mods = ?mods,
+        reused = fresh.is_some(),
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         "macOS Mach-O patcher armed with native WAD overlay"
     );
 
@@ -144,6 +156,7 @@ pub async fn spawn_macos_patcher(
 
     let monitor = tokio::spawn(async move {
         let mut last_patched_pid: Option<u32> = None;
+        let mut lookup_failed = false;
         loop {
             tokio::select! {
                 _ = &mut stop_rx => break,
@@ -151,6 +164,11 @@ pub async fn spawn_macos_patcher(
                     let found_pid = bullet_platform::process::ProcessFinder::find_any_process(
                         &bullet_platform::game_version::GAME_EXES,
                     )
+                    .inspect_err(|e| {
+                        if !std::mem::replace(&mut lookup_failed, true) {
+                            warn!(error = %e, "Game process lookup failed; the patcher keeps polling");
+                        }
+                    })
                     .ok()
                     .flatten();
 

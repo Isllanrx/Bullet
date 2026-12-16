@@ -23,10 +23,10 @@ injector needs.
 
 | File | Purpose |
 | --- | --- |
-| `league/paths.rs` | Finds the game, the data folders and the tools folder |
+| `league/paths/mod.rs` | Finds the game, the data folders and the tools folder |
 | `os/system/launch/process.rs` | Finds processes and threads and reads a process's image path |
 | `league/game_version.rs` | Reads the game build timestamp and notices when it changes |
-| `os/storage/fs/mod.rs`, `os/storage/fs/archive.rs` | Atomic writes (write to a temporary file, then rename) and tree mirroring; `fs/archive.rs` is the safe archive extraction that rejects path traversal, symlinks and oversized content |
+| `os/storage/fs/mod.rs`, `os/storage/fs/archive/` | Atomic writes (write to a temporary file, then rename) and tree mirroring; `fs/archive/` is the safe archive extraction that rejects path traversal, symlinks and oversized content (`pinned.rs` holds the handle checks that keep every written file inside the destination) |
 | `ui/pages/overlay_window/mod.rs`, `ui/pages/overlay_model/mod.rs`, `ui/overlay/overlay.slint` | The skin selection window that follows the League client window; `overlay_model/mod.rs` holds the search, rows, mods panel and selection logic as plain functions |
 | `ui/pages/overlay_window/view.rs`, `ui/pages/overlay_window/render.rs`, `ui/pages/overlay_window/placement.rs` | Creating and wiring the Slint view, rendering the model into it, and placing the window beside the client |
 | `ui/overlay/parts/overlay_types.slint`, `ui/overlay/parts/overlay_cards.slint`, `ui/overlay/parts/overlay_controls.slint`, `ui/overlay/overlay_header.slint`, `ui/overlay/overlay_list.slint`, `ui/overlay/overlay_preview.slint` | The overlay's data types, skin cards and gems, buttons and tabs, header, scrolling list and chroma preview |
@@ -36,6 +36,7 @@ injector needs.
 | `ui/pages/panel/mod.rs`, `ui/panel/panel.slint`, `ui/panel/panel_types.slint`, `ui/panel/panel_parts.slint` | The control panel: status, options, party, folders and diagnostics in one window |
 | `os/storage/preferences.rs` | Persisted on/off preferences: skin injection (on by default), accept matches automatically (off by default), roll a random skin when none is chosen (on by default) and light match loading (on by default) |
 | `os/storage/disk.rs` | Whether the disk under a path is solid-state or rotational (seek-penalty query on its volume), logged at startup so performance reports show what the game is read from |
+| `ui/pages/full_load/mod.rs`, `ui/full_load/full_load.slint` | The full loading window: progress, time left, the warning not to open League of Legends, Skip, and the ready state with Close; every control has an accessible label |
 | `ui/pages/welcome/mod.rs`, `ui/welcome.slint` | The first-run and About window |
 | `ui/pages/party_dialog/mod.rs`, `ui/party.slint` | The party windows: the created-code and join dialogs (`PartyDialog`) and the lobby invite (`PartyInvite`), a Join / Later question shown when friends in the same League lobby run Bullet and closed again if the lobby changes before it is answered |
 | `ui/desktop/dialog.rs` | The native file picker |
@@ -47,7 +48,7 @@ injector needs.
 | `os/instance/single_instance.rs`, `os/instance/activation.rs` | Only one Bullet runs at a time; starting it again brings the first one to the front |
 | `os/system/launch/autostart.rs` | The "start with Windows" setting |
 | `os/system/authenticode/mod.rs` | Verifies a file's Authenticode signature with `WinVerifyTrust` (offline, no revocation fetch) and returns the signer's name |
-| `os/system/launch/elevation.rs`, `os/system/identity/user_profile.rs` | Checks the process privileges, runs a program elevated and waits for its exit code (`run_elevated`, a declined prompt is its own outcome), and resolves the real desktop user |
+| `os/system/launch/elevation/mod.rs`, `os/system/identity/user_profile.rs` | Checks the process privileges, runs a program elevated and waits for its exit code (`run_elevated`, a declined prompt is its own outcome), and resolves the real desktop user |
 | `ui/desktop/clipboard.rs`, `ui/desktop/shell.rs` | Copying invite codes, opening folders in Explorer, opening `https://` pages (anything else is refused) and message boxes, including a yes/no question |
 
 ## Design notes

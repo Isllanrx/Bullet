@@ -171,7 +171,7 @@ describe('parseMessage', () => {
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.equal(result.reason, 'invalid_json');
-    assert.equal(typeof result.fields.error, 'string');
+    assert.deepEqual(result.fields, { bytes: 9 });
     assert.equal(result.close, undefined);
   });
 

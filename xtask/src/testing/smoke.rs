@@ -230,8 +230,7 @@ fn run_audited(exe: &Path, tools: &Path, root: &Path, mut checks: Vec<Check>) ->
                 Ok(mut child) => {
                     let started = cursor.wait_for(&[
                         "Injection tools found in Bullet's own folder",
-                        "Random skin when none is chosen setting loaded",
-                        "Automatic match accept setting loaded",
+                        "Settings loaded",
                         "task=\"tray-events\"",
                         "task=\"lcu-observer\"",
                         "task=\"activation-listener\"",

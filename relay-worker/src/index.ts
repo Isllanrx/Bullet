@@ -19,21 +19,28 @@ export default {
     if (url.pathname === '/room' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       const roomKey = url.searchParams.get('key') ?? '';
       if (!isRoomKey(roomKey)) {
-        console.warn(JSON.stringify({ event: 'join_refused_invalid_key' }));
+        console.warn(JSON.stringify({ event: 'join_refused_invalid_key', key_len: roomKey.length }));
         return new Response('Invalid room key', { status: 400 });
       }
+      const started = Date.now();
       try {
         const stub = env.ROOM.get(env.ROOM.idFromName(roomKey));
         return await stub.fetch(request);
       } catch (error) {
         console.error(
-          JSON.stringify({ event: 'room_unavailable', error: error instanceof Error ? error.message : String(error) }),
+          JSON.stringify({
+            event: 'room_unavailable',
+            room_prefix: roomKey.slice(0, 8),
+            elapsed_ms: Date.now() - started,
+            error: error instanceof Error ? error.message : String(error),
+          }),
         );
         return new Response('Room unavailable', { status: 503 });
       }
     }
 
-    console.warn(JSON.stringify({ event: 'request_refused', status: 426 }));
+    const path_class = url.pathname === '/room' ? 'room' : url.pathname === '/' ? 'root' : 'other';
+    console.debug(JSON.stringify({ event: 'request_refused', status: 426, method: request.method, path_class }));
     return new Response('Bullet party relay - WebSocket upgrade required at /room', { status: 426 });
   },
 };
