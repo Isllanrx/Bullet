@@ -50,7 +50,7 @@ pub fn spawn_custom_mods_notice(
     notice_tray: bullet_platform::tray::TrayController,
     custom_mods_rx: tokio::sync::oneshot::Receiver<bullet_app::mod_repair::ScanSummary>,
 ) {
-    supervisor.spawn("custom-mods-notice", move |child_token| async move {
+    supervisor.spawn_oneshot("custom-mods-notice", move |child_token| async move {
         let received = tokio::select! {
             _ = child_token.cancelled() => return,
             received = custom_mods_rx => received,
@@ -127,6 +127,7 @@ pub fn spawn_tray_status(
 ) {
     let mut state_rx_tray = state_rx.clone();
     let text = bullet_platform::i18n::text();
+    bullet_app::full_load::attach_tray(tray_controller.clone());
     supervisor.spawn_essential("tray-status-updater", move |child_token| async move {
         loop {
             tokio::select! {

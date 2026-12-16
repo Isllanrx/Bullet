@@ -1,4 +1,4 @@
-use super::forms_tests::{BANK, SKIN, elemental_build};
+use super::forms_tests::{BANK, SKIN, elemental_build, elementalist_skin, maskless_graph, models};
 use super::tests::*;
 use super::*;
 use crate::form_state::{kick_key, state_key};
@@ -80,4 +80,20 @@ fn ctrl5_plays_the_forms_own_transformation_and_switches_the_skins_sounds_to_tha
         .and_then(Value::items)
         .map_or(0, <[Value]>::len);
     assert_eq!(listed, 3, "the bank's own event plus one per form");
+}
+
+#[test]
+fn form_audio_counts_one_sound_event_per_form() {
+    let mut entries = vec![(wad_path_hash(&skin_bin("zed", SKIN)), elementalist_skin())];
+    entries.extend(models());
+    let game = standard_game("form_audio_events", &entries);
+    let champion = StandardChampion::open(&game, "Zed").expect("open");
+    let skin = elementalist_skin();
+    let graph_key = h(&format!("Characters/Zed/Animations/Skin{SKIN}"));
+    let audio = champion
+        .form_audio(&skin, &maskless_graph(), graph_key, 2, &skin)
+        .expect("form audio");
+    assert_eq!(audio.events, 2);
+    assert_eq!(audio.bank_path, BANK);
+    let _ = std::fs::remove_dir_all(&game); // ignore-ok: fixture cleanup
 }

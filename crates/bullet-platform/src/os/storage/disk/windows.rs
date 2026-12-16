@@ -17,7 +17,7 @@ use super::DiskKind;
 
 #[must_use]
 pub fn disk_kind(path: &Path) -> DiskKind {
-    volume_device(path)
+    let kind = volume_device(path)
         .and_then(|device| seek_penalty(&device))
         .map_or(DiskKind::Unknown, |penalty| {
             if penalty {
@@ -25,7 +25,9 @@ pub fn disk_kind(path: &Path) -> DiskKind {
             } else {
                 DiskKind::SolidState
             }
-        })
+        });
+    debug!(path = %path.display(), kind = ?kind, "Disk kind resolved");
+    kind
 }
 
 fn volume_device(path: &Path) -> Option<String> {

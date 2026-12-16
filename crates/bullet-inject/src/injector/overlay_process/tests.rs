@@ -10,6 +10,7 @@ fn idle(signals: mpsc::UnboundedReceiver<PatcherSignal>) -> OverlayProcess {
         _stderr_reader: None,
         hooked: false,
         shutdown_hook: None,
+        status_error_logged: false,
     }
 }
 

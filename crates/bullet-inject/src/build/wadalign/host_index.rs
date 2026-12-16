@@ -5,8 +5,13 @@ use bullet_wad::{CompressionType, WadFile};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
-use tracing::debug;
+use tracing::{debug, trace, warn};
+
+const MAP_MOUNTS: [&str; 4] = ["map11", "map12", "map30", "map453"];
+
+pub(super) static CACHE_WRITE_WARNED: AtomicBool = AtomicBool::new(false);
 
 const MAX_CACHED_WADS: usize = 256;
 const CACHE_MAGIC: &[u8; 4] = b"BWS1";
@@ -23,12 +28,10 @@ fn slot_cache() -> &'static Mutex<HashMap<PathBuf, CachedWadSlots>> {
 }
 
 fn disk_cache_path(wad_path: &Path) -> Option<PathBuf> {
-    let base = std::env::var("LOCALAPPDATA").ok()?;
+    let base = bullet_platform::paths::data_dir().ok()?;
     let key = wad_path_hash(&wad_path.to_string_lossy().to_ascii_lowercase());
     Some(
-        PathBuf::from(base)
-            .join("Bullet")
-            .join("cache")
+        base.join("cache")
             .join("wad_slots")
             .join(format!("{key:016x}.bin")),
     )
@@ -107,12 +110,23 @@ fn write_disk_cache(wad_path: &Path, len: u64, modified: u128, slots: &[HostSlot
         return;
     };
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent); // ignore-ok: best-effort persistent TOC slot cache
+        let _ = std::fs::create_dir_all(parent); // ignore-ok: a missing folder surfaces as the write error below
     }
     let bytes = encode_disk_slots(len, modified, slots);
     let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &path).is_err() {
-        let _ = std::fs::remove_file(&tmp); // ignore-ok: best-effort cleanup of temp cache file
+    let saved = std::fs::write(&tmp, &bytes).and_then(|()| {
+        std::fs::rename(&tmp, &path).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp); // ignore-ok: best-effort cleanup of temp cache file
+        })
+    });
+    if let Err(e) = saved
+        && !CACHE_WRITE_WARNED.swap(true, Ordering::Relaxed)
+    {
+        warn!(
+            path = %path.display(),
+            error = %e,
+            "WAD slot cache not saved; game WAD tables are read again next start, later failures in this plan are not logged"
+        );
     }
 }
 
@@ -155,6 +169,7 @@ pub fn scan_wad(wad_path: &Path) -> Result<Vec<HostSlot>, InjectError> {
             && *c_len == len
             && *c_mod == modified
         {
+            super::stats::record(|s| s.slot_mem_hits += 1);
             return Ok(cached.clone());
         }
         if let Some(cached) = read_disk_cache(wad_path, len, modified) {
@@ -164,9 +179,11 @@ pub fn scan_wad(wad_path: &Path) -> Result<Vec<HostSlot>, InjectError> {
                 }
                 guard.insert(wad_path.to_path_buf(), (len, modified, cached.clone()));
             }
+            super::stats::record(|s| s.slot_disk_hits += 1);
             return Ok(cached);
         }
     }
+    super::stats::record(|s| s.toc_reads += 1);
     let wad = match WadFile::open_toc_only(wad_path) {
         Ok(w) => w,
         Err(e) => {
@@ -193,8 +210,39 @@ pub fn scan_wad(wad_path: &Path) -> Result<Vec<HostSlot>, InjectError> {
             guard.insert(wad_path.to_path_buf(), (len, modified, slots.clone()));
         }
     }
-    debug!(wad = %wad_path.display(), slots = slots.len(), "WAD scanned for host slots");
+    trace!(wad = %wad_path.display(), slots = slots.len(), "WAD scanned for host slots");
     Ok(slots)
+}
+
+pub fn is_map_wad_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map(bullet_wad::hash::mount_name)
+        .is_some_and(|mount| MAP_MOUNTS.contains(&mount.as_str()))
+}
+
+pub fn map_copy_slots<'a>(
+    hosts: &'a HostIndex,
+    hash: u64,
+    primary_wad: &Path,
+    used: &HashSet<(PathBuf, u64)>,
+) -> Vec<&'a HostSlot> {
+    let mut out = Vec::new();
+    for mount in MAP_MOUNTS {
+        let Some(slots) = hosts.get(mount) else {
+            continue;
+        };
+        for slot in slots {
+            if slot.path_hash == hash
+                && !slot.shared
+                && slot.wad_path != primary_wad
+                && !used.contains(&(slot.wad_path.clone(), slot.data_offset))
+            {
+                out.push(slot);
+            }
+        }
+    }
+    out
 }
 
 fn lends_slots(name: &str) -> bool {
@@ -208,6 +256,7 @@ pub fn build(game_dir: &Path) -> Result<HostIndex, InjectError> {
 }
 
 pub fn build_for(game_dir: &Path, wanted: &HashSet<PathBuf>) -> Result<HostIndex, InjectError> {
+    let started = std::time::Instant::now();
     let game = crate::build::overlay_builder::get_or_index_game(game_dir)?;
     let wanted_champs: HashSet<String> = game
         .iter()
@@ -236,11 +285,13 @@ pub fn build_for(game_dir: &Path, wanted: &HashSet<PathBuf>) -> Result<HostIndex
             index.insert(name.clone(), slots);
         }
     }
+    super::stats::record(|s| s.wads_scanned += scanned as u64);
     debug!(
         wads = index.len(),
         scanned,
         of = game.len(),
         total_slots = index.values().map(|v| v.len()).sum::<usize>(),
+        elapsed_ms = started.elapsed().as_millis(),
         "Host index built"
     );
     Ok(index)

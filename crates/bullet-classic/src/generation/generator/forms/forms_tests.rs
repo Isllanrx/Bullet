@@ -45,7 +45,7 @@ fn entry(class: &str, key: &str, fields: Vec<Field>) -> PropEntry {
     }
 }
 
-fn elementalist_skin() -> Vec<u8> {
+pub(crate) fn elementalist_skin() -> Vec<u8> {
     let prefix = format!("Characters/Zed/Skins/Skin{SKIN}");
     let gears = [
         format!("{prefix}/Gear/Light"),
@@ -196,7 +196,7 @@ fn gear_bank() -> Vec<u8> {
     crate::audio::sound_bank::tests::bank(&[(6, 1, container)])
 }
 
-fn maskless_graph() -> Vec<u8> {
+pub(crate) fn maskless_graph() -> Vec<u8> {
     let map = |value: u8, entries: Vec<(&str, Value)>| Value::Map {
         key: crate::gear_toggle::FIELD_HASH,
         value,
@@ -243,7 +243,7 @@ fn maskless_graph() -> Vec<u8> {
     .expect("graph")
 }
 
-fn models() -> Vec<(u64, Vec<u8>)> {
+pub(crate) fn models() -> Vec<(u64, Vec<u8>)> {
     let light = skeleton(
         vec![
             joint("Root", -1, [0.0; 3]),

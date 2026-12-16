@@ -51,13 +51,13 @@ impl StandardChampion {
         source_path: &str,
         skin_num: u32,
         generated: &[u8],
-    ) -> Result<Option<FormCycle>, ClassicError> {
+    ) -> Result<Result<FormCycle, &'static str>, ClassicError> {
         let Some(super::form_models::FormGears {
             bodies: gear_bodies,
             plan,
         }) = self.form_gears(source)?
         else {
-            return Ok(None);
+            return Ok(Err("no_forms"));
         };
         let (gear_bodies, merged, generated) = match plan {
             ModelPlan::Merged(mut m) => {
@@ -72,7 +72,7 @@ impl StandardChampion {
                     reason = %reason,
                     "A form of this skin uses another mesh or skeleton that cannot share one model with the others; the skin keeps its first form"
                 );
-                return Ok(None);
+                return Ok(Err("model_refused"));
             }
         };
         let generated = generated.as_slice();
@@ -92,10 +92,10 @@ impl StandardChampion {
                 alias = %self.alias,
                 "A form of this skin uses another mesh or skeleton; Ctrl+5 cannot show it, so the skin keeps its first form"
             );
-            return Ok(None);
+            return Ok(Err("mesh_swap"));
         }
         let Some((mesh_path, skn)) = self.cycle_mesh(merged.as_ref(), generated)? else {
-            return Ok(None);
+            return Ok(Err("no_mesh"));
         };
         let mesh_parts: BTreeSet<String> = crate::forms::skn_submesh_names(&skn)?
             .into_iter()
@@ -108,7 +108,7 @@ impl StandardChampion {
             keys: markers,
         }) = self.cycle_markers(merged.as_ref(), swaps.len(), &animations)?
         else {
-            return Ok(None);
+            return Ok(Err("no_marker_part"));
         };
         let mut materials =
             crate::form_gear::material_plan(&gear_bodies, &swaps, &initially_hidden)?;
@@ -133,14 +133,14 @@ impl StandardChampion {
                 copies = ?copies,
                 "Form cycle skipped: the mesh cannot take the markers and per-form part copies"
             );
-            return Ok(None);
+            return Ok(Err("mesh_rejects_markers"));
         };
         let Some(skin) = parsed
             .entries
             .iter()
             .find(|e| e.class_hash == SKIN_DATA_CLASS)
         else {
-            return Ok(None);
+            return Ok(Err("no_skin_object"));
         };
         let graph = field_value(
             &skin.body,
@@ -152,12 +152,10 @@ impl StandardChampion {
         .map_err(bin_error)?
         .and_then(|v| v.as_u32());
         let Some(graph) = graph else {
-            debug!(alias = %self.alias, "Form cycle skipped: the skin names no animation graph");
-            return Ok(None);
+            return Ok(Err("no_animation_graph"));
         };
         if graph == prop_key_hash(&format!("Characters/{}/Animations/Skin0", self.alias)) {
-            debug!(alias = %self.alias, "Form cycle skipped: the skin plays the default skin's graph");
-            return Ok(None);
+            return Ok(Err("default_skin_graph"));
         }
         let Some(mut graph_file) = self.cycle_graph(
             source,
@@ -168,7 +166,7 @@ impl StandardChampion {
             &animations,
         )?
         else {
-            return Ok(None);
+            return Ok(Err("graph_rejects_cycle"));
         };
         let form_drivers = crate::form_state::form_drivers(&markers);
         let mut drivers = 0;
@@ -270,8 +268,10 @@ impl StandardChampion {
                 .collect::<Vec<_>>(),
         });
         let mut files = Vec::new();
+        let mut sound_events = 0;
         let skin0 = match self.form_audio(source, &graph_file.1, graph, swaps.len(), &skin0) {
             Some(audio) => {
+                sound_events = audio.events;
                 graph_file.1 = audio.graph;
                 files.push((audio.bank_path.to_ascii_lowercase(), audio.bank));
                 audio.skin0
@@ -299,12 +299,13 @@ impl StandardChampion {
             drivers += count;
             files.push((source_path.to_owned(), bytes));
         }
-        Ok(Some(FormCycle {
+        Ok(Ok(FormCycle {
             files,
             skin0,
             forms: swaps.len(),
             drivers,
             effects,
+            sound_events,
             coverage,
         }))
     }
@@ -316,9 +317,10 @@ impl StandardChampion {
         skin: u32,
         generated: Vec<u8>,
         wad_root: &Path,
-    ) -> Result<Vec<u8>, ClassicError> {
+    ) -> Result<(Vec<u8>, &'static str), ClassicError> {
+        let started = std::time::Instant::now();
         match self.form_cycle(source, source_path, skin, &generated) {
-            Ok(Some(plan)) => {
+            Ok(Ok(plan)) => {
                 for (path, bytes) in &plan.files {
                     let target = wad_root.join(path);
                     if let Some(dir) = target.parent() {
@@ -332,11 +334,14 @@ impl StandardChampion {
                     forms = plan.forms,
                     drivers = plan.drivers,
                     effect_emitters = plan.effects,
+                    form_sound_events = plan.sound_events,
                     idle_forms = plan.coverage.idle_forms,
                     material_parts = plan.coverage.material_parts,
                     part_copies = plan.coverage.part_copies,
                     model = ?plan.coverage.model,
                     files = ?plan.files.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(),
+                    bytes = plan.files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>(),
+                    elapsed_ms = super::reuse::ms_since(started),
                     "Ctrl+5 cycles the skin's forms in game"
                 );
                 let limits = &plan.coverage;
@@ -349,12 +354,9 @@ impl StandardChampion {
                         "Some of this skin's form changes cannot follow Ctrl+5 and stay as the first form shows them"
                     );
                 }
-                Ok(plan.skin0)
+                Ok((plan.skin0, "added"))
             }
-            Ok(None) => {
-                debug!(alias = %self.alias, skin, "No in-game form cycling for this skin");
-                Ok(generated)
-            }
+            Ok(Err(reason)) => Ok((generated, reason)),
             Err(e) => {
                 warn!(
                     alias = %self.alias,
@@ -362,7 +364,7 @@ impl StandardChampion {
                     error = %e,
                     "In-game form cycling not added; the skin keeps its first form"
                 );
-                Ok(generated)
+                Ok((generated, "failed"))
             }
         }
     }

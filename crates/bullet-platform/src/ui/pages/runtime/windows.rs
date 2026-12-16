@@ -6,7 +6,7 @@ use std::time::Duration;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::ComponentHandle;
 use slint::winit_030::winit;
-use tracing::{debug, error};
+use tracing::{debug, error, info};
 use windows::Win32::Graphics::Gdi::GetUpdateRect;
 use windows::Win32::UI::WindowsAndMessaging::{MSG, WM_PAINT};
 
@@ -22,6 +22,7 @@ thread_local! {
 pub(super) fn start() -> Result<(), PlatformError> {
     UI_THREAD
         .get_or_init(|| {
+            let started = std::time::Instant::now();
             let (ready_tx, ready_rx) = mpsc::channel();
             std::thread::Builder::new()
                 .name("bullet-ui".into())
@@ -53,7 +54,14 @@ pub(super) fn start() -> Result<(), PlatformError> {
                 .map_err(|e| format!("could not start the interface thread: {e}"))?;
             ready_rx
                 .recv()
-                .map_err(|_| "the interface thread ended during startup".to_owned())?
+                .map_err(|_| "the interface thread ended during startup".to_owned())??;
+            info!(
+                backend = "winit",
+                renderer = "software",
+                elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "Interface thread started"
+            );
+            Ok(())
         })
         .clone()
         .map_err(PlatformError::Window)

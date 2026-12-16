@@ -16,6 +16,8 @@ export component ControlPanel inherits Window {
     in property <[string]> party-members: [];
     in property <bool> random-skin;
     in property <bool> light-loading;
+    in property <bool> full-loading;
+    in property <bool> full-loading-ssd;
     in property <bool> in-client-ui;
     in property <bool> injection;
     in property <bool> auto-accept;
@@ -188,8 +190,16 @@ export component ControlPanel inherits Window {
                                 checked: root.random-skin; toggled => { root.action(PanelAction.toggle-random-skin); }
                             }
                             Toggle {
-                                label: root.labels.light-loading; hint: root.labels.light-loading-hint;
-                                checked: root.light-loading; toggled => { root.action(PanelAction.toggle-light-loading); }
+                                label: root.labels.light-loading;
+                                hint: root.full-loading ? root.labels.light-loading-off : root.labels.light-loading-hint;
+                                enabled: !root.full-loading;
+                                checked: root.light-loading && !root.full-loading;
+                                toggled => { root.action(PanelAction.toggle-light-loading); }
+                            }
+                            Toggle {
+                                label: root.labels.full-loading;
+                                hint: root.full-loading-ssd ? root.labels.full-loading-ssd : root.labels.full-loading-hint;
+                                checked: root.full-loading; toggled => { root.action(PanelAction.toggle-full-loading); }
                             }
                             Toggle {
                                 label: root.labels.auto-accept; checked: root.auto-accept;

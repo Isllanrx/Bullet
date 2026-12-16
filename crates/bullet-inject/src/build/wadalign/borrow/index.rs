@@ -93,20 +93,28 @@ const MAX_SCANNED_WAD: u64 = 512 * 1024 * 1024;
 pub fn scan_wads(wads: &[std::path::PathBuf]) -> WadScan {
     let mut merged = WadScan::default();
     let mut skipped = 0usize;
+    let mut unreadable = 0usize;
+    let mut first_error: Option<String> = None;
     for path in wads {
-        match std::fs::metadata(path) {
-            Ok(meta) if meta.len() > MAX_SCANNED_WAD => {
+        let opened = std::fs::metadata(path)
+            .map_err(|e| e.to_string())
+            .and_then(|meta| {
+                if meta.len() > MAX_SCANNED_WAD {
+                    return Ok(None);
+                }
+                WadFile::open(path).map(Some).map_err(|e| e.to_string())
+            });
+        let wad = match opened {
+            Ok(Some(wad)) => wad,
+            Ok(None) => {
                 skipped += 1;
                 continue;
             }
-            Ok(_) => {}
             Err(e) => {
-                tracing::debug!(wad = %path.display(), error = %e, "WAD not readable for the path index");
+                unreadable += 1;
+                first_error.get_or_insert_with(|| format!("{}: {e}", path.display()));
                 continue;
             }
-        }
-        let Ok(wad) = WadFile::open(path) else {
-            continue;
         };
         let scan = scan_wad(&wad);
         for (hash, bins) in scan.refs {
@@ -131,6 +139,8 @@ pub fn scan_wads(wads: &[std::path::PathBuf]) -> WadScan {
     }
     tracing::debug!(
         wads = wads.len(),
+        unreadable,
+        first_error = first_error.as_deref().unwrap_or_default(),
         named = merged.paths.len(),
         referenced = merged.refs.len(),
         "Game WADs searched for the paths their BINs name"

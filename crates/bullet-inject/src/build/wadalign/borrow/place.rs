@@ -9,7 +9,8 @@ use bullet_wad::align::{
 use bullet_wad::hash::content_checksum;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use tracing::{debug, warn};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tracing::{debug, trace};
 
 const TEX_SIGNATURE: &[u8; 4] = b"TEX\0";
 const DDS_SIGNATURE: &[u8; 4] = b"DDS ";
@@ -185,10 +186,17 @@ fn hostable_payload(raw: &[u8]) -> Option<Vec<u8>> {
     Some(raw.to_vec())
 }
 
-pub fn host_overflow(pool: &mut CandidatePool, entries: &[&ModEntry]) -> BorrowOutcome {
+pub fn host_overflow(
+    pool: &mut CandidatePool,
+    entries: &[&ModEntry],
+    cancel: &AtomicBool,
+) -> BorrowOutcome {
     let mut outcome = BorrowOutcome::default();
     let mut by_content: HashMap<(u64, usize), BorrowTarget> = HashMap::new();
     for (index, entry) in entries.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
         let label = || {
             if entry.path.is_empty() {
                 format!("{:016x}", entry.hash)
@@ -312,6 +320,7 @@ pub(super) fn host_payload(
     };
     let mut rejected = Vec::new();
     let mut hosted = None;
+    let mut tries = 0u64;
     for _ in 0..MAX_SLOT_TRIES {
         let taken = if is_mesh_payload(payload) {
             pool.take_host_big(&need)
@@ -321,31 +330,26 @@ pub(super) fn host_payload(
         let Some(slot) = taken else {
             break;
         };
+        tries += 1;
         match align_into_slot(&slot, payload, dummy_index) {
             Ok(chunk) => {
                 hosted = Some((slot, chunk));
                 break;
             }
             Err(e) => {
-                debug!(error = %e, "Borrowed slot does not take the payload; trying the next");
+                trace!(error = %e, "Borrowed slot does not take the payload; trying the next");
                 rejected.push(slot);
             }
         }
     }
+    crate::build::wadalign::stats::record(|s| {
+        s.slot_tries += tries;
+        s.slot_rejects += rejected.len() as u64;
+    });
     for slot in rejected {
         pool.release(slot);
     }
     hosted
-}
-
-pub fn warn_unplaced(skipped: &[String]) {
-    if let Some(first) = skipped.first() {
-        warn!(
-            entries = skipped.len(),
-            first = %first,
-            "Entries left out: no borrowed slot holds them, or they are a BIN or an interface file"
-        );
-    }
 }
 
 pub fn file_remap(redirects: &Redirects) -> BTreeMap<u64, u64> {

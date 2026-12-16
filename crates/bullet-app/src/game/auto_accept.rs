@@ -31,6 +31,7 @@ pub async fn run(mut state_rx: StateReceiver, token: CancellationToken) {
 
 async fn accept(state_rx: &StateReceiver, token: &CancellationToken) {
     let mut last_error = String::new();
+    let started = std::time::Instant::now();
     for attempt in 1..=ATTEMPTS {
         tokio::select! {
             _ = token.cancelled() => return,
@@ -50,7 +51,11 @@ async fn accept(state_rx: &StateReceiver, token: &CancellationToken) {
         };
         match client.accept_ready_check().await {
             Ok(true) => {
-                info!(attempt, "Match accepted automatically");
+                info!(
+                    attempt,
+                    latency_ms = started.elapsed().as_millis(),
+                    "Match accepted automatically"
+                );
                 return;
             }
             Ok(false) => {
@@ -65,6 +70,7 @@ async fn accept(state_rx: &StateReceiver, token: &CancellationToken) {
     }
     warn!(
         attempts = ATTEMPTS,
+        elapsed_ms = started.elapsed().as_millis(),
         last_error = %last_error,
         "Match found, but the automatic accept was not taken"
     );

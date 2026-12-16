@@ -2,11 +2,17 @@ use bullet_core::lobby::{LOBBY_PICK_MODES, LOBBY_PICK_QUEUES, LobbySlot};
 use bullet_core::party::LobbyParty;
 use bullet_core::selection::{ChampionId, SkinId};
 use bullet_core::state::{QueueInfo, StateSender, set_lobby_party, set_lobby_picks, set_queue};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Instant;
+
 use serde::Deserialize;
 use tracing::{debug, info, warn};
 
 use crate::client::LcuClient;
+use crate::connection::request_log::{self, elapsed_ms};
 use crate::error::LcuError;
+
+static UNUSABLE_QUEUE_WARNED: AtomicI64 = AtomicI64::new(0);
 
 const PLAYER_SLOTS_PATH: &str = "/lol-lobby/v1/lobby/members/localMember/player-slots";
 
@@ -109,9 +115,19 @@ pub fn apply_lobby_to_state(state_tx: &StateSender, lobby: Option<&LobbySession>
     let party = lobby.and_then(LobbySession::party);
     let members = party.as_ref().map(|party| party.members);
     if set_lobby_party(state_tx, party) {
-        debug!(members = ?members, "Lobby party changed");
+        info!(members = ?members, "Lobby party changed");
     }
     let queue = lobby.and_then(LobbySession::queue);
+    if let Some(raw_queue_id) = lobby
+        .map(|lobby| lobby.game_config.queue_id)
+        .filter(|_| queue.is_none())
+        && UNUSABLE_QUEUE_WARNED.swap(raw_queue_id, Ordering::Relaxed) != raw_queue_id
+    {
+        warn!(
+            raw_queue_id,
+            "The lobby queue id is not a valid queue; the queue is treated as unknown"
+        );
+    }
     if set_queue(state_tx, queue.clone()) {
         if let Some(queue) = &queue {
             if queue.queue_id == 0 && queue.game_mode.is_empty() {
@@ -205,22 +221,43 @@ impl LcuClient {
         }
 
         let url = format!("{}{PLAYER_SLOTS_PATH}", self.base_url());
-        let resp = self
+        let started = Instant::now();
+        let resp = match self
             .http()
             .put(&url)
             .header("x-riot-source", "rcp-fe-lol-parties")
             .json(&slots)
             .send()
-            .await?;
+            .await
+        {
+            Ok(resp) => resp,
+            Err(e) => {
+                warn!(
+                    path = PLAYER_SLOTS_PATH,
+                    skins = ?skins,
+                    elapsed_ms = elapsed_ms(started),
+                    error = %e,
+                    "Lobby slot PUT failed before a response arrived"
+                );
+                return Err(e.into());
+            }
+        };
         let status = resp.status();
         if status.is_success() {
-            info!(skins = ?skins, "Skins registered in the lobby slots");
+            request_log::answered("PUT", PLAYER_SLOTS_PATH, status.as_u16(), started);
+            info!(
+                skins = ?skins,
+                elapsed_ms = elapsed_ms(started),
+                "Skins registered in the lobby slots"
+            );
         } else {
-            let body = resp.text().await.unwrap_or_default();
+            let body = request_log::error_body(resp).await;
             warn!(
+                path = PLAYER_SLOTS_PATH,
                 skins = ?skins,
                 status = status.as_u16(),
-                body = %body.chars().take(200).collect::<String>(),
+                elapsed_ms = elapsed_ms(started),
+                lcu_error = %body,
                 "The client refused the lobby slot skins; the loading screen may show another skin"
             );
         }

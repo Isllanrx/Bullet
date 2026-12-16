@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 
 use slint::ComponentHandle;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use super::runtime;
 use super::views::NoticeDialog;
@@ -138,10 +138,14 @@ pub fn dismiss_question(title: &str) -> bool {
     {
         return false;
     }
-    rx.recv().unwrap_or(false)
+    let dismissed = rx.recv().unwrap_or(false);
+    debug!(title, dismissed, "Open question dismissal requested");
+    dismissed
 }
 
 fn run_modal(content: NoticeContent) -> Result<bool, PlatformError> {
+    let kind = content.kind;
+    let title = content.title.clone();
     let (tx, rx) = mpsc::channel();
     runtime::run_on_ui(move || {
         let reply = Reply::new(tx);
@@ -150,8 +154,11 @@ fn run_modal(content: NoticeContent) -> Result<bool, PlatformError> {
             reply.send(false);
         }
     })?;
-    rx.recv()
-        .map_err(|_| PlatformError::Window("the notice dialog closed without a reply".into()))
+    let accepted = rx
+        .recv()
+        .map_err(|_| PlatformError::Window("the notice dialog closed without a reply".into()))?;
+    info!(kind = ?kind, title = %title, accepted, "Notice answered");
+    Ok(accepted)
 }
 
 pub(crate) fn wire(dialog: &NoticeDialog, content: &NoticeContent, reply: Reply) {

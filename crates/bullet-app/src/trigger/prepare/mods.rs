@@ -4,23 +4,59 @@ pub(crate) use super::extract::prepare_mod_directory;
 use super::*;
 
 impl InjectionTrigger {
-    pub(crate) async fn collect_mods(&self, key: ArmKey) -> Option<Vec<String>> {
+    async fn tft_mod(&self) -> Option<String> {
+        let loadout = self.state_rx.borrow().tft_loadout.clone();
+        let game_dir = self.effective_game_dir(None);
+        let mods_dir = self.paths.mods_dir.clone();
+        let built = tokio::task::spawn_blocking(move || {
+            bullet_classic::tft::build_tft_mod(&game_dir, &mods_dir, &loadout)
+        })
+        .await;
+        match built {
+            Ok(Ok(folder)) => folder,
+            Ok(Err(e)) => {
+                warn!(error = %e, "TFT cosmetic mod build failed");
+                None
+            }
+            Err(e) => {
+                warn!(error = %e, "TFT cosmetic build task failed");
+                None
+            }
+        }
+    }
+
+    pub(crate) async fn loading_name_mod(
+        &self,
+        picks: Vec<bullet_classic::loading_name::LoadingNamePick>,
+        other_mods: Vec<PathBuf>,
+    ) -> Option<String> {
+        let game_dir = self.effective_game_dir(None);
+        let mods_dir = self.paths.mods_dir.clone();
+        let built = tokio::task::spawn_blocking(move || {
+            bullet_classic::loading_name::build_loading_name_mod(
+                &game_dir,
+                &mods_dir,
+                &picks,
+                &other_mods,
+            )
+        })
+        .await;
+        built.unwrap_or_else(|e| {
+            warn!(error = %e, "Loading-screen name task failed; the card keeps the game's name");
+            None
+        })
+    }
+
+    pub(crate) async fn collect_mods(
+        &self,
+        key: ArmKey,
+        report_failure: bool,
+    ) -> Option<Vec<String>> {
+        let started = std::time::Instant::now();
         if is_classic(key.champ_id) {
             let mut mods = self.classic_mods(key).await.unwrap_or_default();
             if key.tft != 0 {
-                let loadout = self.state_rx.borrow().tft_loadout.clone();
-                let game_dir = self.effective_game_dir(None);
-                let mods_dir = self.paths.mods_dir.clone();
-                match tokio::task::spawn_blocking(move || {
-                    bullet_classic::tft::build_tft_mod(&game_dir, &mods_dir, &loadout)
-                })
-                .await
-                {
-                    Ok(Ok(Some(folder))) => mods.push(folder),
-                    Ok(Ok(None)) => {}
-                    Ok(Err(e)) => warn!(error = %e, "TFT cosmetic mod build failed"),
-                    Err(e) => warn!(error = %e, "TFT cosmetic build task failed"),
-                }
+                mods.extend(self.tft_mod().await);
             }
 
             if key.party != 0 {
@@ -37,7 +73,10 @@ impl InjectionTrigger {
             if custom_skin_champs.contains(&champ_id) {
                 continue;
             }
-            match self.prepare_mods(champ_id, entry_id).await {
+            match self
+                .prepare_package(champ_id, entry_id, report_failure)
+                .await
+            {
                 Some(prepared) => {
                     if let Some(first) = prepared.first() {
                         let parent_skin_id = {
@@ -58,7 +97,8 @@ impl InjectionTrigger {
                     mods.extend(prepared);
                 }
                 None if !key.lobby => return None,
-                None => warn!(
+                None => prep_event!(
+                    WARN,
                     champ_id,
                     entry_id,
                     "The skin for this lobby champion could not be prepared; it will look stock"
@@ -125,19 +165,7 @@ impl InjectionTrigger {
         }
 
         if key.tft != 0 {
-            let loadout = self.state_rx.borrow().tft_loadout.clone();
-            let game_dir = self.effective_game_dir(None);
-            let mods_dir = self.paths.mods_dir.clone();
-            match tokio::task::spawn_blocking(move || {
-                bullet_classic::tft::build_tft_mod(&game_dir, &mods_dir, &loadout)
-            })
-            .await
-            {
-                Ok(Ok(Some(folder))) => mods.push(folder),
-                Ok(Ok(None)) => {}
-                Ok(Err(e)) => warn!(error = %e, "TFT cosmetic mod build failed"),
-                Err(e) => warn!(error = %e, "TFT cosmetic build task failed"),
-            }
+            mods.extend(self.tft_mod().await);
         }
 
         if key.party != 0 {
@@ -147,32 +175,23 @@ impl InjectionTrigger {
         }
 
         if !loading_picks.is_empty() {
-            let game_dir = self.effective_game_dir(None);
-            let mods_dir = self.paths.mods_dir.clone();
-            if let Ok(Some(loading_mod)) = tokio::task::spawn_blocking(move || {
-                bullet_classic::loading_name::build_loading_name_mod(
-                    &game_dir,
-                    &mods_dir,
-                    &loading_picks,
-                    &other_mod_paths,
-                )
-            })
-            .await
-            {
-                mods.push(loading_mod);
-            }
+            mods.extend(self.loading_name_mod(loading_picks, other_mod_paths).await);
         }
 
         if mods.is_empty() {
-            warn!(
+            prep_event!(
+                WARN,
                 champ_id = key.champ_id,
+                elapsed_ms = started.elapsed().as_millis(),
                 "Nothing could be prepared for this build; no overlay will be made"
             );
             return None;
         }
-        info!(
+        prep_event!(
+            INFO,
             champ_id = key.champ_id,
             mods = ?mods,
+            elapsed_ms = started.elapsed().as_millis(),
             "Mods prepared for the overlay build, in merge order"
         );
         Some(mods)
@@ -186,10 +205,10 @@ impl InjectionTrigger {
         Vec<bullet_classic::loading_name::LoadingNamePick>,
     ) {
         let (accepted, rejected) = party_skins(&self.state_rx.borrow());
-        if let Some((member_id, reason)) = rejected.first() {
-            warn!(
+        if let Some((_, reason)) = rejected.first() {
+            prep_event!(
+                WARN,
                 rejected = rejected.len(),
-                first_member = member_id,
                 first_reason = ?reason,
                 "Party skins not injected"
             );
@@ -200,6 +219,8 @@ impl InjectionTrigger {
 
         let mut staged = Vec::new();
         let mut picks = Vec::new();
+        let mut failed: Vec<(u32, u32)> = Vec::new();
+        let total = accepted.len();
         for (champion_id, entry_id) in accepted {
             let prepared = if is_classic(champion_id) {
                 self.prepare_classic_party_skin(champion_id, entry_id).await
@@ -221,25 +242,26 @@ impl InjectionTrigger {
                             classic_slots,
                         });
                     }
-                    info!(champion_id, entry_id, "Party skin prepared");
                     staged.extend(names);
                 }
-                None => warn!(
-                    champion_id,
-                    entry_id,
-                    "A teammate's skin could not be prepared; they will look stock to you"
-                ),
+                None => failed.push((champion_id, entry_id)),
             }
+        }
+        if !failed.is_empty() {
+            prep_event!(
+                WARN,
+                prepared = total - failed.len(),
+                failed = ?failed,
+                "Some teammates' skins could not be prepared; they will look stock to you"
+            );
+        } else if total > 0 {
+            prep_event!(INFO, prepared = total, "Party skins prepared");
         }
         (staged, picks)
     }
 
     pub(crate) fn hash_table_path(&self) -> PathBuf {
         self.paths.tools_dir.join("hashes.game.txt")
-    }
-
-    pub(crate) async fn prepare_mods(&self, champ_id: u32, entry_id: u32) -> Option<Vec<String>> {
-        self.prepare_package(champ_id, entry_id, true).await
     }
 }
 

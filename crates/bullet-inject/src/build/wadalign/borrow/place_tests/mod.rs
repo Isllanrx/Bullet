@@ -53,7 +53,11 @@ fn an_entry_no_bin_names_is_still_offered_a_slot() {
         &[0x11u8; 2048],
         Some("Champions/Ahri.wad.client"),
     );
-    let outcome = host_overflow(&mut pool, &[&unnamed]);
+    let outcome = host_overflow(
+        &mut pool,
+        &[&unnamed],
+        &std::sync::atomic::AtomicBool::new(false),
+    );
     assert!(
         outcome.skipped.is_empty(),
         "a hash-only entry is redirectable through a FILE reference"
@@ -71,7 +75,11 @@ fn host_overflow_places_and_records_redirect() {
         &[3u8; 2048],
         Some("Champions/Ahri.wad.client"),
     )];
-    let outcome = host_overflow(&mut pool, &entries.iter().collect::<Vec<_>>());
+    let outcome = host_overflow(
+        &mut pool,
+        &entries.iter().collect::<Vec<_>>(),
+        &std::sync::atomic::AtomicBool::new(false),
+    );
     assert_eq!(outcome.placements.len(), 1);
     assert_eq!(
         outcome.redirects.get(&0xABCD),
@@ -93,7 +101,11 @@ fn a_borrowed_chunk_decompresses_to_the_slot_size_and_starts_with_the_payload() 
         &payload,
         Some("Champions/Ahri.wad.client"),
     )];
-    let outcome = host_overflow(&mut pool, &entries.iter().collect::<Vec<_>>());
+    let outcome = host_overflow(
+        &mut pool,
+        &entries.iter().collect::<Vec<_>>(),
+        &std::sync::atomic::AtomicBool::new(false),
+    );
     let chunk = &outcome.placements[0].1.chunk;
     let decoded = zstd::decode_all(&chunk[..]).expect("decode");
     assert_eq!(decoded.len(), 262144, "the slot's own uncompressed size");
@@ -109,7 +121,11 @@ fn host_overflow_skips_when_no_slot_fits() {
         &[3u8; 1_000_000],
         Some("Champions/Ahri.wad.client"),
     )];
-    let outcome = host_overflow(&mut pool, &entries.iter().collect::<Vec<_>>());
+    let outcome = host_overflow(
+        &mut pool,
+        &entries.iter().collect::<Vec<_>>(),
+        &std::sync::atomic::AtomicBool::new(false),
+    );
     assert!(outcome.placements.is_empty());
     assert_eq!(outcome.skipped, vec!["data/new.tex".to_string()]);
 }
@@ -125,7 +141,11 @@ fn a_bin_is_never_path_redirected() {
         &payload,
         Some("Champions/Ahri.wad.client"),
     )];
-    let outcome = host_overflow(&mut pool, &entries.iter().collect::<Vec<_>>());
+    let outcome = host_overflow(
+        &mut pool,
+        &entries.iter().collect::<Vec<_>>(),
+        &std::sync::atomic::AtomicBool::new(false),
+    );
     assert!(outcome.placements.is_empty());
     assert!(outcome.redirects.is_empty());
     assert_eq!(outcome.skipped, vec!["data/new.bin".to_string()]);
@@ -140,7 +160,11 @@ fn an_interface_wad_never_borrows() {
         &[7u8; 2048],
         Some("UI.wad.client"),
     )];
-    let outcome = host_overflow(&mut pool, &entries.iter().collect::<Vec<_>>());
+    let outcome = host_overflow(
+        &mut pool,
+        &entries.iter().collect::<Vec<_>>(),
+        &std::sync::atomic::AtomicBool::new(false),
+    );
     assert!(outcome.placements.is_empty());
     assert_eq!(outcome.skipped, vec!["data/cursor.dds".to_string()]);
 }

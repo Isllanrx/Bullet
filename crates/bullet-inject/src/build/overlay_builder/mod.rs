@@ -85,7 +85,11 @@ struct OverlayWad {
     paths: BTreeMap<u64, String>,
 }
 
-type Planned = (Arc<GameIndexMap>, BTreeMap<String, OverlayWad>, u128);
+type Planned = (
+    Arc<GameIndexMap>,
+    BTreeMap<String, OverlayWad>,
+    (Duration, Duration),
+);
 
 fn plan(
     game_dir: &Path,
@@ -108,7 +112,7 @@ fn plan(
         .values()
         .map(|g| subchunk_toc_hash(&g.relpath))
         .collect();
-    let indexed_ms = started.elapsed().as_millis();
+    let indexed = started.elapsed();
     if cancelled() {
         return Err(stop());
     }
@@ -180,7 +184,8 @@ fn plan(
         );
     }
 
-    Ok((game, overlay, started.elapsed().as_millis().max(indexed_ms)))
+    let mods_time = started.elapsed().saturating_sub(indexed);
+    Ok((game, overlay, (indexed, mods_time)))
 }
 
 pub fn build(
@@ -191,15 +196,17 @@ pub fn build(
     cancel: &AtomicBool,
 ) -> Result<NativeBuild, InjectError> {
     let started = Instant::now();
-    let (game, overlay, indexed_ms) = plan(game_dir, mods_dir, mods, cancel)?;
+    let (game, overlay, (indexed, mods_time)) = plan(game_dir, mods_dir, mods, cancel)?;
     let cancelled = || cancel.load(Ordering::Relaxed);
     let stop = || InjectError::Cancelled;
 
     let base_store = base_store_for(overlay_dir);
     let revision = OVERLAY_BUILDER_REVISION.to_string();
+    let lock_started = Instant::now();
     let _copies = GAME_COPY_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lock_wait_ms = lock_started.elapsed().as_millis();
     let (mut written, mut bytes) = (0usize, 0u64);
     let mut manifest = Vec::with_capacity(overlay.len());
     let mut header_mismatch = 0usize;
@@ -253,7 +260,9 @@ pub fn build(
         removed = build.removed,
         stuck = build.stuck,
         header_mismatch,
-        game_index_ms = indexed_ms,
+        game_index_ms = indexed.as_millis(),
+        mods_ms = mods_time.as_millis(),
+        lock_wait_ms,
         elapsed_ms = build.elapsed.as_millis(),
         "Native overlay built"
     );

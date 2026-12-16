@@ -5,7 +5,13 @@ use bullet_core::state::{StateSender, set_champion, set_phase, set_selected_skin
 use serde::{Deserialize, Serialize};
 
 use crate::error::LcuError;
-use tracing::{debug, info};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use tracing::{debug, info, warn};
+
+const NO_LOCAL_PLAYER_WARN_AFTER: u32 = 20;
+
+static NO_LOCAL_PLAYER_STREAK: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,7 +114,8 @@ pub fn apply_session_to_state(state_tx: &StateSender, session: &ChampSelectSessi
             champion_id: p.champion_id,
         })
         .collect();
-    if team.len() < session.my_team.len() {
+    let roster_changed = state_tx.borrow().team != team;
+    if roster_changed && team.len() < session.my_team.len() {
         debug!(
             roster = session.my_team.len(),
             usable = team.len(),
@@ -124,6 +131,7 @@ pub fn apply_session_to_state(state_tx: &StateSender, session: &ChampSelectSessi
 
     match session.local_selection() {
         Ok((champ_id, skin_id)) => {
+            NO_LOCAL_PLAYER_STREAK.store(0, Ordering::Relaxed);
             let (previous_champion, previous_skin, previous_phase) = {
                 let state = state_tx.borrow();
                 (state.champion_id, state.selected_skin_id, state.phase)
@@ -163,12 +171,25 @@ pub fn apply_session_to_state(state_tx: &StateSender, session: &ChampSelectSessi
         }
 
         Err(e) => {
-            debug!(
-                error = %e,
-                cell_id = session.local_player_cell_id,
-                team_size = session.my_team.len(),
-                "Champ select update carried no local player yet"
-            );
+            let streak = NO_LOCAL_PLAYER_STREAK
+                .fetch_add(1, Ordering::Relaxed)
+                .saturating_add(1);
+            if streak == NO_LOCAL_PLAYER_WARN_AFTER {
+                warn!(
+                    error = %e,
+                    updates = streak,
+                    cell_id = session.local_player_cell_id,
+                    team_size = session.my_team.len(),
+                    "Champ select updates keep arriving without the local player; the client schema may have changed"
+                );
+            } else {
+                debug!(
+                    error = %e,
+                    cell_id = session.local_player_cell_id,
+                    team_size = session.my_team.len(),
+                    "Champ select update carried no local player yet"
+                );
+            }
         }
     }
 }

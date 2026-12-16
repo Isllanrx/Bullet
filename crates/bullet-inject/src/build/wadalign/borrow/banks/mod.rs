@@ -1,3 +1,5 @@
+pub mod audit;
+
 use crate::build::wadalign::host_index::{HostIndex, HostSlot};
 use bullet_wad::CompressionType;
 use bullet_wad::hash::wad_path_hash;

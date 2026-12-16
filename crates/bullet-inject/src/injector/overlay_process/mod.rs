@@ -1,6 +1,7 @@
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
@@ -28,6 +29,7 @@ pub struct OverlayProcess {
     pub(crate) _stderr_reader: Option<tokio::task::JoinHandle<()>>,
     pub(crate) hooked: bool,
     pub(crate) shutdown_hook: Option<ShutdownHook>,
+    pub(crate) status_error_logged: bool,
 }
 
 const READER_DRAIN: Duration = Duration::from_millis(500);
@@ -49,6 +51,7 @@ impl OverlayProcess {
             _stderr_reader: stderr_reader,
             hooked: false,
             shutdown_hook: None,
+            status_error_logged: false,
         }
     }
 
@@ -66,6 +69,7 @@ impl OverlayProcess {
             _stderr_reader: None,
             hooked: false,
             shutdown_hook,
+            status_error_logged: false,
         }
     }
 
@@ -156,7 +160,11 @@ impl OverlayProcess {
                 Ok(Some(status)) => Some(status.code().unwrap_or(-1)),
                 Ok(None) => None,
                 Err(e) => {
-                    warn!(error = %e, "The patcher's exit status could not be read");
+                    if std::mem::replace(&mut self.status_error_logged, true) {
+                        debug!(pid = ?child.id(), error = %e, "The patcher's exit status could not be read");
+                    } else {
+                        warn!(pid = ?child.id(), error = %e, "The patcher's exit status could not be read");
+                    }
                     None
                 }
             };
@@ -172,7 +180,7 @@ impl OverlayProcess {
         match tokio::time::timeout(grace, child.wait()).await {
             Ok(Ok(status)) => Some(status.code().unwrap_or(-1)),
             Ok(Err(e)) => {
-                warn!(error = %e, "The patcher's exit status could not be read");
+                warn!(pid = ?child.id(), error = %e, "The patcher's exit status could not be read");
                 None
             }
             Err(_) => None,
@@ -180,6 +188,7 @@ impl OverlayProcess {
     }
 
     pub async fn shutdown(mut self) {
+        let started = Instant::now();
         if self.child.is_none() {
             if let Some(h) = self._stdout_reader.take() {
                 h.abort();
@@ -193,25 +202,12 @@ impl OverlayProcess {
         }
         drop(self._stdin.take());
 
-        if let Some(mut child) = self.child.take() {
-            match tokio::time::timeout(Duration::from_millis(150), child.wait()).await {
-                Ok(Ok(status)) => {
-                    info!(exit_code = ?status.code(), "Overlay process exited cleanly on stdin close");
-                }
-                _ => match child.kill().await {
-                    Ok(()) => match child.wait().await {
-                        Ok(status) => {
-                            info!(exit_code = ?status.code(), "Overlay process terminated");
-                        }
-                        Err(e) => {
-                            warn!(error = %e, "Overlay process killed; its exit status could not be read");
-                        }
-                    },
-                    Err(e) => warn!(error = %e, "Failed to terminate overlay process"),
-                },
-            }
-        }
+        let stopped = match self.child.take() {
+            Some(child) => Some(stop_child(child).await),
+            None => None,
+        };
 
+        let drain_started = Instant::now();
         for (stream, reader) in [
             ("stdout", self._stdout_reader.take()),
             ("stderr", self._stderr_reader.take()),
@@ -232,7 +228,103 @@ impl OverlayProcess {
                 }
             }
         }
+        if let Some((pid, exit_code, killed)) = stopped {
+            info!(
+                pid = ?pid,
+                exit_code = ?exit_code,
+                killed,
+                drain_ms = elapsed_ms(drain_started),
+                elapsed_ms = elapsed_ms(started),
+                "Overlay process stopped"
+            );
+        }
     }
+}
+
+async fn stop_child(mut child: Child) -> (Option<u32>, Option<i32>, bool) {
+    let pid = child.id();
+    match tokio::time::timeout(Duration::from_millis(150), child.wait()).await {
+        Ok(Ok(status)) => (pid, status.code(), false),
+        first => {
+            if let Ok(Err(e)) = first {
+                debug!(pid = ?pid, error = %e, "Overlay process status unreadable on stdin close; terminating it");
+            }
+            match child.kill().await {
+                Ok(()) => match child.wait().await {
+                    Ok(status) => (pid, status.code(), true),
+                    Err(e) => {
+                        warn!(pid = ?pid, error = %e, "Overlay process killed; its exit status could not be read");
+                        (pid, None, true)
+                    }
+                },
+                Err(e) => {
+                    warn!(pid = ?pid, error = %e, "Failed to terminate overlay process");
+                    (pid, None, false)
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn elapsed_ms(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+pub(crate) struct HostOutput {
+    pub(crate) host: &'static str,
+    pub(crate) stream: &'static str,
+    pub(crate) spawned: Instant,
+    pub(crate) classify: fn(&str) -> Option<PatcherSignal>,
+}
+
+pub(crate) fn read_host_output<R>(
+    output: HostOutput,
+    source: R,
+    tx: mpsc::UnboundedSender<PatcherSignal>,
+) -> tokio::task::JoinHandle<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    let HostOutput {
+        host,
+        stream,
+        spawned,
+        classify,
+    } = output;
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(source);
+        let mut line = String::new();
+        let mut lines = 0u64;
+        let mut last_signal = None;
+        let failure = loop {
+            line.clear();
+            match reader.read_line(&mut line).await {
+                Ok(0) => break None,
+                Ok(_) => {}
+                Err(e) => break Some(e),
+            }
+            lines += 1;
+            let trimmed = line.trim();
+            let signal = classify(trimmed);
+            if signal != Some(PatcherSignal::Failed) {
+                debug!(host, stream, line = trimmed, "Patcher output");
+            }
+            let Some(signal) = signal else {
+                continue;
+            };
+            if signal != PatcherSignal::Failed && last_signal != Some(signal) {
+                info!(host, stream, signal = ?signal, since_spawn_ms = elapsed_ms(spawned), "Patcher state changed");
+            }
+            last_signal = Some(signal);
+            let _ = tx.send(signal); // ignore-ok: the receiver is gone once the overlay process is dropped
+        };
+        match failure {
+            None => info!(host, stream, lines, last_signal = ?last_signal, "Patcher output closed"),
+            Some(e) => {
+                warn!(host, stream, lines, last_signal = ?last_signal, error = %e, "Patcher output unreadable; reader stopped")
+            }
+        }
+    })
 }
 
 impl Drop for OverlayProcess {
@@ -245,6 +337,7 @@ impl Drop for OverlayProcess {
         }
         drop(self._stdin.take());
         if let Some(child) = self.child.as_mut() {
+            info!(pid = ?child.id(), "Overlay process dropped without shutdown; terminating it");
             if let Err(e) = child.start_kill() {
                 debug!(error = %e, "Overlay process already gone at drop");
             }

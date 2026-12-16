@@ -108,6 +108,7 @@ pub async fn load_classic_catalog(
 ) -> Catalog {
     use bullet_classic::generator::{ClassicChampion, resolve_alias_with_id};
 
+    let started = std::time::Instant::now();
     let regular = bullet_classic::builder::normalize_champion_id(classic_champion_id);
     let fetched = match fetch_assets(classic_champion_id).await {
         Some(classic) if classic.0.skins.iter().any(|skin| !skin.is_base) => Some(classic),
@@ -176,6 +177,7 @@ pub async fn load_classic_catalog(
         jade_numbers = numbers.len(),
         offered = catalog.entry_count(),
         not_in_classic = dropped,
+        elapsed_ms = started.elapsed().as_millis(),
         "Rift Classic catalog built from the installed game"
     );
     catalog

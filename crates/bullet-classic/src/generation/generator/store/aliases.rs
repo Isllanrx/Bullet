@@ -43,8 +43,10 @@ pub fn resolve_alias(
 
     let mut archives: Vec<PathBuf> = Vec::new();
     let mut stack = vec![library_champion_dir.to_path_buf()];
+    let mut unreadable_dirs = 0usize;
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
+            unreadable_dirs += 1;
             continue;
         };
         for entry in entries.flatten() {
@@ -61,6 +63,7 @@ pub fn resolve_alias(
         }
     }
     archives.sort();
+    let archives_scanned = archives.len();
 
     for archive in archives {
         let file = match std::fs::File::open(&archive) {
@@ -84,5 +87,11 @@ pub fn resolve_alias(
             Err(e) => debug!(archive = %archive.display(), error = %e, "Archive unreadable"),
         }
     }
+    debug!(
+        library = %library_champion_dir.display(),
+        archives_scanned,
+        unreadable_dirs,
+        "No champion alias found in the skin library"
+    );
     None
 }

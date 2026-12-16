@@ -62,7 +62,7 @@ pub(super) fn log_overlay_wad(
             "game_kind": original.map(|o| o.compression as u8),
             "game_checksum": original.map(|o| format!("{:016x}", o.checksum)),
         });
-        debug!(mount, entry = %record, "Overlay entry");
+        tracing::trace!(mount, entry = %record, "Overlay entry");
         entries.push(record);
     }
     let game_header = game_wad.and_then(|g| header_hex(&g.path));
@@ -117,8 +117,9 @@ pub(super) fn write_overlay_manifest(
     let path = parent.join("overlay_manifest.json");
     match serde_json::to_vec_pretty(&manifest) {
         Ok(bytes) => {
+            let len = bytes.len();
             if let Err(e) = std::fs::write(&path, bytes) {
-                warn!(file = %path.display(), error = %e, "Overlay manifest not written");
+                warn!(file = %path.display(), bytes = len, error = %e, "Overlay manifest not written");
             }
         }
         Err(e) => warn!(error = %e, "Overlay manifest not serialized"),

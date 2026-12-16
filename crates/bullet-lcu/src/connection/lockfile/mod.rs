@@ -1,48 +1,20 @@
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bullet_platform::process::ProcessFinder;
-use tracing::{debug, warn};
+use tracing::{debug, info};
 
 use crate::error::LcuError;
 
 mod discovery;
+mod report;
+
+use report::warn_once;
 
 pub use discovery::{
     find_lockfile_path_with, lockfile_folders, remember_lockfile_dir, seen_lockfile_dir,
 };
-
-static LAST_PROBLEM: Mutex<Option<String>> = Mutex::new(None);
-
-pub(crate) fn first_report(key: &str) -> bool {
-    match LAST_PROBLEM.lock() {
-        Ok(last) if last.as_deref() == Some(key) => false,
-        Ok(mut last) => {
-            *last = Some(key.to_owned());
-            true
-        }
-        Err(_) => true,
-    }
-}
-
-pub(crate) fn clear_report() {
-    if let Ok(mut last) = LAST_PROBLEM.lock() {
-        *last = None;
-    }
-}
-
-macro_rules! warn_once {
-    ($key:expr, $($arg:tt)+) => {
-        if crate::lockfile::first_report($key) {
-            warn!($($arg)+)
-        } else {
-            debug!($($arg)+)
-        }
-    };
-}
-pub(crate) use warn_once;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Lockfile {
@@ -125,15 +97,24 @@ impl Lockfile {
 
         match Self::parse(&content) {
             Ok(lockfile) => {
-                debug!(
-                    path = %path.display(),
-                    process = %lockfile.process_name,
-                    pid = lockfile.pid,
-                    port = lockfile.port,
-                    protocol = %lockfile.protocol,
-                    token_len = lockfile.auth_token.len(),
-                    "Lockfile parsed"
-                );
+                macro_rules! parsed_line {
+                    ($level:ident) => {
+                        $level!(
+                            path = %path.display(),
+                            process = %lockfile.process_name,
+                            pid = lockfile.pid,
+                            port = lockfile.port,
+                            protocol = %lockfile.protocol,
+                            token_len = lockfile.auth_token.len(),
+                            "Lockfile parsed"
+                        )
+                    };
+                }
+                if report::client_changed(lockfile.pid, lockfile.port) {
+                    parsed_line!(info);
+                } else {
+                    parsed_line!(debug);
+                }
                 Ok(lockfile)
             }
             Err(e) => {

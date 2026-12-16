@@ -7,6 +7,8 @@ use super::redact;
 
 const DIAGNOSTIC_LOG_DAYS: u64 = 3;
 const DIAGNOSTIC_MAX_BYTES: u64 = 256 * 1024 * 1024;
+const INSTALL_LOG_COUNT: usize = 6;
+const INSTALL_LOG_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 struct Skipped {
     count: usize,
@@ -52,6 +54,56 @@ fn recent_logs(
     logs.sort();
     logs.reverse();
     Ok(logs)
+}
+
+fn is_install_log(name: &str) -> bool {
+    (name.starts_with("setup-") || name.starts_with("install-"))
+        && name.len() > ".log".len()
+        && name.to_ascii_lowercase().ends_with(".log")
+}
+
+fn install_logs(logs_dir: &Path, skipped: &mut Skipped) -> Vec<(String, PathBuf)> {
+    let entries = match std::fs::read_dir(logs_dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            skipped.note(|| format!("{}: {e}", logs_dir.display()));
+            return Vec::new();
+        }
+    };
+    let mut found: Vec<(SystemTime, String, PathBuf)> = Vec::new();
+    for entry in entries {
+        let path = match entry {
+            Ok(entry) => entry.path(),
+            Err(e) => {
+                skipped.note(|| format!("{}: {e}", logs_dir.display()));
+                continue;
+            }
+        };
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+            continue;
+        };
+        if !is_install_log(&name) {
+            continue;
+        }
+        match std::fs::metadata(&path).and_then(|meta| Ok((meta.len(), meta.modified()?))) {
+            Ok((bytes, _)) if bytes > INSTALL_LOG_MAX_BYTES => {
+                skipped.note(|| {
+                    format!(
+                        "{}: {bytes} bytes, over the install log limit",
+                        path.display()
+                    )
+                });
+            }
+            Ok((_, modified)) => found.push((modified, name, path)),
+            Err(e) => skipped.note(|| format!("{}: {e}", path.display())),
+        }
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    found
+        .into_iter()
+        .take(INSTALL_LOG_COUNT)
+        .map(|(_, name, path)| (format!("install/{name}"), path))
+        .collect()
 }
 
 fn generated_manifests(data_dir: &Path, skipped: &mut Skipped) -> Vec<(String, PathBuf)> {
@@ -163,6 +215,7 @@ pub fn export_diagnostics(
             None => skipped.note(|| format!("{}: name is not text", log.display())),
         }
     }
+    files.extend(install_logs(logs_dir, &mut skipped));
     if let Some(data_dir) = logs_dir.parent() {
         let overlay = data_dir.join("overlay_manifest.json");
         if overlay.is_file() {

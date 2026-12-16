@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, ModelRc, VecModel};
-use tracing::{debug, warn};
+use tracing::{info, warn};
 
 use super::runtime;
 use super::views::{
@@ -55,6 +55,8 @@ pub struct PanelSnapshot {
     pub injection: bool,
     pub random_skin: bool,
     pub light_loading: bool,
+    pub full_loading: bool,
+    pub full_loading_ssd: bool,
     pub in_client_ui: bool,
     pub autostart: bool,
     pub reduce_motion: bool,
@@ -90,6 +92,7 @@ pub(crate) fn event_for(action: PanelAction) -> TrayEvent {
         PanelAction::ToggleInjection => TrayEvent::ToggleInjection,
         PanelAction::ToggleRandomSkin => TrayEvent::ToggleRandomSkin,
         PanelAction::ToggleLightLoading => TrayEvent::ToggleLightLoading,
+        PanelAction::ToggleFullLoading => TrayEvent::ToggleFullLoading,
         PanelAction::ToggleInClientUi => TrayEvent::ToggleInClientUi,
         PanelAction::ToggleAutoAccept => TrayEvent::ToggleAutoAccept,
         PanelAction::ToggleAutostart => TrayEvent::ToggleAutostart,
@@ -136,6 +139,10 @@ pub(crate) fn labels(text: &crate::i18n::Text) -> PanelLabels {
         random_skin_hint: text.panel_random_skin_hint.into(),
         light_loading: text.menu_light_loading.into(),
         light_loading_hint: text.panel_light_loading_hint.into(),
+        light_loading_off: text.panel_light_loading_off.into(),
+        full_loading: text.menu_full_loading.into(),
+        full_loading_hint: text.panel_full_loading_hint.into(),
+        full_loading_ssd: text.panel_full_loading_ssd.into(),
         in_client_ui: text.menu_in_client_ui.into(),
         in_client_ui_hint: text.panel_in_client_ui_hint.into(),
         mode_title: text.panel_mode_title.into(),
@@ -209,6 +216,8 @@ pub(crate) fn render(window: &ControlPanel, state: &PanelSnapshot) {
     window.set_injection(state.injection);
     window.set_random_skin(state.random_skin);
     window.set_light_loading(state.light_loading);
+    window.set_full_loading(state.full_loading);
+    window.set_full_loading_ssd(state.full_loading_ssd);
     window.set_in_client_ui(state.in_client_ui);
     window.set_auto_accept(state.auto_accept);
     window.set_autostart(state.autostart);
@@ -369,7 +378,7 @@ fn open(links: PanelLinks) {
             _refresh: timer,
         });
     });
-    debug!("Control panel opened");
+    info!("Control panel opened");
 }
 
 #[cfg(test)]

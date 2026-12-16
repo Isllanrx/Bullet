@@ -42,14 +42,21 @@ pub fn parse_prop_header(data: &[u8]) -> Result<PropHeader, WadError> {
     for _ in 0..linked_count {
         let len = usize::from(cursor.u16("link string length")?);
         let raw = cursor.take(len, "link string payload")?;
-        linked_files.push(
-            String::from_utf8(raw.to_vec())
-                .map_err(|e| WadError::InvalidProp(format!("invalid UTF-8 in link path: {e}")))?,
-        );
+        linked_files.push(String::from_utf8(raw.to_vec()).map_err(|e| {
+            WadError::InvalidProp(format!(
+                "invalid UTF-8 in the {len}-byte link path at offset {}: {e}",
+                cursor.at - len
+            ))
+        })?);
     }
 
     let entry_count = if cursor.at == data.len() {
-        debug!("PROP header ends before the entry count");
+        debug!(
+            offset = cursor.at,
+            bytes = data.len(),
+            links = linked_files.len(),
+            "PROP header ends before the entry count"
+        );
         0
     } else {
         cursor.u32("entry count")?

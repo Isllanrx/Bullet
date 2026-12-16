@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use tracing::{debug, warn};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Security::Cryptography::{CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW};
 use windows::Win32::Security::WinTrust::{
@@ -13,6 +14,7 @@ use windows::core::HSTRING;
 use super::SignatureError;
 
 pub fn signer(path: &Path) -> Result<String, SignatureError> {
+    let started = std::time::Instant::now();
     let wide = HSTRING::from(path.as_os_str());
     let mut file = WINTRUST_FILE_INFO {
         cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -47,13 +49,22 @@ pub fn signer(path: &Path) -> Result<String, SignatureError> {
         );
     }
     let shown = path.display().to_string();
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if verdict != 0 {
-        return Err(SignatureError::Untrusted {
-            path: shown,
-            code: verdict as u32,
-        });
+        let code = verdict as u32;
+        warn!(path = %shown, code = format_args!("{code:#010x}"), elapsed_ms, "Authenticode signature not trusted");
+        return Err(SignatureError::Untrusted { path: shown, code });
     }
-    name.ok_or(SignatureError::NoSigner { path: shown })
+    match name {
+        Some(name) => {
+            debug!(path = %shown, signer = %name, elapsed_ms, "Authenticode signature verified");
+            Ok(name)
+        }
+        None => {
+            warn!(path = %shown, elapsed_ms, "Authenticode signature trusted but its signer is unreadable");
+            Err(SignatureError::NoSigner { path: shown })
+        }
+    }
 }
 
 fn signer_name(data: &WINTRUST_DATA) -> Option<String> {

@@ -1,12 +1,17 @@
 pub mod borrow;
+pub mod content;
 pub mod host_index;
 pub mod patch;
 pub mod plan;
 mod skin0;
+pub mod stats;
 pub mod write;
 
 pub use patch::WadAlignPatch;
+pub use stats::PatchStats;
 pub use write::{apply, restore, restore_from_disk, scan_unrestored};
+
+use stats::{entry_outcomes, report_unplaced};
 
 use crate::error::InjectError;
 use bullet_wad::hash::wad_path_hash;
@@ -37,29 +42,30 @@ pub struct WadAlignInput {
     pub checksum: u64,
 }
 
-#[derive(Debug, Default, Clone)]
-pub struct PatchStats {
-    pub entries: usize,
-    pub placed: usize,
-    pub own: usize,
-    pub borrowed: usize,
-    pub redirects: usize,
-    pub skin0_slots: usize,
-    pub rewritten: usize,
-    pub dropped: usize,
-    pub unplaced: Vec<String>,
-    pub outcomes: Vec<String>,
-}
-
 pub fn prewarm_static_caches(game_dir: &Path) {
     let started = std::time::Instant::now();
-    let Ok(hosts) = host_index::build_for(game_dir, &HashSet::new()) else {
-        return;
+    stats::begin();
+    let hosts = match host_index::build_for(game_dir, &HashSet::new()) {
+        Ok(hosts) => hosts,
+        Err(e) => {
+            warn!(
+                game_dir = %game_dir.display(),
+                elapsed_ms = started.elapsed().as_millis(),
+                error = %e,
+                "WadAlign static caches not prewarmed; the first match builds them while planning"
+            );
+            return;
+        }
     };
     let donors = borrow::unloaded_donors_for(game_dir, &hosts);
+    let scan = stats::finish();
     info!(
         wads = hosts.len(),
         donors = donors.len(),
+        wads_scanned = scan.wads_scanned,
+        hits = scan.slot_mem_hits + scan.slot_disk_hits,
+        disk_hits = scan.slot_disk_hits,
+        misses = scan.toc_reads,
         elapsed_ms = started.elapsed().as_millis(),
         "WadAlign static caches prewarmed ahead of first match"
     );
@@ -78,38 +84,8 @@ pub fn build_patch_with_stats(
     entries: &[WadAlignInput],
     cancel: &AtomicBool,
 ) -> Result<(WadAlignPatch, PatchStats), InjectError> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(InjectError::Cancelled);
-    }
-    let wanted: HashSet<PathBuf> = entries
-        .iter()
-        .filter_map(|e| e.wad_relpath.as_ref())
-        .map(|rel| game_dir.join(rel))
-        .collect();
-    let hosts = host_index::build_for(game_dir, &wanted)?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err(InjectError::Cancelled);
-    }
-    let mut mod_entries: Vec<plan::ModEntry> = entries
-        .iter()
-        .map(|e| plan::ModEntry {
-            hash: e.path_hash.unwrap_or_else(|| wad_path_hash(&e.path)),
-            path: e.path.clone(),
-            game_wad: e.wad_relpath.as_ref().map(|rel| game_dir.join(rel)),
-            data: e.data.clone(),
-            compression: e.compression,
-            uncompressed_size: e.uncompressed_size,
-            checksum: e.checksum,
-        })
-        .collect();
-    let first = plan::compute(&hosts, &mod_entries)?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err(InjectError::Cancelled);
-    }
-    let pass = borrow::run_in(Some(game_dir), &hosts, &mut mod_entries, first)?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err(InjectError::Cancelled);
-    }
+    let started = std::time::Instant::now();
+    let (hosts, mod_entries, pass) = plan_and_borrow(game_dir, entries, cancel)?;
     if pass.abandoned {
         return Ok((WadAlignPatch::default(), PatchStats::default()));
     }
@@ -117,17 +93,41 @@ pub fn build_patch_with_stats(
     let borrowed = pass.borrowed.len();
     let skin0_slots = pass.skin0_slots;
     let placed_entries = pass.plan.placed_entries;
+    let content = content::report(
+        &mod_entries,
+        &placed_entries,
+        &pass.plan.overflow,
+        &pass.dropped,
+    );
+    if content.kept_total > 0 {
+        warn!(
+            count = content.kept_total,
+            bytes = content.kept_bytes,
+            entries = ?content.kept,
+            "Mod entries that reach no slot; the game keeps its own asset for each, so that texture, mesh or sound looks or sounds like the base game"
+        );
+    }
     let mut placements = pass.plan.placements;
     placements.extend(pass.borrowed);
     if placements.is_empty() {
         warn!(
             entries = entries.len(),
             satisfied = pass.plan.satisfied,
+            content = %content.summary,
             "No mod entries placed in game WAD host slots"
         );
         return Ok((WadAlignPatch::default(), PatchStats::default()));
     }
+    let mut clock = stats::Clock::start();
     mirror_twins(&hosts, &mut placements);
+    let bank_risks = borrow::banks::audit::warn_risks(
+        &hosts,
+        &mod_entries,
+        &placed_entries,
+        &pass.redirects,
+        &placements,
+        active_map_id(),
+    );
     let unplaced = report_unplaced(&mod_entries, &pass.plan.overflow, &placed_entries);
     let outcomes = entry_outcomes(&mod_entries, &placed_entries);
     debug!(
@@ -149,6 +149,7 @@ pub fn build_patch_with_stats(
     let placed = placements.len();
     let key = patch_key(entries);
     let wad_patches = write::build_wad_patches(placements)?;
+    clock.lap(stats::Step::WritePlan);
     let mut patch = WadAlignPatch {
         key,
         wads: HashMap::new(),
@@ -164,9 +165,12 @@ pub fn build_patch_with_stats(
         redirects = pass.redirects.len(),
         skin0_slots,
         rewritten = pass.rewritten,
-        dropped = pass.dropped,
+        dropped = pass.dropped.len(),
         slots = patch.slot_count(),
         wads = patch.wads.len(),
+        elapsed_ms = started.elapsed().as_millis(),
+        content = %content.summary,
+        vo_locale = %content.vo_locales,
         "WadAlign patch computed"
     );
     let stats = PatchStats {
@@ -177,11 +181,67 @@ pub fn build_patch_with_stats(
         redirects: pass.redirects.len(),
         skin0_slots,
         rewritten: pass.rewritten,
-        dropped: pass.dropped,
+        dropped: pass.dropped.len(),
         unplaced,
         outcomes,
+        bank_risks,
     };
     Ok((patch, stats))
+}
+
+pub fn plan_and_borrow(
+    game_dir: &Path,
+    entries: &[WadAlignInput],
+    cancel: &AtomicBool,
+) -> Result<
+    (
+        host_index::HostIndex,
+        Vec<plan::ModEntry>,
+        borrow::BorrowPass,
+    ),
+    InjectError,
+> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(InjectError::Cancelled);
+    }
+    let mut clock = stats::Clock::start();
+    let wanted: HashSet<PathBuf> = entries
+        .iter()
+        .filter_map(|e| e.wad_relpath.as_ref())
+        .map(|rel| game_dir.join(rel))
+        .collect();
+    let hosts = host_index::build_for(game_dir, &wanted)?;
+    clock.lap(stats::Step::HostIndex);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(InjectError::Cancelled);
+    }
+    let mut mod_entries: Vec<plan::ModEntry> = entries
+        .iter()
+        .map(|e| plan::ModEntry {
+            hash: e.path_hash.unwrap_or_else(|| wad_path_hash(&e.path)),
+            path: e.path.clone(),
+            game_wad: e.wad_relpath.as_ref().map(|rel| game_dir.join(rel)),
+            data: e.data.clone(),
+            compression: e.compression,
+            uncompressed_size: e.uncompressed_size,
+            checksum: e.checksum,
+        })
+        .collect();
+    let first = plan::compute(&hosts, &mod_entries, cancel)?;
+    clock.lap(stats::Step::Own);
+    stats::record(|s| {
+        s.satisfied = first.satisfied as u64;
+        s.own = first.placements.len() as u64;
+        s.overflow = first.overflow.len() as u64;
+    });
+    if cancel.load(Ordering::Relaxed) {
+        return Err(InjectError::Cancelled);
+    }
+    let pass = borrow::run_in(Some(game_dir), &hosts, &mut mod_entries, first, cancel)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(InjectError::Cancelled);
+    }
+    Ok((hosts, mod_entries, pass))
 }
 
 fn mirror_twins(hosts: &host_index::HostIndex, placements: &mut Vec<plan::Placement>) {
@@ -229,63 +289,6 @@ fn mirror_twins(hosts: &host_index::HostIndex, placements: &mut Vec<plan::Placem
         }
     }
     placements.extend(extra);
-}
-
-fn entry_outcomes(entries: &[plan::ModEntry], in_game: &HashSet<u64>) -> Vec<String> {
-    entries
-        .iter()
-        .map(|e| {
-            let name = if e.path.is_empty() {
-                format!("{:016x}", e.hash)
-            } else {
-                e.path.clone()
-            };
-            let state = if in_game.contains(&e.hash) {
-                "in"
-            } else {
-                "OUT"
-            };
-            format!("{state} {name} ({} B)", e.uncompressed_size)
-        })
-        .collect()
-}
-
-fn report_unplaced(
-    entries: &[plan::ModEntry],
-    overflow: &[usize],
-    in_game: &HashSet<u64>,
-) -> Vec<String> {
-    if overflow.is_empty() {
-        return Vec::new();
-    }
-    let mut unplaced: Vec<(usize, String)> = overflow
-        .iter()
-        .filter_map(|i| entries.get(*i))
-        .filter(|e| !in_game.contains(&e.hash))
-        .map(|e| {
-            let name = if e.path.is_empty() {
-                format!("{:016x}", e.hash)
-            } else {
-                e.path.clone()
-            };
-            (e.uncompressed_size, name)
-        })
-        .collect();
-    if unplaced.is_empty() {
-        return Vec::new();
-    }
-    unplaced.sort_unstable_by_key(|(size, _)| std::cmp::Reverse(*size));
-    let all: Vec<String> = unplaced
-        .iter()
-        .map(|(size, name)| format!("{name} ({size} B)"))
-        .collect();
-    let biggest: Vec<String> = all.iter().take(8).cloned().collect();
-    warn!(
-        unplaced = unplaced.len(),
-        biggest = ?biggest,
-        "Mod entries found no host slot large enough; the game keeps its own asset for each of them"
-    );
-    all
 }
 
 fn patch_key(entries: &[WadAlignInput]) -> u64 {

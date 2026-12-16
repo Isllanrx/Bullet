@@ -3,9 +3,9 @@ use std::path::Path;
 
 use bullet_wad::prop::tree::{self, Field, Value};
 use bullet_wad::wad::WadFile;
-use tracing::info;
+use tracing::debug;
 
-use super::banks::{LoadedBank, load_bank, sidecar_path};
+use super::banks::{BankMisses, LoadedBank, load_bank, sidecar_path, write_sidecar};
 use super::units::{
     UnitEdit, UnitSnapshot, apply_unit_edits, base_tag_for, extra_skin_tags_from_events,
     rebase_bank_units, set_string_list, snapshot_units, string_items, strip_skin_numbered_events,
@@ -91,7 +91,7 @@ pub(super) fn rebase_skin_audio(
 
     set_string_list(audio, "tagEventList", &base_tags);
     if changed {
-        info!(
+        debug!(
             character,
             tags_before = ?current_tags,
             tags_after = ?base_tags,
@@ -123,18 +123,20 @@ fn merge_banks(
     let mut locale_wads = None;
     let mut loaded: BTreeMap<String, LoadedBank> = BTreeMap::new();
     let mut ordered_bank_paths = Vec::new();
+    let mut misses = BankMisses::default();
     for u in &units {
         let Some(ref path) = u.events_bank else {
             continue;
         };
         let key = path.to_ascii_lowercase();
         if let std::collections::btree_map::Entry::Vacant(slot) = loaded.entry(key) {
-            if let Some(lb) = load_bank(wad, wad_root, &mut locale_wads, path) {
+            if let Some(lb) = load_bank(wad, wad_root, &mut locale_wads, path, &mut misses) {
                 ordered_bank_paths.push(lb.path.clone());
                 slot.insert(lb);
             }
         }
     }
+    misses.report(loaded.len());
     if loaded.is_empty() {
         return Ok(false);
     }
@@ -249,19 +251,7 @@ fn merge_banks(
 
     for (_k, (source_path, sc_path, pairs)) in sidecars {
         if let Some(src_lb) = loaded.get(&source_path.to_ascii_lowercase()) {
-            let stem = Path::new(&sc_path)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&sc_path);
-            let existing = std::fs::read(wad_root.join(sc_path.to_ascii_lowercase())).ok();
-            if let Ok(bytes) =
-                src_lb
-                    .bank
-                    .extract_sidecar(wwise_id(stem), &pairs, existing.as_deref())
-            {
-                write_bank_asset(wad_root, &sc_path, &bytes, shipped)?;
-                any_plan = true;
-            }
+            any_plan |= write_sidecar(src_lb, &sc_path, &pairs, wad_root, shipped)?;
         }
     }
     for lb in loaded.values() {

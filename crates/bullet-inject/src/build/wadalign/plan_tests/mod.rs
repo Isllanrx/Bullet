@@ -36,7 +36,8 @@ fn identical_checksum_is_skipped_without_placement() {
         uncompressed_size: 3,
         checksum,
     };
-    let outcome = compute(&hosts, &[entry]).expect("compute");
+    let outcome =
+        compute(&hosts, &[entry], &std::sync::atomic::AtomicBool::new(false)).expect("compute");
     assert!(outcome.placements.is_empty());
     assert!(outcome.overflow.is_empty());
     assert_eq!(outcome.satisfied, 1);
@@ -54,7 +55,8 @@ fn an_entry_without_its_own_slot_becomes_overflow() {
         uncompressed_size: 3,
         checksum: 7,
     };
-    let outcome = compute(&hosts, &[entry]).expect("compute");
+    let outcome =
+        compute(&hosts, &[entry], &std::sync::atomic::AtomicBool::new(false)).expect("compute");
     assert!(outcome.placements.is_empty());
     assert_eq!(outcome.overflow.len(), 1);
 }
@@ -71,7 +73,8 @@ fn an_entry_too_large_for_its_own_slot_becomes_overflow() {
         uncompressed_size: 400_000,
         checksum: 0xFFFF,
     };
-    let outcome = compute(&hosts, &[entry]).expect("compute");
+    let outcome =
+        compute(&hosts, &[entry], &std::sync::atomic::AtomicBool::new(false)).expect("compute");
     assert!(outcome.placements.is_empty());
     assert_eq!(outcome.overflow.len(), 1);
 }
@@ -94,7 +97,8 @@ fn an_own_slot_chunk_decompresses_to_the_slot_size_exactly() {
         uncompressed_size: payload.len(),
         checksum: xxh3_64(&compressed),
     };
-    let outcome = compute(&hosts, &[entry]).expect("compute");
+    let outcome =
+        compute(&hosts, &[entry], &std::sync::atomic::AtomicBool::new(false)).expect("compute");
     assert_eq!(outcome.placements.len(), 1);
     let placement = &outcome.placements[0];
     assert_eq!(placement.chunk.len(), csz);
@@ -125,7 +129,12 @@ fn shared_slot_is_written_once_when_all_sharers_replace_with_identical_bytes() {
         uncompressed_size: payload.len(),
         checksum: xxh3_64(&compressed),
     };
-    let outcome = compute(&hosts, &[make(0x10), make(0x20)]).expect("compute");
+    let outcome = compute(
+        &hosts,
+        &[make(0x10), make(0x20)],
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .expect("compute");
     assert_eq!(outcome.placements.len(), 1);
     assert!(outcome.overflow.is_empty());
     assert!(outcome.placed_entries.contains(&0x10));
@@ -179,6 +188,7 @@ fn sub_character_bin_goes_in_map_copy_too() {
         uncompressed_size: bin.len(),
         checksum: xxh3_64(&compressed),
     };
-    let outcome = compute(&hosts, &[entry]).expect("compute");
+    let outcome =
+        compute(&hosts, &[entry], &std::sync::atomic::AtomicBool::new(false)).expect("compute");
     assert_eq!(outcome.placements.len(), 2);
 }

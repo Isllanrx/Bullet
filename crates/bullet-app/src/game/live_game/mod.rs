@@ -176,13 +176,17 @@ impl MatchWatch {
         }
         let seen = self.last_event;
         for event in data.events.iter().filter(|e| e.id > seen) {
-            info!(
-                event = %event.name,
-                event_time = event.time,
-                killer = ?event.killer,
-                victim = ?event.victim,
-                "Live game event"
-            );
+            if matches!(event.name.as_str(), "GameStart" | "GameEnd") {
+                info!(event = %event.name, event_time = event.time, "Live game event");
+            } else {
+                debug!(
+                    event = %event.name,
+                    event_time = event.time,
+                    killer = ?event.killer,
+                    victim = ?event.victim,
+                    "Live game event"
+                );
+            }
             if !self.recorded_result && event.name == "GameEnd" {
                 let won = match event.result.as_deref() {
                     Some("Win") => Some(true),
@@ -257,11 +261,21 @@ pub async fn run(
                     last_event: -1,
                     ..MatchWatch::default()
                 });
-                info!("Match started; reading the game's local live data every 5 s");
+                let pid = bullet_platform::process::ProcessFinder::find_any_process(
+                    &bullet_platform::game_version::GAME_EXES,
+                )
+                .ok()
+                .flatten();
+                info!(pid = ?pid, phase = ?phase, "Match started; reading the game's local live data every 5 s");
                 live.match_changed(true);
             }
             (Some(current), false) => {
                 info!(
+                    duration_s = current
+                        .started
+                        .and_then(|at| at.elapsed().ok())
+                        .map_or(0, |d| d.as_secs()),
+                    events = current.last_event.max(-1) + 1,
                     polls = current.polls,
                     answered = current.answered,
                     last_error = current.last_error.as_deref().unwrap_or(""),

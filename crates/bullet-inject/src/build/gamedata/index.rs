@@ -278,6 +278,7 @@ impl GameDataIndex {
             .filter(|h| !source_entries.contains_key(h))
             .collect();
 
+        let mut resolved_bins = 0usize;
         for (wp, cand) in extra_candidates {
             if remaining.is_empty() {
                 break;
@@ -307,7 +308,7 @@ impl GameDataIndex {
             }
             if matched {
                 index_prop_templates(&prop, &mut field_templates);
-                debug!(bin = %cand, remaining = remaining.len(), "Resolved GameData reference source bin");
+                resolved_bins += 1;
             }
         }
 
@@ -345,10 +346,16 @@ impl GameDataIndex {
                     }
                     if matched {
                         index_prop_templates(&prop, &mut field_templates);
+                        resolved_bins += 1;
                     }
                 }
             }
         }
+        debug!(
+            resolved_bins,
+            unresolved = remaining.len(),
+            "GameData reference sources resolved"
+        );
 
         Ok(Self {
             target_wads,

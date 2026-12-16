@@ -17,9 +17,11 @@ pub struct SingleInstanceGuard {
 impl SingleInstanceGuard {
     pub fn acquire(name: &str, state_dir: Option<&Path>) -> Result<Self, PlatformError> {
         let mutex_name = format!("Local\\Bullet_SingleInstance_{name}");
-        let hstring_name = HSTRING::from(mutex_name);
+        let hstring_name = HSTRING::from(mutex_name.as_str());
 
-        let handle = unsafe { CreateMutexW(None, true, &hstring_name) }?;
+        let handle = unsafe { CreateMutexW(None, true, &hstring_name) }.inspect_err(|e| {
+            warn!(mutex = %mutex_name, error = %e, "Could not create the single-instance mutex");
+        })?;
 
         let last_error = unsafe { GetLastError() };
 
@@ -91,7 +93,7 @@ impl SingleInstanceGuard {
             None
         };
 
-        debug!(
+        info!(
             name = name,
             pid = std::process::id(),
             "Single-instance lock acquired"

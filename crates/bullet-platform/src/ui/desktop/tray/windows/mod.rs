@@ -1,4 +1,4 @@
-use tracing::{debug, error, warn};
+use tracing::{debug, error, info, warn};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -82,7 +82,10 @@ impl TrayController {
     }
 
     pub fn notify(&self, title: &str, body: &str) {
-        if !self.alive.load(Ordering::Relaxed) || !crate::preferences::NOTIFICATIONS.is_enabled() {
+        let alive = self.alive.load(Ordering::Relaxed);
+        let enabled = crate::preferences::NOTIFICATIONS.is_enabled();
+        if !alive || !enabled {
+            debug!(title, alive, enabled, "Tray notice suppressed");
             return;
         }
         *self.balloon.lock().unwrap_or_else(|e| e.into_inner()) = Some(Balloon {

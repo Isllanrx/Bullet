@@ -69,3 +69,11 @@ fn test_running_processes_contains_current_pid() {
     assert!(list.iter().any(|p| p.pid == own && !p.name.is_empty()));
     assert!(ProcessFinder::process_creation_ticks(own).is_some());
 }
+
+#[test]
+fn an_image_path_denial_warns_once_per_process() {
+    let pid = u32::MAX - 7;
+    assert!(first_denial(pid));
+    assert!(!first_denial(pid));
+    assert!(first_denial(pid - 1));
+}

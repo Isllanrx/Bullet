@@ -95,24 +95,37 @@ pub fn spawn_prewarm(
                 let _background = bullet_platform::process::BackgroundThread::enter();
                 let busy = || {
                     let phase = gate_state.borrow().phase;
-                    bullet_app::update_check::is_busy(phase)
+                    bullet_app::full_load::is_closed()
+                        || bullet_app::update_check::is_busy(phase)
                         || matches!(
                             phase,
                             bullet_core::phase::GamePhase::Lobby
                                 | bullet_core::phase::GamePhase::Matchmaking
                         )
                 };
+                let mut step = std::time::Instant::now();
+                let mut waiting_logged = false;
                 while !gate_token.is_cancelled() && busy() {
+                    if !waiting_logged {
+                        debug!("Background prewarm waiting until the client is idle");
+                        waiting_logged = true;
+                    }
                     std::thread::sleep(std::time::Duration::from_secs(2));
                 }
+                let waited_ms = step.elapsed().as_millis();
+                step = std::time::Instant::now();
                 if !gate_token.is_cancelled() && !busy() {
                     bullet_inject::wadalign::prewarm_static_caches(&game_dir);
                 }
+                let static_caches_ms = step.elapsed().as_millis();
+                step = std::time::Instant::now();
                 bullet_classic::generator::remove_stale_generated(
                     &game_dir,
                     &generated_dir,
                     || gate_token.is_cancelled() || busy(),
                 );
+                let stale_cleanup_ms = step.elapsed().as_millis();
+                step = std::time::Instant::now();
                 let report = bullet_app::mod_repair::repair_custom_mods(
                     &mod_roots,
                     &game_dir,
@@ -123,6 +136,8 @@ pub fn spawn_prewarm(
                     scan_notice.set(totals);
                 }
                 let _ = custom_mods_tx.send(report.this_run()); // ignore-ok: without a tray nobody listens, and the panel still reads the totals
+                let mod_repair_ms = step.elapsed().as_millis();
+                step = std::time::Instant::now();
                 bullet_classic::generator::prewarm_companions(&game_dir, &cache_dir, || {
                     if gate_token.is_cancelled() {
                         bullet_classic::generator::PrewarmGate::Stop
@@ -132,13 +147,46 @@ pub fn spawn_prewarm(
                         bullet_classic::generator::PrewarmGate::Go
                     }
                 });
+                info!(
+                    waited_ms,
+                    static_caches_ms,
+                    stale_cleanup_ms,
+                    mod_repair_ms,
+                    companions_ms = step.elapsed().as_millis(),
+                    cancelled = gate_token.is_cancelled(),
+                    "Background prewarm finished"
+                );
             });
         if let Err(e) = spawned {
             warn!(error = %e, "Prewarm not started; the game is indexed and each champion scanned when needed");
         }
     } else {
+        warn!(
+            game = %paths.game_dir.display(),
+            "The game folder is not known; the chunk cache and the game index stay off this session"
+        );
         drop(custom_mods_tx);
     }
+}
+
+pub fn spawn_storage_profile(
+    supervisor: &mut bullet_core::supervisor::Supervisor,
+    game_dir: &std::path::Path,
+    state_dir_path: &std::path::Path,
+) {
+    let game_dir = Some(game_dir.to_path_buf()).filter(|dir| !dir.as_os_str().is_empty());
+    let data_dir =
+        bullet_platform::paths::data_dir().unwrap_or_else(|_| state_dir_path.to_path_buf());
+    supervisor.spawn("storage-profile", move |child_token| async move {
+        let profiled = tokio::task::spawn_blocking(move || {
+            bullet_app::host::log_storage_profile(game_dir.as_deref(), &data_dir);
+        })
+        .await;
+        if let Err(e) = profiled {
+            warn!(error = %e, "Storage profile not logged");
+        }
+        child_token.cancelled().await;
+    });
 }
 
 pub fn spawn_skin_sync(
@@ -161,6 +209,7 @@ pub fn spawn_skin_sync(
         );
         let sync_lib_dir = library_root.to_path_buf();
         supervisor.spawn("skin-sync", move |child_token| async move {
+            bullet_app::full_load::wait_open(&child_token).await;
             tokio::select! {
                 _ = child_token.cancelled() => {}
                 res = bullet_app::skin_sync::sync_skin_library(

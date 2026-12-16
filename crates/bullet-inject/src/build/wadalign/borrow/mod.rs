@@ -17,7 +17,7 @@ pub use index::{
 };
 pub use place::{
     BorrowOutcome, BorrowTarget, Redirects, file_remap, host_overflow, links_borrowed_files,
-    string_remap, warn_unplaced,
+    string_remap,
 };
 pub use pool::{
     BorrowSlot, CandidatePool, HostNeed, UNLOADED_DONOR_PATHS, unloaded_donors, unloaded_donors_for,

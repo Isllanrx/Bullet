@@ -135,17 +135,23 @@ pub fn unloaded_donors_for(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, S
 }
 
 fn slot_already_patched(wad: &Path, offset: u64, csz: usize) -> bool {
-    let Ok(mut file) = std::fs::File::open(wad) else {
-        return false;
-    };
-    if file.seek(SeekFrom::Start(offset)).is_err() {
-        return false;
+    use crate::build::wadalign::stats;
+    stats::record(|s| s.guard_reads += 1);
+    let read = std::fs::File::open(wad).and_then(|mut file| {
+        file.seek(SeekFrom::Start(offset))?;
+        let mut buf = vec![0u8; csz];
+        file.read_exact(&mut buf)?;
+        Ok(buf)
+    });
+    match read {
+        Ok(buf) => holds_patch(&buf),
+        Err(e) => {
+            if stats::failed(stats::Failure::GuardRead) {
+                tracing::warn!(wad = %wad.display(), offset, error = %e, "Borrow slot not readable for the patch guard; it is treated as clean, later failures are only counted");
+            }
+            false
+        }
     }
-    let mut buf = vec![0u8; csz];
-    if file.read_exact(&mut buf).is_err() {
-        return false;
-    }
-    holds_patch(&buf)
 }
 
 impl CandidatePool {

@@ -6,7 +6,9 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Error as WsError;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
+
+use super::link::{connect_error_kind, ms};
 
 const DOH_TIMEOUT: Duration = Duration::from_secs(4);
 const TCP_TIMEOUT: Duration = Duration::from_secs(4);
@@ -34,7 +36,9 @@ struct DohAnswer {
 pub(super) async fn connect_with_doh_fallback(
     url: &str,
     config: WebSocketConfig,
+    loud: bool,
 ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, WsError> {
+    let started = tokio::time::Instant::now();
     let first_err =
         match tokio_tungstenite::connect_async_with_config(url, Some(config), false).await {
             Ok((stream, _)) => return Ok(stream),
@@ -51,28 +55,48 @@ pub(super) async fn connect_with_doh_fallback(
         return Err(first_err);
     }
 
-    debug!(host = %host, error = %first_err, "Party: direct relay connect failed; trying DoH fallback");
-    let ips = resolve_doh(&host).await;
+    let (error_kind, status) = connect_error_kind(&first_err);
+    if loud {
+        info!(host = %host, error_kind, status, elapsed_ms = ms(started.elapsed()), "Party: direct relay connect failed; trying DoH fallback");
+    } else {
+        debug!(host = %host, error_kind, status, elapsed_ms = ms(started.elapsed()), "Party: direct relay connect failed; trying DoH fallback");
+    }
+    let ips = resolve_doh(&host, loud).await;
+    let candidates = ips.len();
     for ip in ips {
         let addr = SocketAddr::new(ip, port);
-        let Ok(Ok(tcp)) = tokio::time::timeout(TCP_TIMEOUT, TcpStream::connect(addr)).await else {
-            continue;
+        let tcp = match tokio::time::timeout(TCP_TIMEOUT, TcpStream::connect(addr)).await {
+            Ok(Ok(tcp)) => tcp,
+            Ok(Err(e)) => {
+                debug!(ip = %ip, error = %e, "Party: DoH candidate TCP connect failed");
+                continue;
+            }
+            Err(_) => {
+                debug!(ip = %ip, timeout_ms = ms(TCP_TIMEOUT), "Party: DoH candidate TCP connect timed out");
+                continue;
+            }
         };
         let _ = tcp.set_nodelay(true); // ignore-ok: best-effort latency hint
         match tokio_tungstenite::client_async_tls_with_config(url, tcp, Some(config), None).await {
             Ok((stream, _)) => {
-                info!(host = %host, ip = %ip, "Party: connected to relay via DoH fallback");
+                info!(host = %host, ip = %ip, elapsed_ms = ms(started.elapsed()), "Party: connected to relay via DoH fallback");
                 return Ok(stream);
             }
             Err(WsError::Http(resp)) if resp.status().as_u16() == 409 => {
                 return Err(WsError::Http(resp));
             }
             Err(e) => {
-                debug!(host = %host, ip = %ip, error = %e, "Party: DoH candidate address failed");
+                let (kind, status) = connect_error_kind(&e);
+                debug!(host = %host, ip = %ip, kind, status, "Party: DoH candidate address failed");
             }
         }
     }
 
+    if loud && candidates > 0 {
+        warn!(host = %host, candidates_tried = candidates, elapsed_ms = ms(started.elapsed()), "Party: DoH fallback exhausted");
+    } else {
+        debug!(host = %host, candidates_tried = candidates, elapsed_ms = ms(started.elapsed()), "Party: DoH fallback exhausted");
+    }
     Err(first_err)
 }
 
@@ -100,8 +124,12 @@ fn parse_wss_host_port(url: &str) -> Option<(String, u16)> {
 }
 
 fn parse_doh_answers(body: &str) -> Vec<IpAddr> {
-    let Ok(parsed) = serde_json::from_str::<DohResponse>(body) else {
-        return Vec::new();
+    let parsed = match serde_json::from_str::<DohResponse>(body) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            debug!(body_len = body.len(), category = ?e.classify(), "Party: DoH answer is not valid JSON");
+            return Vec::new();
+        }
     };
     parsed
         .answer
@@ -111,35 +139,67 @@ fn parse_doh_answers(body: &str) -> Vec<IpAddr> {
         .collect()
 }
 
-async fn resolve_doh(host: &str) -> Vec<IpAddr> {
-    let Ok(client) = reqwest::Client::builder().timeout(DOH_TIMEOUT).build() else {
-        return Vec::new();
+async fn resolve_doh(host: &str, loud: bool) -> Vec<IpAddr> {
+    let client = match reqwest::Client::builder().timeout(DOH_TIMEOUT).build() {
+        Ok(client) => client,
+        Err(e) => {
+            warn!(error = %e, "Party: could not build the DoH client");
+            return Vec::new();
+        }
     };
     let mut ips = Vec::new();
     for provider in DOH_PROVIDERS {
         for qtype in ["AAAA", "A"] {
             let url = format!("{provider}?name={host}&type={qtype}");
-            let Ok(resp) = client
+            let resp = match client
                 .get(&url)
                 .header("accept", "application/dns-json")
                 .send()
                 .await
-            else {
-                continue;
+            {
+                Ok(resp) => resp,
+                Err(e) => {
+                    debug!(
+                        provider,
+                        qtype,
+                        timeout = e.is_timeout(),
+                        connect = e.is_connect(),
+                        "Party: DoH provider request failed"
+                    );
+                    continue;
+                }
             };
             if !resp.status().is_success() {
+                debug!(
+                    provider,
+                    qtype,
+                    status = resp.status().as_u16(),
+                    "Party: DoH provider refused the query"
+                );
                 continue;
             }
-            if let Ok(body) = resp.text().await {
-                for ip in parse_doh_answers(&body) {
-                    if !ips.contains(&ip) {
-                        ips.push(ip);
+            match resp.text().await {
+                Ok(body) => {
+                    for ip in parse_doh_answers(&body) {
+                        if !ips.contains(&ip) {
+                            ips.push(ip);
+                        }
                     }
+                }
+                Err(e) => {
+                    debug!(provider, qtype, error = %e, "Party: DoH answer could not be read")
                 }
             }
         }
         if !ips.is_empty() {
             break;
+        }
+    }
+    if ips.is_empty() {
+        if loud {
+            warn!(host = %host, providers = DOH_PROVIDERS.len(), "Party: DoH returned no addresses for the relay");
+        } else {
+            debug!(host = %host, providers = DOH_PROVIDERS.len(), "Party: DoH returned no addresses for the relay");
         }
     }
     ips

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use tracing::debug;
+use tracing::warn;
 
 use crate::error::PlatformError;
 
@@ -53,6 +53,10 @@ pub fn run_elevated(exe: &Path, parameters: &str) -> Result<ElevatedRun, Platfor
             None if Instant::now() < deadline => std::thread::sleep(POLL),
             None => {
                 let _ = child.kill(); // ignore-ok: the timeout below is the outcome reported
+                warn!(
+                    wait_s = ELEVATED_WAIT.as_secs(),
+                    "The elevated process did not finish in time; it was stopped"
+                );
                 return Err(PlatformError::Io {
                     context: format!(
                         "the elevated process did not finish within {} s",
@@ -114,7 +118,7 @@ fn parse_failure(stderr: &str) -> Result<ElevatedRun, PlatformError> {
     match code {
         Some(code) => Ok(ElevatedRun::Finished(code)),
         None => {
-            debug!(
+            warn!(
                 message,
                 "The administrator prompt failed without an exit code"
             );

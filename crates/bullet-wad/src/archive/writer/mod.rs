@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flate2::read::GzDecoder;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::error::WadError;

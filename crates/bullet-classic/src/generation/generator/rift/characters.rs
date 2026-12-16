@@ -20,18 +20,17 @@ pub fn jade_characters(hashes_path: &Path, cache_path: &Path) -> BTreeSet<String
         .map_or(0, |d| d.as_nanos());
     let fingerprint = format!("{}:{mtime}", meta.len());
 
-    if let Ok(bytes) = std::fs::read(cache_path) {
-        if let Ok(cached) = serde_json::from_slice::<CharacterCache>(&bytes) {
-            if cached.source == fingerprint {
-                debug!(
-                    characters = cached.characters.len(),
-                    "Rift Classic character index from cache"
-                );
-                return cached.characters;
-            }
+    let cache = match read_character_cache(cache_path, &fingerprint) {
+        Ok(characters) => {
+            debug!(
+                characters = characters.len(),
+                "Rift Classic character index from cache"
+            );
+            return characters;
         }
-    }
-
+        Err(miss) => miss,
+    };
+    let started = std::time::Instant::now();
     let characters = match scan_jade_characters(hashes_path) {
         Ok(characters) => characters,
         Err(e) => {
@@ -44,11 +43,11 @@ pub fn jade_characters(hashes_path: &Path, cache_path: &Path) -> BTreeSet<String
         }
     };
 
-    let cache = CharacterCache {
+    let fresh = CharacterCache {
         source: fingerprint,
         characters: characters.clone(),
     };
-    match serde_json::to_vec(&cache) {
+    match serde_json::to_vec(&fresh) {
         Ok(bytes) => {
             if let Some(parent) = cache_path.parent() {
                 if let Err(e) = std::fs::create_dir_all(parent) {
@@ -63,6 +62,8 @@ pub fn jade_characters(hashes_path: &Path, cache_path: &Path) -> BTreeSet<String
     }
     info!(
         characters = characters.len(),
+        cache,
+        elapsed_ms = super::reuse::ms_since(started),
         "Rift Classic characters indexed from the game hash table"
     );
     characters
@@ -72,6 +73,20 @@ pub fn jade_characters(hashes_path: &Path, cache_path: &Path) -> BTreeSet<String
 pub(crate) struct CharacterCache {
     pub(crate) source: String,
     pub(crate) characters: BTreeSet<String>,
+}
+
+fn read_character_cache(path: &Path, source: &str) -> Result<BTreeSet<String>, &'static str> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("missing"),
+        Err(_) => return Err("unreadable"),
+    };
+    let cached = serde_json::from_slice::<CharacterCache>(&bytes).map_err(|_| "corrupt")?;
+    if cached.source == source {
+        Ok(cached.characters)
+    } else {
+        Err("stale")
+    }
 }
 
 pub(crate) fn scan_jade_characters(hashes_path: &Path) -> std::io::Result<BTreeSet<String>> {
@@ -130,6 +145,7 @@ pub(crate) fn character_names_in_bins(wad: &WadFile, alias: &str) -> (BTreeSet<S
 
     let mut found = BTreeSet::new();
     let mut unreadable = 0usize;
+    let mut scanned = 0usize;
     let mut first_error = None;
     let mut on_disk: Vec<&bullet_wad::WadEntry> = wad
         .toc()
@@ -158,6 +174,7 @@ pub(crate) fn character_names_in_bins(wad: &WadFile, alias: &str) -> (BTreeSet<S
         if !(bytes.starts_with(b"PROP") || bytes.starts_with(b"PTCH")) {
             continue;
         }
+        scanned += 1;
         let lower = bytes.to_ascii_lowercase();
         let mut from = 0;
         while let Some(pos) = lower[from..]
@@ -182,11 +199,15 @@ pub(crate) fn character_names_in_bins(wad: &WadFile, alias: &str) -> (BTreeSet<S
         warn!(
             alias,
             unreadable,
+            scanned,
             error = first_error.as_deref().unwrap_or_default(),
             "Some entries of the champion WAD could not be read while looking for character names"
         );
     } else if found.is_empty() {
-        warn!(alias, "No character names found in the champion WAD's bins");
+        warn!(
+            alias,
+            scanned, "No character names found in the champion WAD's bins"
+        );
     }
     let complete = unreadable == 0 && !found.is_empty();
     (found, complete)
@@ -199,20 +220,21 @@ pub(crate) fn cached_names(
     ahead_of_time: bool,
     scan: impl FnOnce() -> (BTreeSet<String>, bool),
 ) -> BTreeSet<String> {
-    if !stamp.is_empty() {
-        if let Ok(bytes) = std::fs::read(cache_path) {
-            if let Ok(cached) = serde_json::from_slice::<CharacterCache>(&bytes) {
-                if cached.source == stamp {
-                    debug!(
-                        alias,
-                        characters = cached.characters.len(),
-                        "Character names from the bin-scan cache"
-                    );
-                    return cached.characters;
-                }
+    let cache = if stamp.is_empty() {
+        "no_stamp"
+    } else {
+        match read_character_cache(cache_path, stamp) {
+            Ok(characters) => {
+                debug!(
+                    alias,
+                    characters = characters.len(),
+                    "Character names from the bin-scan cache"
+                );
+                return characters;
             }
+            Err(miss) => miss,
         }
-    }
+    };
 
     let started = std::time::Instant::now();
     let (characters, complete) = scan();
@@ -220,6 +242,7 @@ pub(crate) fn cached_names(
         debug!(
             alias,
             names = ?characters,
+            cache,
             elapsed_ms = started.elapsed().as_millis(),
             "Character names indexed ahead of champion select"
         );
@@ -227,6 +250,7 @@ pub(crate) fn cached_names(
         info!(
             alias,
             names = ?characters,
+            cache,
             elapsed_ms = started.elapsed().as_millis(),
             "Character names recovered from the champion's bins"
         );

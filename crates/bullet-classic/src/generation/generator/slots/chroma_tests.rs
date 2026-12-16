@@ -205,3 +205,34 @@ fn test_the_companion_falls_back_only_to_a_real_other_base() {
     assert_eq!(champion.companion_source_skin("zedshadow", 12, None), None);
     let _ = std::fs::remove_dir_all(&game); // ignore-ok: fixture cleanup
 }
+
+#[test]
+fn test_skipped_companions_are_named_with_the_reason() {
+    let game = standard_game(
+        "companions_skipped",
+        &[
+            (
+                wad_path_hash(&skin_bin("zed", 12)),
+                companion_bin("Zed", 12),
+            ),
+            (
+                wad_path_hash(&skin_bin("zedshadow", 10)),
+                companion_bin("ZedShadow", 10),
+            ),
+        ],
+    );
+    let champion = StandardChampion::open(&game, "Zed").expect("open");
+    let root = game.join("companions_root");
+    let mut shipped = std::collections::BTreeMap::new();
+    let mut records = Vec::new();
+
+    let (built, skipped) = champion.build_companions(12, None, &root, &mut shipped, &mut records);
+    assert!(built.is_empty());
+    assert_eq!(skipped, ["zedshadow (no skin of its own)"]);
+
+    let (built, skipped) =
+        champion.build_companions(12, Some(10), &root, &mut shipped, &mut records);
+    assert_eq!(built, ["zedshadow"]);
+    assert!(skipped.is_empty());
+    let _ = std::fs::remove_dir_all(&game); // ignore-ok: fixture cleanup
+}

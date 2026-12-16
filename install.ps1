@@ -19,6 +19,36 @@ function Install-Bullet {
     $ProgressPreference = 'SilentlyContinue'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
+    $total = [Diagnostics.Stopwatch]::StartNew()
+    $logDir = $null
+    $logFile = $null
+    try {
+        $logDir = Join-Path $env:LOCALAPPDATA 'Bullet\logs'
+        New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+        if (Test-Path -LiteralPath $logDir -PathType Container) {
+            $logFile = Join-Path $logDir ('install-{0}.log' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        }
+    } catch {
+        $logFile = $null
+    }
+
+    function Write-InstallLog([string]$Message) {
+        if (-not $logFile) { return }
+        try {
+            Add-Content -LiteralPath $logFile -Encoding UTF8 -Value ('{0} {1}' -f (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss.fffzzz'), $Message)
+        } catch {
+            Set-Variable -Name logFile -Value $null -Scope 1
+        }
+    }
+
+    trap {
+        Write-InstallLog "Install failed after $($total.ElapsedMilliseconds) ms: $($_.Exception.Message)"
+        break
+    }
+
+    $signerState = if ($ExpectedSigner) { 'set' } else { 'unset' }
+    Write-InstallLog "Install started: version=$Version prerelease=$PreRelease no_launch=$NoLaunch require_signed=$RequireSigned expected_signer=$signerState powershell=$($PSVersionTable.PSVersion) os=$([Environment]::OSVersion.VersionString) x64=$([Environment]::Is64BitOperatingSystem)"
+
     $repo = 'Isllanrx/Bullet'
     $api = "https://api.github.com/repos/$repo/releases"
     $headers = @{ 'User-Agent' = 'bullet-install'; 'Accept' = 'application/vnd.github+json' }
@@ -38,6 +68,7 @@ function Install-Bullet {
         }
     }
 
+    $step = [Diagnostics.Stopwatch]::StartNew()
     $release = Invoke-WithRetry -What 'read the release list from GitHub' -Action {
         if ($Version) {
             $tag = if ($Version.StartsWith('v')) { $Version } else { "v$Version" }
@@ -53,6 +84,9 @@ function Install-Bullet {
 
     $setup = $release.assets | Where-Object { $_.name -match '^Bullet-Setup-.+-x64\.exe$' } | Select-Object -First 1
     $sums = $release.assets | Where-Object { $_.name -eq 'SHA256SUMS' } | Select-Object -First 1
+    $sumsSig = $release.assets | Where-Object { $_.name -eq 'SHA256SUMS.asc' } | Select-Object -First 1
+    Write-InstallLog "Release found: tag=$($release.tag_name) prerelease=$($release.prerelease) published=$($release.published_at) elapsed_ms=$($step.ElapsedMilliseconds)"
+    Write-InstallLog "Release assets: setup=$($setup.browser_download_url) sums=$($sums.browser_download_url) signature=$(if ($sumsSig) { $sumsSig.browser_download_url } else { 'none' })"
     if (-not $setup -or -not $sums) {
         throw "Release $($release.tag_name) has no installer or SHA256SUMS."
     }
@@ -63,14 +97,17 @@ function Install-Bullet {
     try {
         $setupPath = Join-Path $work $setup.name
         $sumsPath = Join-Path $work 'SHA256SUMS'
+        $step.Restart()
         Invoke-WithRetry -What "download $($setup.name)" -Action {
             Invoke-WebRequest -Uri $setup.browser_download_url -OutFile $setupPath -Headers $download -TimeoutSec 600 -UseBasicParsing
         } | Out-Null
+        Write-InstallLog "Installer downloaded: file=$($setup.name) bytes=$((Get-Item -LiteralPath $setupPath).Length) elapsed_ms=$($step.ElapsedMilliseconds)"
+        $step.Restart()
         Invoke-WithRetry -What 'download SHA256SUMS' -Action {
             Invoke-WebRequest -Uri $sums.browser_download_url -OutFile $sumsPath -Headers $download -TimeoutSec 60 -UseBasicParsing
         } | Out-Null
+        Write-InstallLog "SHA256SUMS downloaded: bytes=$((Get-Item -LiteralPath $sumsPath).Length) elapsed_ms=$($step.ElapsedMilliseconds)"
 
-        $sumsSig = $release.assets | Where-Object { $_.name -eq 'SHA256SUMS.asc' } | Select-Object -First 1
         if ($sumsSig) {
             $sigPath = Join-Path $work $sumsSig.name
             Invoke-WithRetry -What "download $($sumsSig.name)" -Action {
@@ -83,13 +120,18 @@ function Install-Bullet {
                     throw "Signature verification failed for SHA256SUMS ($($sumsSig.name)). Nothing was installed."
                 }
                 Write-Host "SHA256SUMS signature verified ($($sumsSig.name))."
+                Write-InstallLog "SHA256SUMS OpenPGP signature: verified with gpg at $($gpg.Source)"
             } elseif ($RequireSigned) {
                 throw "Release includes $($sumsSig.name) and -RequireSigned is set, but gpg is not available to verify SHA256SUMS."
             } else {
                 Write-Warning "Found $($sumsSig.name) but gpg is not installed; skipping detached SHA256SUMS signature check."
+                Write-InstallLog 'SHA256SUMS OpenPGP signature: skipped, gpg is not installed'
             }
-        } elseif ($RequireSigned) {
-            Write-Warning 'Release publishes no OpenPGP signature for SHA256SUMS; enforcing Authenticode signature on the installer.'
+        } else {
+            if ($RequireSigned) {
+                Write-Warning 'Release publishes no OpenPGP signature for SHA256SUMS; enforcing Authenticode signature on the installer.'
+            }
+            Write-InstallLog 'SHA256SUMS OpenPGP signature: the release publishes none'
         }
 
         $expected = Get-Content $sumsPath | ForEach-Object {
@@ -104,8 +146,10 @@ function Install-Bullet {
             throw "Checksum mismatch for $($setup.name): expected $expected, got $actual. Nothing was installed."
         }
         Write-Host "Checksum verified: $actual"
+        Write-InstallLog "SHA-256 verified: $actual"
 
         $authSig = Get-AuthenticodeSignature -FilePath $setupPath
+        Write-InstallLog "Authenticode: status=$($authSig.Status) signer=$(if ($authSig.SignerCertificate) { $authSig.SignerCertificate.Subject } else { 'none' })"
         if ($authSig.Status -eq 'Valid') {
             $subject = $authSig.SignerCertificate.Subject
             if ($ExpectedSigner -and ($subject -notlike "*$ExpectedSigner*")) {
@@ -124,12 +168,20 @@ function Install-Bullet {
         $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
             [Security.Principal.WindowsBuiltInRole]::Administrator)
         $setupArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS'
+        $setupLog = 'none'
+        if ($logFile) {
+            $setupLog = Join-Path $logDir "setup-$($release.tag_name).log"
+            $setupArgs += " /LOG=`"$setupLog`""
+        }
         Write-Host 'Installing; Windows asks for administrator permission once, for the copy into Program Files.'
+        Write-InstallLog "Installer starting: args=$setupArgs elevated=$elevated setup_log=$setupLog"
+        $step.Restart()
         $process = if ($elevated) {
             Start-Process -FilePath $setupPath -ArgumentList $setupArgs -Wait -PassThru
         } else {
             Start-Process -FilePath $setupPath -ArgumentList $setupArgs -Verb RunAs -Wait -PassThru
         }
+        Write-InstallLog "Installer finished: exit_code=$($process.ExitCode) elapsed_ms=$($step.ElapsedMilliseconds)"
         if ($process.ExitCode -ne 0) {
             throw "The installer exited with code $($process.ExitCode)."
         }
@@ -149,8 +201,11 @@ function Install-Bullet {
             $subKey.Close()
         }
         $baseKey.Close()
-    } catch {}
+    } catch {
+        Write-InstallLog "Install location not read from the registry: $($_.Exception.Message)"
+    }
     if (-not $installDir) {
+        Write-InstallLog 'Install location not in the registry; using the Program Files default'
         $pf = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
         $installDir = Join-Path $pf 'Bullet'
     }
@@ -162,10 +217,15 @@ function Install-Bullet {
         throw "Bullet bridge tools were not found under $installDir\tools after the install."
     }
     Write-Host "Bullet $($release.tag_name) installed in $installDir"
+    Write-InstallLog "Install verified: dir=$installDir exe and tools present"
 
-    if ($NoLaunch) { return }
+    if ($NoLaunch) {
+        Write-InstallLog "Install finished without launching: elapsed_ms=$($total.ElapsedMilliseconds)"
+        return
+    }
     Start-Process -FilePath $exe
     Write-Host 'Bullet started in the system tray.'
+    Write-InstallLog "Install finished and Bullet launched: elapsed_ms=$($total.ElapsedMilliseconds)"
 }
 
 Install-Bullet -Version $Version -PreRelease:$PreRelease -NoLaunch:$NoLaunch -RequireSigned:$RequireSigned -ExpectedSigner $ExpectedSigner

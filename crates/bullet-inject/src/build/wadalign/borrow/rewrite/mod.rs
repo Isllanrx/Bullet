@@ -5,6 +5,7 @@ mod stage;
 pub use pass::{BorrowPass, run, run_in};
 
 use super::super::plan::ModEntry;
+use super::super::stats;
 use super::index::prop_file_references;
 use super::place::{Redirects, file_remap, string_remap};
 use bullet_wad::hash::{content_checksum, wad_path_hash};
@@ -30,7 +31,7 @@ fn named_redirects(payload: &[u8], redirects: &Redirects) -> (Vec<u64>, Vec<u64>
             }
         }
     }
-    let Ok((files, strings)) = prop_file_references(payload) else {
+    let Some((files, strings)) = stats::parsed(prop_file_references(payload)) else {
         return (by_link, Vec::new(), Vec::new());
     };
     let by_file = files
@@ -51,7 +52,7 @@ fn rewritten_bin(
     files: &std::collections::BTreeMap<u64, u64>,
     strings: &std::collections::BTreeMap<Vec<u8>, Vec<u8>>,
 ) -> Option<Vec<u8>> {
-    let mut file = parse_prop_file(payload).ok()?;
+    let mut file = stats::parsed(parse_prop_file(payload))?;
     for link in &mut file.links {
         let hash = wad_path_hash(link);
         if let Some(new_path) = redirects.get(&hash).and_then(|t| t.path.as_deref()) {
@@ -59,7 +60,7 @@ fn rewritten_bin(
         }
     }
     for object in &mut file.entries {
-        if let Ok(Some(body)) = repoint_file_refs(&object.body, files, strings) {
+        if let Some(Some(body)) = stats::parsed(repoint_file_refs(&object.body, files, strings)) {
             object.body = body;
         }
     }

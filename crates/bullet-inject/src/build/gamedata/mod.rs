@@ -183,6 +183,7 @@ pub fn materialize_one_mod(mod_dir: &Path, game: &index::GameMap) -> Result<bool
 
     let ordered = sorted_gamedata_layers(&source_meta);
     let layer_refs: Vec<&Json> = ordered.iter().map(|(_, _, v)| *v).collect();
+    let layer_count = ordered.len();
     let targets = collect_targets(&layer_refs);
     if targets.is_empty() {
         return Ok(false);
@@ -254,6 +255,11 @@ pub fn materialize_one_mod(mod_dir: &Path, game: &index::GameMap) -> Result<bool
             .push((norm.clone(), bytes));
     }
 
+    let bin_bytes: usize = by_wad
+        .values()
+        .flatten()
+        .map(|(_, bytes)| bytes.len())
+        .sum();
     for (wad_name, bins) in &by_wad {
         merge_into_mod_wad(mod_dir, wad_name, bins)?;
     }
@@ -287,6 +293,9 @@ pub fn materialize_one_mod(mod_dir: &Path, game: &index::GameMap) -> Result<bool
         mod_dir = %mod_dir.display(),
         compiled_bins = gd_index.target_files.len(),
         edits_applied = total_edits,
+        layers = layer_count,
+        wads = by_wad.len(),
+        bytes = bin_bytes,
         elapsed_ms = started.elapsed().as_millis(),
         "Compiled GameData layers into native PROP binaries"
     );
@@ -310,7 +319,12 @@ pub fn materialize_gamedata_mods(
     let game = match get_or_index_game(game_dir) {
         Ok(game) => game,
         Err(e) => {
-            warn!(error = %e, "Could not index game for GameData materialization");
+            warn!(
+                game_dir = %game_dir.display(),
+                mods = staged.len(),
+                error = %e,
+                "Could not index game for GameData materialization"
+            );
             return staged;
         }
     };
@@ -319,6 +333,7 @@ pub fn materialize_gamedata_mods(
         if let Err(e) = materialize_one_mod(&dir, &game) {
             warn!(
                 mod_name = %name,
+                mod_dir = %dir.display(),
                 error = %e,
                 "Could not compile GameData mod locally; keeping original manifest"
             );

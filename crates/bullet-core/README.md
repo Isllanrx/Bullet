@@ -20,7 +20,7 @@ known list of places that could have caused it.
 | --- | --- |
 | `runtime/state/mod.rs` | `AppState`, its sender/receiver types and the named transitions that change it |
 | `runtime/phase.rs` | `GamePhase`: turns the client's gameflow phases (lobby, champ select, game start, reconnect, end of game…) into one enum |
-| `runtime/supervisor.rs` | `Supervisor`: every background task is started here with a cancellation token, so shutdown is orderly and a crashed task is noticed; `spawn_essential` marks a task whose early exit is logged as an error instead of a warning |
+| `runtime/supervisor.rs` | `Supervisor`: every background task is started here with a cancellation token, so shutdown is orderly and a crashed task is noticed; `spawn_essential` marks a task whose early exit is logged as an error instead of a warning; `spawn_oneshot` marks a task that ends by design, whose return is logged at debug (a panic is still an error) |
 | `runtime/selection.rs` | Champion, skin and chroma id types and the base-skin check; champion aliases, companion characters and skin forms are not tabled here, they are read from the installed game by `bullet-classic` |
 | `domain/skins/historic.rs` | The last skin used on each champion, so it can be selected again automatically |
 | `domain/skins/presets.rs` | Skin presets pinned per champion, grouped in named profiles with one active at a time |

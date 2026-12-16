@@ -1,82 +1,29 @@
 use super::super::banks::discover_bank_donors_for_map;
-use super::super::index::prop_file_references;
-use super::super::place::{Redirects, links_borrowed_files, warn_unplaced};
+use super::super::place::{Redirects, links_borrowed_files};
 use super::super::pool::{CandidatePool, unloaded_donors, unloaded_donors_for};
 use super::hosted::BinHoster;
 use super::repoint_mod_bins;
-use super::stage::host_staged;
+use super::stage::{collect_bin_references, entries_touch_tft, host_staged};
 use crate::build::wadalign::host_index::HostIndex;
 use crate::build::wadalign::plan::{self, ModEntry, PlanOutcome};
 use crate::build::wadalign::skin0;
+use crate::build::wadalign::stats::{self, Clock, Step};
 use crate::error::InjectError;
-use bullet_wad::hash::wad_path_hash;
-use bullet_wad::prop::{is_prop, parse_prop_file};
+use bullet_wad::prop::is_prop;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use tracing::{error, warn};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tracing::error;
 
 #[derive(Debug, Default)]
 pub struct BorrowPass {
     pub plan: PlanOutcome,
     pub borrowed: Vec<plan::Placement>,
     pub redirects: Redirects,
-    pub dropped: usize,
+    pub dropped: Vec<u64>,
     pub rewritten: usize,
     pub skin0_slots: usize,
     pub abandoned: bool,
-}
-
-fn collect_bin_references(entries: &[ModEntry]) -> (HashSet<u64>, HashSet<String>) {
-    let mut hashes = HashSet::new();
-    let mut strings_lower = HashSet::new();
-    for entry in entries {
-        let Some(payload) = entry.payload() else {
-            continue;
-        };
-        if !is_prop(&payload) {
-            continue;
-        }
-        if let Ok(file) = parse_prop_file(&payload) {
-            for link in &file.links {
-                let lower = link.to_ascii_lowercase();
-                hashes.insert(wad_path_hash(&lower));
-                strings_lower.insert(lower);
-            }
-        }
-        if let Ok((files, strings)) = prop_file_references(&payload) {
-            hashes.extend(files);
-            for raw in strings {
-                let lower = String::from_utf8_lossy(&raw).to_ascii_lowercase();
-                hashes.insert(wad_path_hash(&lower));
-                strings_lower.insert(lower);
-            }
-        }
-    }
-    (hashes, strings_lower)
-}
-
-fn entries_touch_tft(entries: &[ModEntry]) -> bool {
-    entries.iter().any(|entry| {
-        let lower_path = entry.path.to_ascii_lowercase();
-        if lower_path.contains("/pettft")
-            || lower_path.contains("/tft")
-            || lower_path.contains("map22")
-        {
-            return true;
-        }
-        entry
-            .game_wad
-            .as_deref()
-            .and_then(|w| w.file_name())
-            .and_then(|n| n.to_str())
-            .is_some_and(|name| {
-                let lower = name.to_ascii_lowercase();
-                lower.starts_with("companions.")
-                    || lower.starts_with("tft")
-                    || lower.starts_with("map22.")
-                    || lower.starts_with("map21.")
-            })
-    })
 }
 
 fn build_pool(
@@ -122,7 +69,7 @@ pub fn run(
     entries: &mut [ModEntry],
     first: PlanOutcome,
 ) -> Result<BorrowPass, InjectError> {
-    run_in(None, hosts, entries, first)
+    run_in(None, hosts, entries, first, &AtomicBool::new(false))
 }
 
 pub fn run_in(
@@ -130,7 +77,14 @@ pub fn run_in(
     hosts: &HostIndex,
     entries: &mut [ModEntry],
     first: PlanOutcome,
+    cancel: &AtomicBool,
 ) -> Result<BorrowPass, InjectError> {
+    let stop = || {
+        cancel
+            .load(Ordering::Relaxed)
+            .then_some(InjectError::Cancelled)
+    };
+    let mut clock = Clock::start();
     let mut state = first;
     let replaced: HashSet<u64> = entries.iter().map(|e| e.hash).collect();
     let paths: HashMap<u64, String> = entries
@@ -178,6 +132,7 @@ pub fn run_in(
     state
         .placed_entries
         .extend(unreferenced_new.iter().copied());
+    clock.lap(Step::Refs);
 
     let mut pool = build_pool(
         game_dir,
@@ -188,9 +143,31 @@ pub fn run_in(
         &state.used,
         entries_touch_tft(entries),
     );
+    stats::record(|s| {
+        s.donors = pool.len() as u64;
+        s.banks = pool.bank_len() as u64;
+    });
+    clock.lap(Step::Pool);
+    if let Some(cancelled) = stop() {
+        return Err(cancelled);
+    }
 
-    let (mut hosted, pre_covered) =
-        host_staged(&mut pool, entries, &borrowable_indices, &prop_flags, &paths);
+    let (mut hosted, pre_covered) = host_staged(
+        &mut pool,
+        entries,
+        &borrowable_indices,
+        &prop_flags,
+        &paths,
+        cancel,
+    );
+    stats::record(|s| {
+        s.borrowed = hosted.placements.len() as u64;
+        s.skipped = hosted.skipped.len() as u64;
+    });
+    clock.lap(Step::Borrow);
+    if let Some(cancelled) = stop() {
+        return Err(cancelled);
+    }
 
     for &index in &borrowable_indices {
         if prop_flags[index]
@@ -233,6 +210,8 @@ pub fn run_in(
             .placed_entries
             .retain(|h| !rewritten_hashes.contains(h));
     }
+    stats::record(|s| s.rewritten = rewritten_count as u64);
+    clock.lap(Step::Rewrite);
 
     let empty_shared = HashSet::new();
     let mut written_shared = HashSet::new();
@@ -276,6 +255,7 @@ pub fn run_in(
             }
         }
     }
+    clock.lap(Step::Skin0);
 
     let mut bins_to_place: Vec<usize> = deferred_bin_indices;
     for idx in rewritten_indices {
@@ -286,6 +266,9 @@ pub fn run_in(
 
     let mut hoster = BinHoster::new(hosts);
     for idx in bins_to_place {
+        if let Some(cancelled) = stop() {
+            return Err(cancelled);
+        }
         let Some(entry) = entries.get(idx) else {
             continue;
         };
@@ -318,6 +301,7 @@ pub fn run_in(
             state.placed_entries.insert(entry.hash);
         }
     }
+    clock.lap(Step::Bins);
 
     let mut dropped = Vec::new();
     for hash in hosted.redirects.keys().copied().collect::<Vec<_>>() {
@@ -375,21 +359,13 @@ pub fn run_in(
             .get(*i)
             .is_none_or(|e| !state.placed_entries.contains(&e.hash))
     });
-
-    warn_unplaced(&hosted.skipped);
-    if let Some(first_dropped) = dropped.first() {
-        warn!(
-            redirects = dropped.len(),
-            first = format!("{first_dropped:016x}"),
-            "Borrowed slots dropped: no placed BIN points at them, so the patch would be half applied"
-        );
-    }
+    clock.lap(Step::Downscale);
 
     Ok(BorrowPass {
         plan: state,
         borrowed: keep,
         redirects: hosted.redirects,
-        dropped: dropped.len(),
+        dropped,
         rewritten: rewritten_count,
         skin0_slots,
         abandoned: false,

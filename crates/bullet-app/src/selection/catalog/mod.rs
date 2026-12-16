@@ -159,6 +159,7 @@ fn champion_quote(champion_id: u32) -> Option<&'static str> {
 }
 
 pub async fn load_catalog(library_root: PathBuf, champion_id: u32) -> Catalog {
+    let started = std::time::Instant::now();
     let library = match tokio::task::spawn_blocking(move || {
         scan_champion(&library_root, champion_id)
     })
@@ -175,9 +176,7 @@ pub async fn load_catalog(library_root: PathBuf, champion_id: u32) -> Catalog {
     };
 
     let fetched = fetch_assets(champion_id).await;
-
-    let assets = fetched.as_ref().map(|(assets, _)| assets);
-    let mut catalog = build_catalog(&library, assets);
+    let mut catalog = build_catalog(&library, fetched.as_ref().map(|(assets, _)| assets));
 
     let mut tiles_fetched = 0usize;
     if let Some((assets, client)) = &fetched {
@@ -232,12 +231,13 @@ pub async fn load_catalog(library_root: PathBuf, champion_id: u32) -> Catalog {
         }
     }
 
-    debug!(
+    info!(
         champion_id,
         skins = catalog.skins.len(),
         entries = catalog.entry_count(),
         tiles_fetched,
         locale = catalog.locale.as_deref().unwrap_or("-"),
+        elapsed_ms = started.elapsed().as_millis(),
         "Catalog assembled"
     );
     catalog

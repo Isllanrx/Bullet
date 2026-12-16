@@ -37,6 +37,7 @@ async fn a_task_that_dies_mid_session_is_reported_at_once_not_at_shutdown() {
     supervisor.spawn("injection-trigger", |_token| async move {
         panic!("overlay state lost");
     });
+    supervisor.spawn_oneshot("finishes-by-design", |_token| async move {});
     supervisor.spawn("returns-early", |_token| async move {});
     supervisor.spawn(
         "well-behaved",
@@ -63,6 +64,12 @@ async fn a_task_that_dies_mid_session_is_reported_at_once_not_at_shutdown() {
             .iter()
             .any(|l| l.contains("WARN") && l.contains("ended before shutdown")),
         "{text}"
+    );
+    assert!(
+        !reports(&text, "finishes-by-design")
+            .iter()
+            .any(|l| l.contains("WARN") || l.contains("ended before shutdown")),
+        "a one-shot task that returns is not a failure: {text}"
     );
     assert!(
         reports(&text, "well-behaved").is_empty(),

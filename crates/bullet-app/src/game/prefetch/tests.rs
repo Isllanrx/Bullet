@@ -144,3 +144,26 @@ fn warm_entries_reads_bytes_and_stops_immediately_when_cancelled() {
 
     let _ = std::fs::remove_dir_all(&root); // ignore-ok: best-effort test temp cleanup
 }
+
+#[test]
+fn warm_entries_counts_files_that_could_not_be_opened() {
+    let root = temp_dir("warm_missing");
+    let present = root.join("a.bin");
+    std::fs::write(&present, vec![0xAA; 1024]).expect("write present");
+    let entries = vec![
+        PrefetchEntry {
+            path: present,
+            size: 1024,
+        },
+        PrefetchEntry {
+            path: root.join("missing.bin"),
+            size: 1024,
+        },
+    ];
+
+    let report = warm_entries(&entries, 64 * 1024, &AtomicBool::new(false));
+    assert_eq!(report.files, 1);
+    assert_eq!(report.failed_files, 1);
+
+    let _ = std::fs::remove_dir_all(&root); // ignore-ok: best-effort test temp cleanup
+}

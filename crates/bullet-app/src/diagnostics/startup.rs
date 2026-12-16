@@ -36,9 +36,35 @@ pub fn injector_refusal(host: &Path, dll: &Path) -> Option<InjectorRefusal> {
     (!refused.is_empty()).then_some(InjectorRefusal::NotTrusted(refused))
 }
 
+#[must_use]
+pub fn waits_for_game_folder(refusal: &InjectorRefusal, installed: bool, game_known: bool) -> bool {
+    matches!(refusal, InjectorRefusal::Missing) && !installed && !game_known
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_only_a_copy_the_setup_did_not_install_waits_for_the_game_folder() {
+        assert!(waits_for_game_folder(
+            &InjectorRefusal::Missing,
+            false,
+            false
+        ));
+        assert!(!waits_for_game_folder(
+            &InjectorRefusal::Missing,
+            true,
+            false
+        ));
+        assert!(!waits_for_game_folder(
+            &InjectorRefusal::Missing,
+            false,
+            true
+        ));
+        let untrusted = InjectorRefusal::NotTrusted(vec![(PathBuf::from("x.dll"), "bad".into())]);
+        assert!(!waits_for_game_folder(&untrusted, false, false));
+    }
 
     fn tools(name: &str, host: Option<&[u8]>, dll: Option<&[u8]>) -> (PathBuf, PathBuf, PathBuf) {
         let dir =

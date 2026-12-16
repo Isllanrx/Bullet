@@ -1,10 +1,11 @@
 use std::collections::HashSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bullet_core::selection::{ChampionId, SkinId};
 use tracing::{debug, info, warn};
 
 use crate::client::LcuClient;
+use crate::connection::request_log::elapsed_ms;
 
 const VERIFY_DELAYS_MS: [u64; 5] = [25, 50, 100, 100, 100];
 
@@ -51,6 +52,7 @@ pub enum RegistrationOutcome {
 }
 
 pub async fn register_skin(client: &LcuClient, skin_id: SkinId) -> RegistrationOutcome {
+    let started = Instant::now();
     let session = match client.get_champ_select_session().await {
         Ok(session) => session,
         Err(e) => {
@@ -74,6 +76,8 @@ pub async fn register_skin(client: &LcuClient, skin_id: SkinId) -> RegistrationO
     let mut via = None;
     let mut action_status = None;
     let mut selection_status = None;
+    let mut action_error = None;
+    let mut selection_error = None;
     if let Some(action) = session.local_pick_action().filter(|a| !a.completed) {
         match client.action_skin_status(action.id, skin_id).await {
             Ok(status) if status.is_success() => via = Some(RegistrationVia::PickAction),
@@ -86,19 +90,25 @@ pub async fn register_skin(client: &LcuClient, skin_id: SkinId) -> RegistrationO
                     "Pick action refused the skin; trying my-selection"
                 );
             }
-            Err(e) => debug!(
-                action_id = action.id,
-                skin_id,
-                error = %e,
-                "Pick action PATCH failed; trying my-selection"
-            ),
+            Err(e) => {
+                debug!(
+                    action_id = action.id,
+                    skin_id,
+                    error = %e,
+                    "Pick action PATCH failed; trying my-selection"
+                );
+                action_error = Some(e.to_string());
+            }
         }
     }
     if via.is_none() {
         match client.my_selection_skin_status(skin_id).await {
             Ok(status) if status.is_success() => via = Some(RegistrationVia::MySelection),
             Ok(status) => selection_status = Some(status.as_u16()),
-            Err(e) => debug!(skin_id, error = %e, "my-selection PATCH failed"),
+            Err(e) => {
+                debug!(skin_id, error = %e, "my-selection PATCH failed");
+                selection_error = Some(e.to_string());
+            }
         }
     }
 
@@ -108,6 +118,9 @@ pub async fn register_skin(client: &LcuClient, skin_id: SkinId) -> RegistrationO
             previous = ?current,
             action_status = ?action_status,
             selection_status = ?selection_status,
+            action_error = ?action_error,
+            selection_error = ?selection_error,
+            elapsed_ms = elapsed_ms(started),
             "The client refused the skin on both endpoints; the loading screen will not show it"
         );
         return RegistrationOutcome::Refused;
@@ -115,7 +128,9 @@ pub async fn register_skin(client: &LcuClient, skin_id: SkinId) -> RegistrationO
 
     let mut actual = None;
     let mut read_error = None;
+    let mut verify_attempts = 0usize;
     for delay_ms in VERIFY_DELAYS_MS {
+        verify_attempts += 1;
         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
         actual = match client.get_champ_select_session().await {
             Ok(session) => session.local_player().map(|p| p.selected_skin_id),
@@ -129,6 +144,8 @@ pub async fn register_skin(client: &LcuClient, skin_id: SkinId) -> RegistrationO
                 skin_id,
                 via = ?via,
                 previous = ?current,
+                verify_attempts,
+                elapsed_ms = elapsed_ms(started),
                 "Skin registered in champ select and verified in the session"
             );
             return RegistrationOutcome::Verified { via };
@@ -140,6 +157,8 @@ pub async fn register_skin(client: &LcuClient, skin_id: SkinId) -> RegistrationO
         via = ?via,
         actual = ?actual,
         last_read_error = ?read_error,
+        verify_attempts,
+        elapsed_ms = elapsed_ms(started),
         "The client accepted the skin but the session does not show it"
     );
     RegistrationOutcome::NotApplied { via, actual }

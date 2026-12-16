@@ -206,3 +206,37 @@ fn member_tracker_rejects_replayed_lower_sequence_and_accepts_same_or_newer() {
     assert!(tracker.accept_seq(9, 0).is_err());
     assert!(tracker.accept_seq(10, 0).is_ok());
 }
+
+#[test]
+fn a_long_outage_warns_once_then_reports_every_tenth_attempt() {
+    let levels: Vec<Loudness> = (1..=21).map(link::loudness).collect();
+    assert_eq!(levels[0], Loudness::Warn);
+    assert_eq!(levels[9], Loudness::Info);
+    assert_eq!(levels[19], Loudness::Info);
+    let quiet = levels.iter().filter(|l| **l == Loudness::Quiet).count();
+    assert_eq!(quiet, 18);
+}
+
+#[test]
+fn relay_host_keeps_only_the_authority_and_never_the_room_key() {
+    assert_eq!(
+        relay_host("wss://relay.example.workers.dev/room?key=0123456789abcdef0123456789abcdef"),
+        "relay.example.workers.dev"
+    );
+    assert_eq!(relay_host("ws://127.0.0.1:8787"), "127.0.0.1:8787");
+}
+
+#[test]
+fn link_counts_failed_attempts_and_resets_them_on_connect() {
+    let mut link = Link::default();
+    assert_eq!(link.begin_attempt(), 1);
+    assert_eq!(link.ended(), (None, Loudness::Warn));
+    assert_eq!(link.begin_attempt(), 2);
+    assert_eq!(link.ended(), (None, Loudness::Quiet));
+    assert_eq!(link.begin_attempt(), 3);
+    assert!(link.connected().is_some());
+    let (lasted, loudness) = link.ended();
+    assert!(lasted.is_some());
+    assert_eq!(loudness, Loudness::Warn);
+    assert_eq!((link.connects, link.down_attempts), (1, 0));
+}

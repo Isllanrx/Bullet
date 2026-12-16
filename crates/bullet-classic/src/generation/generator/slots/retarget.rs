@@ -134,6 +134,7 @@ pub(crate) struct FormCycle {
     pub(crate) forms: usize,
     pub(crate) drivers: usize,
     pub(crate) effects: usize,
+    pub(crate) sound_events: usize,
     pub(crate) coverage: crate::form_gear::GearCoverage,
 }
 

@@ -33,7 +33,7 @@ patch.
 | --- | --- |
 | `archive/wad/mod.rs` | WAD reader: open a whole archive or just its table of contents, read an entry decompressed or as stored |
 | `archive/wad/decode.rs` | Decompression of WAD entries: gzip, zstd and zstd split by a subchunk table |
-| `archive/wad/file.rs` | `WadFile`: reads entries straight from an archive on disk at their offsets |
+| `archive/wad/file.rs` | `WadFile`: reads entries straight from an archive on disk at their offsets; `toc_reads()`/`toc_bytes()` count every table of contents read from disk in the process, for callers' summary lines |
 | `archive/writer/mod.rs` | WAD writer used to build overlays; `insert` hands back the entry it replaced, and a table field that does not fit WAD v3.4 is a `TooLarge` error |
 | `archive/writer/output.rs` | Writes the built WAD to a file (through a `.partial` file) or to memory, copying runs of source bytes |
 | `archive/writer/game_copy.rs` | Keeps a byte-for-byte copy of a game WAD and writes a replacement-only mod over it |
@@ -48,6 +48,10 @@ patch.
 | `archive/fantome.rs` | Reading `.fantome` packages |
 | `archive/modpkg/mod.rs` | Reading `.modpkg` packages (league-mod format v1): the table index is streamed, only the `base` layer is mounted, each chunk is bounds-checked and its XXH3 verified, and a zstd chunk whose frame is invalid or does not match its declared size is an error, a duplicate path is counted and logged, and the stored bytes pass through as WAD chunks |
 | `hashing/hash_index.rs` | Hash-to-path lookup table; a bad magic or inconsistent table is `InvalidHashIndex` and an unknown format version is `UnsupportedIndexVersion` |
+| `archive/align/chunk/mod.rs` | Aligns a payload into a game slot: zstd frame plus a skippable frame whose tail is solved so the slot keeps its size and XXH3 checksum; every result decodes back to the payload |
+| `archive/align/chunk/cache.rs` | Aligned-chunk cache keyed by slot size, checksum and payload content, in memory (64 MiB, least recently used) and on disk (`wad_chunks_v1`, 512 MiB, oldest first); a disk entry is used only after it decodes to the payload and matches the checksum |
+| `archive/align/chunk/fit/mod.rs` | Compression ladder that finds the first zstd level (or long-distance setting) whose frame fits the slot |
+| `archive/align/chunk/fit/warm.rs` | Remembers per slot the setting that fit last time (`wad_levels_v1.txt`) and tries it first |
 
 ## Design notes
 
@@ -64,6 +68,11 @@ patch.
   instead of truncating a value that does not fit its on-disk width.
 - **Format changes are legible.** A WAD with a new major version is reported as such, so a patch that changes
   the format reads as that in the log instead of "the skin did not load".
+- **Aligned chunks are cached by content.** Aligning a payload into a slot is the slow part of arming (the 20 MB
+  `lol.stringtable` needs zstd level 17 with long-distance matching, about 2.5 s). The result is kept by slot and
+  payload content, so the same skin arms again from the cache, also after a restart. Splitting large payloads into
+  several zstd frames was measured and rejected: independent frames of 1, 4 or 8 MiB never fit the stringtable slot,
+  which only fits a single frame with long-distance matching by about 1%.
 - **Writes are atomic and sequential.** `X.wad.client` is written as `X.wad.client.partial` first; payloads read
   from files are laid out in file and offset order so reads stay sequential. Audio banks (`.bnk`, `.wpk`) are
   stored uncompressed like the game stores them; `r3d2` followed by a model or animation tag is not audio.

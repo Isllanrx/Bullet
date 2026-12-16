@@ -155,24 +155,6 @@ pub fn set_selected_skin(tx: &StateSender, skin_id: SkinId) {
     });
 }
 
-pub fn set_overlay_target(tx: &StateSender, target: OverlayTarget) {
-    tx.send_modify(|state| {
-        if let Some(lobby) = state.lobby.as_mut() {
-            lobby.remember(&target);
-        }
-        state.overlay_target = Some(target);
-    });
-}
-
-pub fn clear_overlay_target(tx: &StateSender) {
-    tx.send_modify(|state| {
-        if let (Some(lobby), Some(champion)) = (state.lobby.as_mut(), state.champion_id) {
-            lobby.forget(champion);
-        }
-        state.overlay_target = None;
-    });
-}
-
 pub fn set_lobby_picks(tx: &StateSender, picks: Option<Vec<LobbySlot>>) -> bool {
     tx.send_if_modified(|state| {
         let before = (
@@ -268,16 +250,6 @@ pub fn set_queue(tx: &StateSender, queue: Option<QueueInfo>) -> bool {
     })
 }
 
-pub fn set_mod_selection(tx: &StateSender, selection: ModSelection) {
-    tx.send_if_modified(|state| {
-        if state.mods == selection {
-            return false;
-        }
-        state.mods = selection;
-        true
-    });
-}
-
 pub fn set_team(tx: &StateSender, local_puuid: Option<String>, team: Vec<TeamMember>) {
     tx.send_if_modified(|state| {
         if state.local_puuid == local_puuid && state.team == team {
@@ -285,49 +257,6 @@ pub fn set_team(tx: &StateSender, local_puuid: Option<String>, team: Vec<TeamMem
         }
         state.local_puuid = local_puuid;
         state.team = team;
-        true
-    });
-}
-
-pub fn set_party_status(tx: &StateSender, status: PartyStatus) {
-    tx.send_if_modified(|state| {
-        if state.party_status == status {
-            return false;
-        }
-        state.party_status = status;
-        true
-    });
-}
-
-pub fn set_party_hosting(tx: &StateSender, hosting: bool) {
-    tx.send_if_modified(|state| {
-        if state.party_hosting == hosting {
-            return false;
-        }
-        state.party_hosting = hosting;
-        true
-    });
-}
-
-pub fn set_party_peers(tx: &StateSender, peers: Vec<PartyPeer>) {
-    tx.send_if_modified(|state| {
-        if state.party_peers == peers {
-            return false;
-        }
-        state.party_peers = peers;
-        true
-    });
-}
-
-pub fn set_party_share(tx: &StateSender, share: bool) {
-    tx.send_if_modified(|state| {
-        if state.party_share == share {
-            return false;
-        }
-        state.party_share = share;
-        if !share {
-            state.party_peers.clear();
-        }
         true
     });
 }
@@ -340,43 +269,6 @@ pub fn set_lobby_party(tx: &StateSender, party: Option<LobbyParty>) -> bool {
     })
 }
 
-pub fn set_injection_status(tx: &StateSender, status: InjectionStatus) {
-    tx.send_modify(|state| state.injection = status);
-}
-
-pub fn clear_for_new_game(tx: &StateSender) {
-    tx.send_modify(|state| {
-        state.lobby = None;
-        state.lobby_party = None;
-        reset_match(state);
-        state.phase = GamePhase::None;
-    });
-}
-
-pub fn set_phase(tx: &StateSender, phase: GamePhase) {
-    tx.send_modify(|state| {
-        let keeps_lobby_picks = state.lobby.is_some()
-            && state.phase.is_before_champ_select()
-            && (phase.is_before_champ_select() || phase.is_champ_select());
-        if starts_new_match(state.phase, phase) && !keeps_lobby_picks {
-            if let Some(target) = &state.overlay_target {
-                tracing::info!(
-                    from = ?state.phase,
-                    to = ?phase,
-                    champion_id = target.champion_id,
-                    skin_id = target.skin_id,
-                    "New match: the skin chosen for the previous one was cleared"
-                );
-            }
-            reset_match(state);
-        }
-        state.phase = phase;
-    });
-}
-
-pub fn set_lcu_connected(tx: &StateSender, connected: bool) {
-    tx.send_modify(|s| s.lcu_connected = connected);
-}
 pub fn set_local_summoner(tx: &StateSender, puuid: Option<String>, name: Option<String>) {
     tx.send_modify(|s| {
         s.local_puuid = puuid.or_else(|| s.local_puuid.take());
@@ -386,10 +278,14 @@ pub fn set_local_summoner(tx: &StateSender, puuid: Option<String>, name: Option<
 pub fn set_local_identity(tx: &StateSender, loadout: Option<IdentityLoadout>) {
     tx.send_modify(|s| s.local_identity = loadout);
 }
-pub fn set_tft_loadout(tx: &StateSender, loadout: crate::tft::TftLoadout) {
-    let norm = loadout.normalized();
-    tx.send_modify(|s| s.tft_loadout = norm);
-}
+mod transitions;
+
+pub use transitions::{
+    clear_for_new_game, clear_overlay_target, set_injection_status, set_lcu_connected,
+    set_mod_selection, set_overlay_target, set_party_hosting, set_party_peers, set_party_share,
+    set_party_status, set_phase, set_tft_loadout,
+};
+
 #[cfg(test)]
 mod lobby_tests;
 #[cfg(test)]

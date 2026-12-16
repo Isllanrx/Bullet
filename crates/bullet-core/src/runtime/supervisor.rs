@@ -1,10 +1,17 @@
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::task::{AbortHandle, JoinError, JoinHandle};
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Background,
+    Essential,
+    OneShot,
+}
 
 struct Supervised {
     name: &'static str,
@@ -36,7 +43,15 @@ impl Supervisor {
         F: FnOnce(CancellationToken) -> Fut,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        self.spawn_with(name, false, f);
+        self.spawn_with(name, Kind::Background, f);
+    }
+
+    pub fn spawn_oneshot<F, Fut>(&mut self, name: &'static str, f: F)
+    where
+        F: FnOnce(CancellationToken) -> Fut,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        self.spawn_with(name, Kind::OneShot, f);
     }
 
     pub fn spawn_essential<F, Fut>(&mut self, name: &'static str, f: F)
@@ -44,10 +59,10 @@ impl Supervisor {
         F: FnOnce(CancellationToken) -> Fut,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        self.spawn_with(name, true, f);
+        self.spawn_with(name, Kind::Essential, f);
     }
 
-    fn spawn_with<F, Fut>(&mut self, name: &'static str, essential: bool, f: F)
+    fn spawn_with<F, Fut>(&mut self, name: &'static str, kind: Kind, f: F)
     where
         F: FnOnce(CancellationToken) -> Fut,
         Fut: Future<Output = ()> + Send + 'static,
@@ -55,20 +70,28 @@ impl Supervisor {
         let child_token = self.token.child_token();
         let task = tokio::spawn(f(child_token.clone()));
         let abort = task.abort_handle();
+        let spawned = Instant::now();
         let watcher = tokio::spawn(async move {
-            match task.await {
+            let result = task.await;
+            let uptime_ms = elapsed_ms(spawned);
+            match result {
                 Ok(()) if child_token.is_cancelled() => {}
-                Ok(()) if essential => error!(
+                Ok(()) if kind == Kind::OneShot => {
+                    debug!(task = name, uptime_ms, "One-shot supervised task finished");
+                }
+                Ok(()) if kind == Kind::Essential => error!(
                     task = name,
+                    uptime_ms,
                     "Essential supervised task ended before shutdown; its work has stopped"
                 ),
                 Ok(()) => warn!(
                     task = name,
-                    "Supervised task ended before shutdown; its work has stopped"
+                    uptime_ms, "Supervised task ended before shutdown; its work has stopped"
                 ),
                 Err(e) if e.is_cancelled() => {}
                 Err(e) => error!(
                     task = name,
+                    uptime_ms,
                     panic = %panic_message(e),
                     "Supervised task panicked; its work has stopped"
                 ),
@@ -79,7 +102,12 @@ impl Supervisor {
             watcher,
             task: abort,
         });
-        info!(task = name, essential, "Spawned supervised task");
+        info!(
+            task = name,
+            essential = kind == Kind::Essential,
+            one_shot = kind == Kind::OneShot,
+            "Spawned supervised task"
+        );
     }
 
     pub async fn shutdown(self) {
@@ -87,7 +115,10 @@ impl Supervisor {
     }
 
     async fn shutdown_within(self, grace: Duration) {
-        info!("Supervisor: initiating shutdown");
+        let started = Instant::now();
+        let tasks = self.handles.len();
+        let mut aborted = 0usize;
+        info!(tasks, "Supervisor: initiating shutdown");
         self.token.cancel();
 
         let deadline = tokio::time::Instant::now() + grace;
@@ -101,6 +132,7 @@ impl Supervisor {
                 Err(_) => {
                     supervised.task.abort();
                     abort.abort();
+                    aborted += 1;
                     warn!(
                         task = supervised.name,
                         grace_ms = grace.as_millis(),
@@ -110,8 +142,17 @@ impl Supervisor {
             }
         }
 
-        info!("Supervisor: all tasks shut down");
+        info!(
+            tasks,
+            aborted,
+            elapsed_ms = elapsed_ms(started),
+            "Supervisor: all tasks shut down"
+        );
     }
+}
+
+fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 fn panic_message(error: JoinError) -> String {

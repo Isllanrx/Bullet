@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use bullet_core::state::StateSender;
+use tracing::{debug, info, warn};
 
 use crate::error::InjectError;
 use crate::overlay_process::OverlayProcess;
@@ -240,6 +241,25 @@ impl InjectionProvider {
         mods: &[String],
         state_tx: Option<StateSender>,
     ) -> Result<OverlayProcess, InjectError> {
+        let started = std::time::Instant::now();
+        let spawned = self.spawn_kind(config, mods, state_tx).await;
+        if spawned.is_ok() {
+            info!(
+                provider = ?self,
+                mods = mods.len(),
+                elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "Patcher started"
+            );
+        }
+        spawned
+    }
+
+    async fn spawn_kind(
+        self,
+        config: &PipelineConfig,
+        mods: &[String],
+        state_tx: Option<StateSender>,
+    ) -> Result<OverlayProcess, InjectError> {
         match self {
             Self::Ltf => {
                 let tools_dirs = bullet_platform::paths::tools_dir_candidates(
@@ -304,6 +324,37 @@ impl InjectionProvider {
         } else {
             false
         }
+    }
+}
+
+type SelectionKey = (ProviderPolicy, Option<ProviderKind>, String);
+
+static LAST_SELECTION: std::sync::Mutex<Option<SelectionKey>> = std::sync::Mutex::new(None);
+
+fn log_selection(policy: ProviderPolicy, selection: &ProviderSelection) {
+    let chosen = selection.chosen.as_ref().map(|d| d.kind);
+    let rejected = selection
+        .diagnostics
+        .iter()
+        .filter_map(|h| match h {
+            ProviderHealth::Ready(_) => None,
+            ProviderHealth::Degraded {
+                descriptor,
+                warning,
+            } => Some(format!("{:?}:degraded({warning})", descriptor.kind)),
+            ProviderHealth::Unavailable { kind, reason } => Some(format!("{kind:?}:{reason}")),
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    if !crate::log_once::changed(&LAST_SELECTION, (policy, chosen, rejected.clone())) {
+        debug!(policy = ?policy, chosen = ?chosen, "Provider selection unchanged");
+        return;
+    }
+    match chosen {
+        Some(kind) => {
+            info!(policy = ?policy, chosen = ?kind, rejected = %rejected, "Provider selected")
+        }
+        None => warn!(policy = ?policy, rejected = %rejected, "No injection provider available"),
     }
 }
 

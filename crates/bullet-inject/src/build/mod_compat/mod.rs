@@ -94,7 +94,12 @@ pub fn mod_wads(mod_dir: &Path) -> Vec<PathBuf> {
             .collect(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => {
-            warn!(mod_dir = %mod_dir.display(), error = %e, "Mod WADs could not be listed; the mod is not checked");
+            warn!(
+                mod_name = %mod_dir.file_name().unwrap_or_default().to_string_lossy(),
+                mod_dir = %mod_dir.display(),
+                error = %e,
+                "Mod WADs could not be listed; the mod is not checked"
+            );
             Vec::new()
         }
     };
@@ -162,7 +167,6 @@ fn is_prop_bytes(bytes: &[u8]) -> bool {
 }
 
 fn inspect_links(
-    wad: &Path,
     entry: &str,
     bytes: &[u8],
     resolvable: &dyn Fn(u64) -> bool,
@@ -178,17 +182,34 @@ fn inspect_links(
     compat.props_checked += 1;
     for link in links {
         if is_bin_link(&link) && !resolvable(wad_path_hash(&link)) {
-            debug!(
-                wad = %wad.display(),
-                link = %link,
-                "Dangling PROP link: the target .bin is in neither the game nor the mod"
-            );
             compat.dangling.push(link);
         }
     }
 }
 
 pub fn check(
+    wad: &Path,
+    game_hashes: &HashSet<u64>,
+    mod_hashes: &HashSet<u64>,
+) -> Result<ModCompat, InjectError> {
+    let started = std::time::Instant::now();
+    let checked = check_links(wad, game_hashes, mod_hashes);
+    if let Ok(compat) = &checked {
+        debug!(
+            wad = %wad.display(),
+            props_checked = compat.props_checked,
+            dangling = compat.dangling.len(),
+            first_dangling = compat.dangling.first().map(String::as_str).unwrap_or_default(),
+            entries_skipped = compat.entries_skipped,
+            unreadable = compat.unreadable.len(),
+            elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "Mod links checked"
+        );
+    }
+    checked
+}
+
+fn check_links(
     wad: &Path,
     game_hashes: &HashSet<u64>,
     mod_hashes: &HashSet<u64>,
@@ -205,7 +226,7 @@ pub fn check(
             }
             match std::fs::read(&path) {
                 Ok(bytes) if is_prop_bytes(&bytes) => {
-                    inspect_links(wad, &relative, &bytes, &resolvable, &mut compat);
+                    inspect_links(&relative, &bytes, &resolvable, &mut compat);
                 }
                 Ok(_) => compat.entries_skipped += 1,
                 Err(e) => compat.unreadable.push(format!("{relative}: {e}")),
@@ -233,7 +254,7 @@ pub fn check(
             Err(e) => Err(e),
         };
         match bytes {
-            Ok(Some(bytes)) => inspect_links(wad, &entry, &bytes, &resolvable, &mut compat),
+            Ok(Some(bytes)) => inspect_links(&entry, &bytes, &resolvable, &mut compat),
             Ok(None) => compat
                 .unreadable
                 .push(format!("{entry}: missing from its own table")),

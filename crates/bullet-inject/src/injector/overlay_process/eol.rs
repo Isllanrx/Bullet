@@ -1,6 +1,13 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use tracing::{info, warn};
 
 use crate::error::InjectError;
+
+type InspectionKey = (PathBuf, Option<u32>, Option<u32>, Option<u32>, bool);
+
+static LAST_INSPECTION: Mutex<Option<InspectionKey>> = Mutex::new(None);
 
 pub const HOST_LOCK_MARK: &[u8] = b"host verification failed";
 pub const HOST_LOCK_CODE: &str = "VRF00000008";
@@ -73,7 +80,35 @@ pub fn inspect_standalone_dll(
     let dll_timestamp = pe_timestamp(&bytes);
     let dll_build_limit = dll_build_limit(&bytes);
     let game_exe = game_dir.join("League of Legends.exe");
-    let game_timestamp = file_pe_timestamp(&game_exe);
+    let game_read = std::fs::read(&game_exe);
+    let game_timestamp = game_read.as_deref().ok().and_then(pe_timestamp);
+    let key = (
+        dll_path.to_path_buf(),
+        dll_timestamp,
+        dll_build_limit,
+        game_timestamp,
+        refuses_other_hosts,
+    );
+    if !game_dir.as_os_str().is_empty() && crate::log_once::changed(&LAST_INSPECTION, key) {
+        info!(
+            dll = %dll_path.display(),
+            dll_timestamp = ?dll_timestamp.map(|t| format!("{t:#010x}")),
+            dll_limit = ?dll_build_limit.map(|t| format!("{t:#010x}")),
+            game_timestamp = ?game_timestamp.map(|t| format!("{t:#010x}")),
+            refuses_other_hosts,
+            "LTK patcher DLL inspected"
+        );
+        if dll_build_limit.is_none() {
+            warn!(dll = %dll_path.display(), "LTK patcher DLL end-of-life limit not found; EOL check skipped");
+        }
+        if game_timestamp.is_none() {
+            warn!(
+                game_exe = %game_exe.display(),
+                error = ?game_read.as_ref().err().map(ToString::to_string),
+                "Game executable build date unreadable; EOL check skipped"
+            );
+        }
+    }
 
     if refuses_other_hosts {
         return Err(InjectError::HostRefused {

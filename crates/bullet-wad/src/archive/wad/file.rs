@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::*;
 
 struct AtReader<'a> {
@@ -21,6 +23,29 @@ fn read_at(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result
 #[cfg(unix)]
 fn read_at(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
     std::os::unix::fs::FileExt::read_at(file, buf, offset)
+}
+
+static TOC_READS: AtomicU64 = AtomicU64::new(0);
+static TOC_BYTES: AtomicU64 = AtomicU64::new(0);
+
+#[must_use]
+pub fn toc_reads() -> u64 {
+    TOC_READS.load(Ordering::Relaxed)
+}
+
+#[must_use]
+pub fn toc_bytes() -> u64 {
+    TOC_BYTES.load(Ordering::Relaxed)
+}
+
+fn entry_io_error(entry: &WadEntry, source: &std::io::Error) -> std::io::Error {
+    std::io::Error::new(
+        source.kind(),
+        format!(
+            "entry {:#018x} at offset {} ({} stored bytes): {source}",
+            entry.path_hash, entry.offset, entry.compressed_size
+        ),
+    )
 }
 
 fn read_exact_at(file: &std::fs::File, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
@@ -132,7 +157,8 @@ impl WadFile {
                 header[3],
             )
             .inspect_err(|e| {
-                debug!(path = %path.display(), index = i, error = %e, "WAD table of contents entry is invalid");
+                let path_hash = chunk.first_chunk::<8>().map(|b| format!("{:016x}", u64::from_le_bytes(*b)));
+                debug!(path = %path.display(), index = i, path_hash = path_hash.as_deref().unwrap_or("?"), error = %e, "WAD table of contents entry is invalid");
             })?;
             entries.insert(entry.path_hash, entry);
         }
@@ -145,10 +171,13 @@ impl WadFile {
             );
         }
 
-        debug!(
+        TOC_READS.fetch_add(1, Ordering::Relaxed);
+        TOC_BYTES.fetch_add((WAD_HEADER_SIZE + toc_size) as u64, Ordering::Relaxed);
+        trace!(
             path = %path.display(),
             entries = entries.len(),
             minor = header[3],
+            bytes = WAD_HEADER_SIZE + toc_size,
             "WAD table of contents read from disk"
         );
         let mut signature = [0u8; WAD_SIGNATURE_SIZE];
@@ -210,7 +239,7 @@ impl WadFile {
         read_exact_at(&self.file, entry.offset as u64, entry.compressed_size).map_err(|source| {
             WadError::FileIo {
                 path: self.path.display().to_string(),
-                source,
+                source: entry_io_error(entry, &source),
             }
         })
     }
@@ -231,7 +260,14 @@ impl WadFile {
         };
         let io = |source: std::io::Error| WadError::FileIo {
             path: self.path.display().to_string(),
-            source,
+            source: entry_io_error(entry, &source),
+        };
+        let decode = |source: std::io::Error| {
+            let source = entry_io_error(entry, &source);
+            WadError::Decompression(std::io::Error::new(
+                source.kind(),
+                format!("'{}' {source}", self.path.display()),
+            ))
         };
         let at = AtReader {
             file: &self.file,
@@ -260,7 +296,7 @@ impl WadFile {
                 }
             }
         };
-        read.map_err(WadError::Decompression)?;
+        read.map_err(decode)?;
         let expected = match entry.compression {
             CompressionType::Redirection | CompressionType::Raw => {
                 wanted.min(entry.compressed_size as u64)
@@ -268,10 +304,10 @@ impl WadFile {
             _ => wanted,
         };
         if (prefix.len() as u64) < expected {
-            return Err(WadError::Decompression(std::io::Error::new(
+            return Err(decode(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 format!(
-                    "entry {path_hash:#018x} yielded {} of {expected} bytes; the file may be truncated",
+                    "yielded {} of {expected} bytes; the file may be truncated",
                     prefix.len()
                 ),
             )));

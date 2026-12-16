@@ -28,11 +28,18 @@ impl StandardChampion {
             .filter(|l| l.to_ascii_lowercase().contains("/animations/"))
         {
             let path = link.to_ascii_lowercase();
-            let holds = self
+            let holds = match self
                 .wad
                 .read(wad_path_hash(&path))?
-                .and_then(|bytes| parse_prop_file(&bytes).ok())
-                .is_some_and(|bin| bin.entries.iter().any(|e| e.key_hash == graph));
+                .map(|b| parse_prop_file(&b))
+            {
+                Some(Ok(bin)) => bin.entries.iter().any(|e| e.key_hash == graph),
+                Some(Err(e)) => {
+                    debug!(alias = %self.alias, link = %path, error = %e, "Linked animation bin unreadable while looking for the skin's graph");
+                    false
+                }
+                None => false,
+            };
             if holds {
                 return Ok(Some((path, graph)));
             }
@@ -57,6 +64,7 @@ impl StandardChampion {
             "data/characters/{main}/animations/skin0.bin"
         )))?
         else {
+            debug!(alias = %self.alias, "Missing clips not aliased: the default skin's graph is not in the game");
             return Ok(None);
         };
         let current = match std::fs::read(wad_root.join(&path)) {
@@ -64,7 +72,10 @@ impl StandardChampion {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 match self.wad.read(wad_path_hash(&path))? {
                     Some(bytes) => bytes,
-                    None => return Ok(None),
+                    None => {
+                        debug!(alias = %self.alias, graph = %path, "Missing clips not aliased: the skin's graph is not in the game");
+                        return Ok(None);
+                    }
                 }
             }
             Err(e) => return Err(e.into()),
@@ -89,7 +100,7 @@ impl StandardChampion {
         source: &[u8],
         skin: u32,
         wad_root: &Path,
-    ) -> Result<(), ClassicError> {
+    ) -> Result<usize, ClassicError> {
         match self.missing_clips(source, wad_root) {
             Ok(Some((path, (bytes, aliases)))) => {
                 let target = wad_root.join(&path);
@@ -107,9 +118,9 @@ impl StandardChampion {
                         .collect::<Vec<_>>(),
                     "Clips the default skin's animations ask for now point at the skin's own version"
                 );
-                Ok(())
+                Ok(aliases.len())
             }
-            Ok(None) => Ok(()),
+            Ok(None) => Ok(0),
             Err(e) => {
                 warn!(
                     alias = %self.alias,
@@ -117,7 +128,7 @@ impl StandardChampion {
                     error = %e,
                     "Missing animation clips not aliased; the skin keeps the game's graph"
                 );
-                Ok(())
+                Ok(0)
             }
         }
     }

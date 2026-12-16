@@ -6,8 +6,8 @@ mod party;
 mod selection;
 mod updates;
 
-pub use diagnostics::{control_panel, native_integration, startup};
-pub use game::{auto_accept, live_game, prefetch, stats};
+pub use diagnostics::{control_panel, host, native_integration, startup};
+pub use game::{auto_accept, full_load, live_game, prefetch, stats};
 pub use party::party_manager;
 pub(crate) use selection::book_store;
 pub use selection::{

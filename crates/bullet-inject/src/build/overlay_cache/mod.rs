@@ -54,16 +54,27 @@ pub struct OverlayFingerprint {
 }
 
 fn compute_header_checksum(path: &Path) -> Option<(u64, u64)> {
-    let mut file = File::open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    let size = meta.len();
+    read_header_checksum(path)
+        .inspect_err(|e| {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                debug!(path = %path.display(), error = %e, "WAD header unreadable for the overlay cache");
+            }
+        })
+        .ok()
+}
+
+fn read_header_checksum(path: &Path) -> std::io::Result<(u64, u64)> {
+    let mut file = File::open(path)?;
+    let size = file.metadata()?.len();
     if size < WAD_HEADER_SIZE as u64 {
-        return None;
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "smaller than a WAD header",
+        ));
     }
     let mut buf = [0u8; WAD_HEADER_SIZE];
-    file.read_exact(&mut buf).ok()?;
-    let checksum = xxh3_64(&buf);
-    Some((size, checksum))
+    file.read_exact(&mut buf)?;
+    Ok((size, xxh3_64(&buf)))
 }
 
 fn scan_mod_files(mod_dir: &Path) -> std::io::Result<Vec<ModFileRecord>> {
@@ -127,6 +138,121 @@ fn scan_wads(root: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(wads)
 }
 
+fn check_fresh(
+    game_dir: &Path,
+    mods_dir: &Path,
+    overlay_dir: &Path,
+    mods: &[String],
+    files_checked: &mut usize,
+) -> Result<(usize, u64), &'static str> {
+    let fingerprint_path = overlay_dir.join(FINGERPRINT_FILE);
+    let bytes = match std::fs::read(&fingerprint_path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("no_fingerprint"),
+        Err(e) => {
+            debug!(file = %fingerprint_path.display(), error = %e, "Overlay cache: fingerprint unreadable");
+            return Err("fingerprint_unreadable");
+        }
+    };
+    let fp: OverlayFingerprint = match serde_json::from_slice(&bytes) {
+        Ok(fp) => fp,
+        Err(e) => {
+            debug!(file = %fingerprint_path.display(), error = %e, "Overlay cache: fingerprint is not valid JSON");
+            return Err("fingerprint_invalid");
+        }
+    };
+
+    if fp.version != CURRENT_SCHEMA_VERSION {
+        return Err("schema_changed");
+    }
+
+    let (builder_name, builder_revision) = builder_identity();
+    if fp.builder != builder_name || fp.builder_revision != builder_revision {
+        debug!(
+            recorded = %fp.builder,
+            recorded_revision = fp.builder_revision,
+            configured = builder_name,
+            configured_revision = builder_revision,
+            "Overlay cache: built by another builder or builder revision"
+        );
+        return Err("builder_changed");
+    }
+
+    if fp.mods != mods {
+        debug!(expected = ?fp.mods, requested = ?mods, "Overlay cache: mod list changed");
+        return Err("mods_changed");
+    }
+
+    for name in mods {
+        let Some(expected_files) = fp.mod_files.get(name) else {
+            debug!(mod_name = %name, "Overlay cache: mod not in fingerprint");
+            return Err("mod_not_recorded");
+        };
+        let current_files = match scan_mod_files(&mods_dir.join(name)) {
+            Ok(files) => files,
+            Err(e) => {
+                debug!(mod_name = %name, error = %e, "Overlay cache: mod files could not be listed");
+                return Err("mod_files_unlisted");
+            }
+        };
+        *files_checked += current_files.len();
+        if expected_files != &current_files {
+            debug!(mod_name = %name, "Overlay cache: mod files modified or missing");
+            return Err("mod_files_changed");
+        }
+    }
+
+    for gw in &fp.game_wads {
+        *files_checked += 1;
+        let game_wad_path = game_dir.join(&gw.rel_path);
+        let Some((size, checksum)) = compute_header_checksum(&game_wad_path) else {
+            debug!(game_wad = %gw.rel_path, "Overlay cache: game WAD missing or unreadable");
+            return Err("game_wad_missing");
+        };
+        if size != gw.size || checksum != gw.header_checksum {
+            debug!(game_wad = %gw.rel_path, "Overlay cache: game WAD changed (game patched)");
+            return Err("game_patched");
+        }
+    }
+
+    if fp.overlay_wads.is_empty() {
+        return Err("no_overlay_wads");
+    }
+
+    let mut observed_bytes = 0u64;
+    for ow in &fp.overlay_wads {
+        *files_checked += 1;
+        let overlay_wad_path = overlay_dir.join(&ow.rel_path);
+        let Some((size, checksum)) = compute_header_checksum(&overlay_wad_path) else {
+            debug!(overlay_wad = %ow.rel_path, "Overlay cache: overlay WAD missing or corrupted");
+            return Err("overlay_wad_missing");
+        };
+        if size != ow.size || checksum != ow.header_checksum {
+            debug!(overlay_wad = %ow.rel_path, "Overlay cache: overlay WAD content mismatch");
+            return Err("overlay_wad_changed");
+        }
+        observed_bytes += size;
+    }
+
+    let disk_wads = match scan_wads(overlay_dir) {
+        Ok(wads) => wads,
+        Err(e) => {
+            debug!(error = %e, "Overlay cache: overlay WADs could not be listed");
+            return Err("overlay_unlisted");
+        }
+    };
+    if disk_wads.len() != fp.overlay_wads.len() {
+        debug!(
+            disk = disk_wads.len(),
+            expected = fp.overlay_wads.len(),
+            "Overlay cache: stray WADs detected on disk"
+        );
+        return Err("stray_overlay_wads");
+    }
+
+    Ok((fp.overlay_wads.len(), observed_bytes))
+}
+
 pub struct OverlayCache;
 
 impl OverlayCache {
@@ -137,114 +263,23 @@ impl OverlayCache {
         overlay_dir: &Path,
         mods: &[String],
     ) -> Option<(usize, u64)> {
-        let fingerprint_path = overlay_dir.join(FINGERPRINT_FILE);
-        let bytes = match std::fs::read(&fingerprint_path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => {
-                debug!(file = %fingerprint_path.display(), error = %e, "Overlay cache: fingerprint unreadable");
-                return None;
+        let started = std::time::Instant::now();
+        let mut files_checked = 0usize;
+        let outcome = check_fresh(game_dir, mods_dir, overlay_dir, mods, &mut files_checked);
+        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        match outcome {
+            Ok(fresh) => {
+                debug!(files_checked, elapsed_ms, "Overlay cache checked: fresh");
+                Some(fresh)
             }
-        };
-        let fp: OverlayFingerprint = match serde_json::from_slice(&bytes) {
-            Ok(fp) => fp,
-            Err(e) => {
-                debug!(file = %fingerprint_path.display(), error = %e, "Overlay cache: fingerprint is not valid JSON");
-                return None;
-            }
-        };
-
-        if fp.version != CURRENT_SCHEMA_VERSION {
-            debug!("Overlay cache: schema version mismatch");
-            return None;
-        }
-
-        let (builder_name, builder_revision) = builder_identity();
-        if fp.builder != builder_name || fp.builder_revision != builder_revision {
-            debug!(
-                recorded = %fp.builder,
-                recorded_revision = fp.builder_revision,
-                configured = builder_name,
-                configured_revision = builder_revision,
-                "Overlay cache: built by another builder or builder revision"
-            );
-            return None;
-        }
-
-        if fp.mods != mods {
-            debug!(expected = ?fp.mods, requested = ?mods, "Overlay cache: mod list changed");
-            return None;
-        }
-
-        for name in mods {
-            let Some(expected_files) = fp.mod_files.get(name) else {
-                debug!(mod_name = %name, "Overlay cache: mod not in fingerprint");
-                return None;
-            };
-            let current_files = match scan_mod_files(&mods_dir.join(name)) {
-                Ok(files) => files,
-                Err(e) => {
-                    debug!(mod_name = %name, error = %e, "Overlay cache: mod files could not be listed");
-                    return None;
-                }
-            };
-            if expected_files != &current_files {
-                debug!(mod_name = %name, "Overlay cache: mod files modified or missing");
-                return None;
-            }
-        }
-
-        for gw in &fp.game_wads {
-            let game_wad_path = game_dir.join(&gw.rel_path);
-            let Some((size, checksum)) = compute_header_checksum(&game_wad_path) else {
-                debug!(game_wad = %gw.rel_path, "Overlay cache: game WAD missing or unreadable");
-                return None;
-            };
-            if size != gw.size || checksum != gw.header_checksum {
-                debug!(
-                    game_wad = %gw.rel_path,
-                    "Overlay cache: game WAD changed (game patched)"
+            Err(reason) => {
+                info!(
+                    fresh = false,
+                    reason, files_checked, elapsed_ms, "Overlay cache checked"
                 );
-                return None;
+                None
             }
         }
-
-        if fp.overlay_wads.is_empty() {
-            debug!("Overlay cache: fingerprint has 0 overlay WADs");
-            return None;
-        }
-
-        let mut observed_bytes = 0u64;
-        for ow in &fp.overlay_wads {
-            let overlay_wad_path = overlay_dir.join(&ow.rel_path);
-            let Some((size, checksum)) = compute_header_checksum(&overlay_wad_path) else {
-                debug!(overlay_wad = %ow.rel_path, "Overlay cache: overlay WAD missing or corrupted");
-                return None;
-            };
-            if size != ow.size || checksum != ow.header_checksum {
-                debug!(overlay_wad = %ow.rel_path, "Overlay cache: overlay WAD content mismatch");
-                return None;
-            }
-            observed_bytes += size;
-        }
-
-        let disk_wads = match scan_wads(overlay_dir) {
-            Ok(wads) => wads,
-            Err(e) => {
-                debug!(error = %e, "Overlay cache: overlay WADs could not be listed");
-                return None;
-            }
-        };
-        if disk_wads.len() != fp.overlay_wads.len() {
-            debug!(
-                disk = disk_wads.len(),
-                expected = fp.overlay_wads.len(),
-                "Overlay cache: stray WADs detected on disk"
-            );
-            return None;
-        }
-
-        Some((fp.overlay_wads.len(), observed_bytes))
     }
 
     pub fn record(
@@ -253,6 +288,7 @@ impl OverlayCache {
         overlay_dir: &Path,
         mods: &[String],
     ) -> Result<(), InjectError> {
+        let started = std::time::Instant::now();
         let mut mod_files = BTreeMap::new();
         for name in mods {
             let mod_dir = mods_dir.join(name);
@@ -339,6 +375,7 @@ impl OverlayCache {
             builder = builder_name,
             wads = fp.overlay_wads.len(),
             bytes = total_bytes,
+            elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "Overlay cache fingerprint recorded"
         );
         Ok(())
@@ -347,7 +384,7 @@ impl OverlayCache {
     pub fn invalidate(overlay_dir: &Path) {
         let path = overlay_dir.join(FINGERPRINT_FILE);
         match std::fs::remove_file(&path) {
-            Ok(()) => {}
+            Ok(()) => debug!(file = %path.display(), "Overlay cache invalidated"),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => warn!(
                 file = %path.display(),

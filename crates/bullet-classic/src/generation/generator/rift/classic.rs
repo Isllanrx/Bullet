@@ -124,6 +124,7 @@ impl ClassicChampion {
         known_characters: &BTreeSet<String>,
         mods_dir: &Path,
     ) -> Result<String, ClassicError> {
+        let started = std::time::Instant::now();
         let main = self.main.clone();
         let present = self.present_characters(known_characters);
         if !present.contains(&main) {
@@ -144,7 +145,7 @@ impl ClassicChampion {
             self.alias.to_ascii_lowercase()
         );
         let final_dir = mods_dir.join(&folder);
-        let _claim = reuse::Claim::wait_for(&final_dir);
+        let claim = reuse::Claim::wait_for(&final_dir);
         let partial = mods_dir.join(format!("{folder}.partial"));
         remove_if_present(&partial)?;
 
@@ -231,6 +232,7 @@ impl ClassicChampion {
 
         remove_if_present(&final_dir)?;
         std::fs::rename(&partial, &final_dir)?;
+        let (files, bytes) = reuse::tree_size(&final_dir);
 
         info!(
             alias = %self.alias,
@@ -238,7 +240,11 @@ impl ClassicChampion {
             characters = ?targets,
             slots = ?slots,
             bins = written,
+            files,
+            bytes,
             folder = %folder,
+            claim_wait_ms = claim.waited_ms,
+            elapsed_ms = reuse::ms_since(started),
             "Rift Classic mod generated from the installed game"
         );
         Ok(folder)
