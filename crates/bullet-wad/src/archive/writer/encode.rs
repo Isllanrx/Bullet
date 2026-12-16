@@ -77,6 +77,7 @@ pub fn optimal_stored(
                 if decoded.len() != entry.uncompressed_size {
                     return Err(WadError::SizeMismatch {
                         path_hash: entry.path_hash,
+                        offset: entry.offset,
                         declared: entry.uncompressed_size,
                         actual: decoded.len(),
                     });
@@ -129,8 +130,10 @@ pub fn decode_zstd_bounded(stored: &[u8], declared: u64) -> Option<Vec<u8>> {
 
 fn zstd_head(stored: &[u8]) -> Vec<u8> {
     let mut head = Vec::with_capacity(16);
-    if let Ok(decoder) = zstd::Decoder::new(stored) {
-        let _ = decoder.take(16).read_to_end(&mut head); // ignore-ok: a payload that does not decode is kept as stored; the magic check only needs what did decode
+    let read =
+        zstd::Decoder::new(stored).and_then(|decoder| decoder.take(16).read_to_end(&mut head));
+    if let Err(e) = read {
+        debug!(stored = stored.len(), decoded = head.len(), error = %e, "Zstd payload head did not decode; entry kept as stored");
     }
     head
 }

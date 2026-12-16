@@ -34,6 +34,7 @@ pub fn query_process_cmdline(pid: u32) -> Option<String> {
     let output = std::process::Command::new("/bin/ps")
         .args(["-p", &pid.to_string(), "-o", "command="])
         .output()
+        .inspect_err(|e| debug!(pid, error = %e, "ps could not run for the command line"))
         .ok()?;
     if !output.status.success() {
         return None;

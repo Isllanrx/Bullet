@@ -246,3 +246,70 @@ fn the_new_events_join_the_list_of_the_unit_that_loads_the_bank() {
     };
     assert_eq!((names(0), names(1)), (2, 1));
 }
+
+#[test]
+fn missing_entry_clips_name_the_form_the_clip_and_the_event() {
+    let entry_clips: EntryClips<'_> = [
+        (10, (0, "state", "Bullet_Form0_Sound")),
+        (11, (0, "kick", "Bullet_Form0_Sound")),
+        (20, (1, "state", "Bullet_Form1_Sound")),
+    ]
+    .into_iter()
+    .collect();
+    let fired: BTreeSet<u32> = [10].into_iter().collect();
+    let present: BTreeSet<u32> = [10, 11, 20].into_iter().collect();
+    let (shown, count) = missing_entry_clips(&entry_clips, &present, &fired);
+    assert_eq!(
+        shown,
+        [
+            "form 1 kick clip 0000000b: Bullet_Form0_Sound",
+            "form 2 state clip 00000014: Bullet_Form1_Sound",
+        ]
+    );
+    assert_eq!(count, 2);
+    assert_eq!(
+        missing_entry_clips(&entry_clips, &present, &[10, 11, 20].into_iter().collect()).1,
+        0
+    );
+}
+
+#[test]
+fn missing_entry_clips_show_at_most_ten_and_count_them_all() {
+    let events: Vec<String> = (0..12)
+        .map(|form| format!("Bullet_Form{form}_Sound"))
+        .collect();
+    let entry_clips: EntryClips<'_> = events
+        .iter()
+        .enumerate()
+        .map(|(form, event)| {
+            (
+                u32::try_from(form).unwrap_or(u32::MAX),
+                (form, "state", event.as_str()),
+            )
+        })
+        .collect();
+    let (shown, count) = missing_entry_clips(&entry_clips, &BTreeSet::new(), &BTreeSet::new());
+    assert_eq!(count, 12);
+    assert_eq!(shown.len(), MISSING_SHOWN);
+    assert_eq!(shown[0], "form 1 state clip 00000000: Bullet_Form0_Sound");
+    assert_eq!(shown[9], "form 10 state clip 00000009: Bullet_Form9_Sound");
+}
+
+#[test]
+fn a_form_without_a_kick_clip_is_not_reported_missing_when_its_state_clip_fires() {
+    let entry_clips: EntryClips<'_> = [
+        (10, (0, "state", "Bullet_Form0_Sound")),
+        (11, (0, "kick", "Bullet_Form0_Sound")),
+        (20, (1, "state", "Bullet_Form1_Sound")),
+        (21, (1, "kick", "Bullet_Form1_Sound")),
+    ]
+    .into_iter()
+    .collect();
+    let present: BTreeSet<u32> = [10, 20].into_iter().collect();
+    let fired: BTreeSet<u32> = [10, 20].into_iter().collect();
+    assert_eq!(missing_entry_clips(&entry_clips, &present, &fired).1, 0);
+    let only_first: BTreeSet<u32> = [10].into_iter().collect();
+    let (shown, count) = missing_entry_clips(&entry_clips, &only_first, &only_first);
+    assert_eq!(count, 1, "a missing state clip leaves that form silent");
+    assert_eq!(shown, ["form 2 state clip 00000014: Bullet_Form1_Sound"]);
+}

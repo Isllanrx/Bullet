@@ -1,8 +1,8 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tracing::debug;
+use tracing::{debug, warn};
 use windows::Win32::Foundation::{
     CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
@@ -45,6 +45,30 @@ impl WatchWaker {
     }
 }
 
+static WAIT_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+static UNWATCHABLE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+pub(super) fn first_failure(folder: &std::path::Path) -> bool {
+    let mut seen = UNWATCHABLE.lock().unwrap_or_else(PoisonError::into_inner);
+    if seen.iter().any(|known| known == folder) {
+        return false;
+    }
+    if seen.len() >= 64 {
+        seen.clear();
+    }
+    seen.push(folder.to_path_buf());
+    true
+}
+
+fn report_unwatchable(folder: &std::path::Path, error: &dyn std::fmt::Display) {
+    if first_failure(folder) {
+        warn!(folder = %folder.display(), error = %error, "Cannot watch folder; repeats log at debug");
+    } else {
+        debug!(folder = %folder.display(), error = %error, "Cannot watch folder");
+    }
+}
+
 struct ChangeHandles(Vec<HANDLE>);
 
 impl Drop for ChangeHandles {
@@ -75,7 +99,7 @@ impl FolderWatch {
             Ok(h) if !h.is_invalid() => Some(Arc::new(WakeEvent(h))),
             Ok(_) => None,
             Err(e) => {
-                debug!(error = %e, "Could not create FolderWatch wake event");
+                warn!(error = %e, "Could not create FolderWatch wake event; folder changes are polled");
                 None
             }
         };
@@ -109,12 +133,8 @@ impl FolderWatch {
                 Ok(h) if h != INVALID_HANDLE_VALUE && !h.is_invalid() => {
                     handles.0.push(h);
                 }
-                Ok(_) => {
-                    debug!(folder = %folder.display(), "Cannot watch folder (invalid handle)");
-                }
-                Err(e) => {
-                    debug!(folder = %folder.display(), error = %e, "Cannot watch folder");
-                }
+                Ok(_) => report_unwatchable(folder, &"invalid handle"),
+                Err(e) => report_unwatchable(folder, &e),
             }
         }
 
@@ -139,11 +159,12 @@ impl FolderWatch {
         if result == WAIT_TIMEOUT {
             return Some(WatchOutcome::Timeout);
         }
-        debug!(
-            code = result.0,
-            error = %windows::core::Error::from_thread(),
-            "FolderWatch wait failed"
-        );
+        let error = windows::core::Error::from_thread();
+        if WAIT_FAILED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            debug!(code = result.0, error = %error, "FolderWatch wait failed");
+        } else {
+            warn!(code = result.0, folders = folders.len(), error = %error, "FolderWatch wait failed; repeats log at debug");
+        }
         None
     }
 }

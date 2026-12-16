@@ -5,6 +5,7 @@ use bullet_core::state::{StateReceiver, StateSender, set_party_peers, set_party_
 use chacha20poly1305::aead::Generate;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_util::sync::CancellationToken;
@@ -16,8 +17,10 @@ use crate::protocol::{Announcement, ClientMessage, announcement_from_state};
 use crate::token::PartyToken;
 
 mod doh;
+mod link;
 mod members;
 
+use link::{Link, Loudness, connect_error_kind, deliver, ms, outage, relay_host};
 use members::{MemberTracker, same_announcement_payload};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -96,17 +99,14 @@ impl PartyClient {
     pub async fn run(self, cancel: CancellationToken) -> PartyExit {
         let cipher = RoomCipher::new(self.token.key());
         let room_key = room_id(self.token.key());
+        let room_prefix = room_key.get(..8).unwrap_or_default().to_owned();
         let mut backoff = BACKOFF_MIN;
-        let mut announce_connection = true;
+        let mut link = Link::default();
         let mut relay_idx = 0usize;
         let mut tried_in_cycle = 0usize;
+        let joined_at = tokio::time::Instant::now();
 
-        info!(
-            member_id = self.member_id,
-            relay = %self.relay_urls[0],
-            fallbacks = self.relay_urls.len().saturating_sub(1),
-            "Party: joining the room"
-        );
+        info!(relay_host = %relay_host(&self.relay_urls[0]), room_prefix = %room_prefix, fallbacks = self.relay_urls.len().saturating_sub(1), "Party: joining the room");
 
         let exit = loop {
             let active_relay = &self.relay_urls[relay_idx];
@@ -114,7 +114,7 @@ impl PartyClient {
             set_party_status(&self.state_tx, PartyStatus::Connecting);
             let started = tokio::time::Instant::now();
             let ended = self
-                .session(&url, &cipher, &cancel, &mut announce_connection)
+                .session(&url, relay_idx, &cipher, &cancel, &mut link)
                 .await;
             let lasted = started.elapsed();
             backoff = retry_backoff(backoff, lasted);
@@ -124,34 +124,42 @@ impl PartyClient {
             let reason = match ended {
                 Ok(SessionEnd::Cancelled) => break PartyExit::Left,
                 Err(PartyError::RoomFull) => {
-                    warn!("Party: the relay refused us because the room is full; not retrying");
+                    warn!(status = link.status, attempt = link.down_attempts + 1, relay_host = %relay_host(active_relay), "Party: the relay refused us because the room is full; not retrying");
                     break PartyExit::RoomFull;
                 }
                 Ok(SessionEnd::ClosedByRelay(detail)) => detail,
                 Err(e @ PartyError::Crypto(_)) => {
+                    link.failure = Some("crypto");
                     error!(error = %e, "Party: could not seal our pick for the room");
                     e.to_string()
                 }
                 Err(e) => e.to_string(),
             };
+            let reason = reason.replace(room_key.as_str(), &room_prefix);
+            let close_kind = link.failure.unwrap_or("error");
+            let (lasted_ms, loudness) = link.ended();
+            let was_connected = lasted_ms.is_some();
+            if let Some(lasted_ms) = lasted_ms {
+                info!(lasted_ms, close_code = link.status, close_kind, reason = %reason, "Party: session ended");
+            }
             set_party_peers(&self.state_tx, Vec::new());
             tried_in_cycle += 1;
+            let from_host = relay_host(active_relay);
             if self.relay_urls.len() > 1 && tried_in_cycle < self.relay_urls.len() {
                 relay_idx = (relay_idx + 1) % self.relay_urls.len();
-                warn!(reason = %reason, next_relay = %self.relay_urls[relay_idx], "Party: relay unreachable; failing over to backup relay");
-                announce_connection = true;
+                let to_host = relay_host(&self.relay_urls[relay_idx]);
+                outage!(loudness, attempt = link.down_attempts, kind = close_kind, status = link.status, elapsed_ms = ms(lasted), tried_in_cycle, relay_count = self.relay_urls.len(), from_host, to_host, reason = %reason, "Party: relay unreachable; failing over to backup relay");
                 continue;
             }
             tried_in_cycle = 0;
             if self.relay_urls.len() > 1 {
                 relay_idx = (relay_idx + 1) % self.relay_urls.len();
             }
-            let retry_in_ms = backoff.as_millis();
-            if backoff == BACKOFF_MIN {
-                warn!(reason = %reason, retry_in_ms, "Party: lost the relay; reconnecting");
-                announce_connection = true;
+            let retry_in_ms = ms(backoff);
+            if was_connected {
+                outage!(loudness, retry_in_ms, relay_host = from_host, reason = %reason, "Party: lost the relay; reconnecting");
             } else {
-                debug!(reason = %reason, retry_in_ms, "Party: the relay is still unreachable");
+                outage!(loudness, attempt = link.down_attempts, kind = close_kind, status = link.status, elapsed_ms = ms(lasted), retry_in_ms, relay_host = from_host, reason = %reason, "Party: the relay is unreachable; retrying");
             }
             set_party_status(&self.state_tx, PartyStatus::Error { reason });
 
@@ -167,33 +175,50 @@ impl PartyClient {
 
         set_party_peers(&self.state_tx, Vec::new());
         set_party_status(&self.state_tx, PartyStatus::Off);
-        info!(?exit, "Party: left the room");
+        info!(
+            ?exit,
+            session_total_ms = ms(joined_at.elapsed()),
+            reconnects = link.connects.saturating_sub(1),
+            "Party: left the room"
+        );
         exit
     }
 
     async fn session(
         &self,
         url: &str,
+        relay_idx: usize,
         cipher: &RoomCipher,
         cancel: &CancellationToken,
-        announce_connection: &mut bool,
+        link: &mut Link,
     ) -> Result<SessionEnd, PartyError> {
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_MESSAGE_BYTES))
             .max_frame_size(Some(MAX_MESSAGE_BYTES));
-        let connect = doh::connect_with_doh_fallback(url, config);
+        let attempt = link.begin_attempt();
+        let loud = link::loudness(attempt) != Loudness::Quiet;
+        let started = tokio::time::Instant::now();
+        let connect = doh::connect_with_doh_fallback(url, config, loud);
         let connected = tokio::select! {
             () = cancel.cancelled() => return Ok(SessionEnd::Cancelled),
             connected = tokio::time::timeout(CONNECT_TIMEOUT, connect) => connected,
         };
-        let stream = connected
-            .map_err(|_| PartyError::Relay("connection timed out".into()))?
-            .map_err(|e| match e {
-                tokio_tungstenite::tungstenite::Error::Http(r) if r.status().as_u16() == 409 => {
-                    PartyError::RoomFull
+        let stream = match connected {
+            Err(_) => {
+                link.failure = Some("timeout");
+                return Err(PartyError::Relay("connection timed out".into()));
+            }
+            Ok(Err(e)) => {
+                let (kind, status) = connect_error_kind(&e);
+                link.failure = Some(kind);
+                link.status = status;
+                if status == Some(409) {
+                    return Err(PartyError::RoomFull);
                 }
-                other => PartyError::Relay(other.to_string()),
-            })?;
+                return Err(PartyError::Relay(e.to_string()));
+            }
+            Ok(Ok(stream)) => stream,
+        };
         let (mut write, mut read) = stream.split();
         let send = |m: &ClientMessage| -> Result<Message, PartyError> {
             Ok(Message::Text(serde_json::to_string(m)?.into()))
@@ -207,10 +232,26 @@ impl PartyClient {
             SEND_TIMEOUT,
         )
         .await?;
-        if std::mem::take(announce_connection) {
-            info!(member_id = self.member_id, "Party: connected to the room");
+        let connect_ms = ms(started.elapsed());
+        let first = link.connects == 0;
+        let down_ms = link.connected();
+        if first {
+            info!(
+                attempt,
+                connect_ms,
+                relay_host = relay_host(url),
+                relay_idx,
+                "Party: connected to the room"
+            );
         } else {
-            debug!(member_id = self.member_id, "Party: reconnected to the room");
+            info!(
+                attempt,
+                connect_ms,
+                down_ms,
+                relay_host = relay_host(url),
+                relay_idx,
+                "Party: reconnected to the room"
+            );
         }
 
         let mut state_rx = self.state_rx.clone();
@@ -222,7 +263,6 @@ impl PartyClient {
         let mut ping = tokio::time::interval(PING_INTERVAL);
         ping.tick().await;
         let mut last_heard = tokio::time::Instant::now();
-        let mut warned_unreadable = false;
 
         loop {
             let mut current =
@@ -258,19 +298,21 @@ impl PartyClient {
 
             tokio::select! {
                 () = cancel.cancelled() => {
-
+                    let leaving = tokio::time::Instant::now();
                     if let Ok(leave) = send(&ClientMessage::Leave) {
-
                         // ignore-ok: leaving on shutdown; a failed send means the socket is already gone
                         let _ = deliver(&mut write, leave, SEND_TIMEOUT).await;
                     }
-
                     // ignore-ok: same as above, the close handshake is courtesy
                     let _ = tokio::time::timeout(SEND_TIMEOUT, write.close()).await;
+                    debug!(elapsed_ms = ms(leaving.elapsed()), "Party: leave sent to the relay");
                     return Ok(SessionEnd::Cancelled);
                 }
                 _ = ping.tick() => {
-                    if last_heard.elapsed() > PING_INTERVAL * 2 {
+                    let silent = last_heard.elapsed();
+                    if silent > PING_INTERVAL * 2 {
+                        warn!(silent_ms = ms(silent), ping_interval_ms = ms(PING_INTERVAL), "Party: the relay stopped answering");
+                        link.failure = Some("heartbeat_timeout");
                         return Err(PartyError::Relay("the relay stopped answering".into()));
                     }
                     deliver(&mut write, Message::Text("ping".into()), SEND_TIMEOUT).await?;
@@ -283,15 +325,7 @@ impl PartyClient {
                     if now_sharing != sharing {
                         sharing = now_sharing;
                         if let Some(text) = &last_members {
-                            if let Err(e) = tracker.apply_relay_text(
-                                text,
-                                cipher,
-                                self.member_id,
-                                &self.state_rx,
-                                &self.state_tx,
-                            ) {
-                                debug!(error = %e, "Party: kept relay message not understood; ignored");
-                            }
+                            tracker.apply_or_note(text, cipher, self.member_id, &self.state_rx, &self.state_tx);
                         }
                     }
                 }
@@ -302,43 +336,22 @@ impl PartyClient {
                             if text == "pong" {
                                 continue;
                             }
-                            if let Err(e) = tracker.apply_relay_text(
-                                &text,
-                                cipher,
-                                self.member_id,
-                                &self.state_rx,
-                                &self.state_tx,
-                            )
-                                && !std::mem::replace(&mut warned_unreadable, true)
-                            {
-                                warn!(error = %e, "Party: the relay sent a message this version does not understand; ignoring such messages");
-                            }
+                            tracker.apply_or_note(&text, cipher, self.member_id, &self.state_rx, &self.state_tx);
                             last_members = Some(text.to_string());
                         }
-                        Some(Ok(Message::Close(frame))) => {
-                            let Some(frame) = frame else {
-                                return Ok(SessionEnd::ClosedByRelay("closed by the relay".into()));
-                            };
-                            let code = u16::from(frame.code);
-                            if frame.code == CloseCode::Library(CLOSE_ROOM_FULL) {
-                                return Err(PartyError::RoomFull);
-                            }
-                            let note = if frame.code == CloseCode::Library(CLOSE_REPLACED) {
-                                "another connection of this member replaced this one"
-                            } else {
-                                "closed by the relay"
-                            };
-                            return Ok(SessionEnd::ClosedByRelay(format!(
-                                "{note} (code {code}, reason {:?})",
-                                frame.reason.as_str()
-                            )));
+                        Some(Ok(Message::Close(frame))) => return closed_by_relay(frame.as_ref(), link),
+                        None => {
+                            link.failure = Some("no_close_frame");
+                            return Ok(SessionEnd::ClosedByRelay("connection closed without a close frame".into()));
                         }
-                        None => return Ok(SessionEnd::ClosedByRelay("connection closed without a close frame".into())),
                         Some(Ok(Message::Pong(_))) => last_heard = tokio::time::Instant::now(),
                         Some(Ok(other)) => {
                             debug!(kind = ?other, "Party: unexpected frame from the relay; ignored");
                         }
-                        Some(Err(e)) => return Err(PartyError::Relay(e.to_string())),
+                        Some(Err(e)) => {
+                            link.failure = Some("read_error");
+                            return Err(PartyError::Relay(e.to_string()));
+                        }
                     }
                 }
             }
@@ -346,17 +359,27 @@ impl PartyClient {
     }
 }
 
-async fn deliver<S>(write: &mut S, message: Message, within: Duration) -> Result<(), PartyError>
-where
-    S: futures_util::Sink<Message> + Unpin,
-    S::Error: std::fmt::Display,
-{
-    match tokio::time::timeout(within, write.send(message)).await {
-        Ok(sent) => sent.map_err(|e| PartyError::Relay(e.to_string())),
-        Err(_) => Err(PartyError::Relay(
-            "the relay did not take a message in time".into(),
-        )),
+fn closed_by_relay(frame: Option<&CloseFrame>, link: &mut Link) -> Result<SessionEnd, PartyError> {
+    link.failure = Some("relay_close");
+    let Some(frame) = frame else {
+        return Ok(SessionEnd::ClosedByRelay("closed by the relay".into()));
+    };
+    let code = u16::from(frame.code);
+    link.status = Some(code);
+    if frame.code == CloseCode::Library(CLOSE_ROOM_FULL) {
+        link.failure = Some("room_full");
+        return Err(PartyError::RoomFull);
     }
+    let note = if frame.code == CloseCode::Library(CLOSE_REPLACED) {
+        link.failure = Some("replaced");
+        "another connection of this member replaced this one"
+    } else {
+        "closed by the relay"
+    };
+    Ok(SessionEnd::ClosedByRelay(format!(
+        "{note} (code {code}, reason {:?})",
+        frame.reason.as_str()
+    )))
 }
 
 #[cfg(test)]

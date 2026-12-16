@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use tracing::debug;
+
 use crate::error::InjectError;
 use crate::ltf::ManagerInstallState;
 use crate::overlay_process::eol::inspect_standalone_dll;
@@ -149,10 +151,12 @@ impl ProviderSelector {
             diagnostics.push(health);
         }
 
-        ProviderSelection {
+        let selection = ProviderSelection {
             chosen,
             diagnostics,
-        }
+        };
+        super::log_selection(ctx.policy, &selection);
+        selection
     }
 }
 
@@ -231,6 +235,7 @@ fn probe_ltk_standalone(ctx: &ProviderSelectionContext) -> ProviderHealth {
         };
     };
     if let Err(e) = inspect_standalone_dll(&dll, &ctx.game_dir) {
+        debug!(host = %host.display(), dll = %dll.display(), error = %e, "LTK standalone pair rejected");
         let reason = match e {
             InjectError::HostRefused { code } => {
                 format!("standalone DLL refuses non-Manager hosts ({code})")
@@ -321,6 +326,7 @@ fn probe_on_disk(ctx: &ProviderSelectionContext) -> ProviderHealth {
 #[must_use]
 pub fn discover_standalone_pair(tools_dirs: &[PathBuf]) -> Option<(PathBuf, PathBuf)> {
     if let Some(pair) = find_pair(tools_dirs, STANDALONE_HOST_EXE, STANDALONE_DLL_FILE) {
+        debug!(host = %pair.0.display(), "LTK standalone pair found in the tools folders");
         return Some(pair);
     }
 
@@ -330,7 +336,10 @@ pub fn discover_standalone_pair(tools_dirs: &[PathBuf]) -> Option<(PathBuf, Path
             .join("dev.leaguetoolkit.manager")
             .join("patcher");
         extra_dirs.push(patcher_root.clone());
-        if let Ok(entries) = std::fs::read_dir(&patcher_root) {
+        let listed = std::fs::read_dir(&patcher_root).inspect_err(|e| {
+            debug!(dir = %patcher_root.display(), error = %e, "Mod Manager patcher folder not listed");
+        });
+        if let Ok(entries) = listed {
             let mut subdirs: Vec<(std::time::SystemTime, PathBuf)> = entries
                 .filter_map(Result::ok)
                 .filter(|e| e.file_type().is_ok_and(|ft| ft.is_dir()))
@@ -350,7 +359,13 @@ pub fn discover_standalone_pair(tools_dirs: &[PathBuf]) -> Option<(PathBuf, Path
         extra_dirs.push(PathBuf::from(pf).join("LTK Manager"));
     }
 
-    find_pair(&extra_dirs, STANDALONE_HOST_EXE, STANDALONE_DLL_FILE)
+    let found = find_pair(&extra_dirs, STANDALONE_HOST_EXE, STANDALONE_DLL_FILE);
+    debug!(
+        searched = tools_dirs.len() + extra_dirs.len(),
+        picked = ?found.as_ref().map(|(host, _)| host),
+        "LTK standalone discovery finished"
+    );
+    found
 }
 
 fn find_pair(dirs: &[PathBuf], host_name: &str, dll_name: &str) -> Option<(PathBuf, PathBuf)> {

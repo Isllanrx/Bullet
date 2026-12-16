@@ -1,9 +1,10 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bullet_core::phase::GamePhase;
 use bullet_core::state::{StateSender, set_phase};
 use serde::{Deserialize, Serialize};
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
 use crate::champ_select::{ChampSelectSession, apply_session_to_state};
 use crate::error::LcuError;
@@ -154,6 +155,25 @@ fn json_kind(value: &serde_json::Value) -> &'static str {
     }
 }
 
+static CHAMP_SELECT_UNREADABLE: AtomicBool = AtomicBool::new(false);
+static LOBBY_UNREADABLE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn rearm_unreadable_warnings() {
+    CHAMP_SELECT_UNREADABLE.store(false, Ordering::Relaxed);
+    LOBBY_UNREADABLE.store(false, Ordering::Relaxed);
+}
+
+fn report_unreadable(reported: &AtomicBool, event: &LcuEvent, error: &serde_json::Error) {
+    let category = error.classify();
+    let (line, column) = (error.line(), error.column());
+    if reported.swap(true, Ordering::Relaxed) {
+        debug!(uri = %event.payload.uri, ?category, line, column, "Could not read the client event payload");
+    } else {
+        let bytes = serde_json::to_vec(&event.payload.data).map_or(0, |raw| raw.len());
+        warn!(uri = %event.payload.uri, bytes, ?category, line, column, "Could not read the client event payload; the client schema may have changed");
+    }
+}
+
 pub fn dispatch_event_to_state(state_tx: &StateSender, event: &LcuEvent) {
     match event.topic.as_str() {
         TOPIC_GAMEFLOW => {
@@ -176,25 +196,12 @@ pub fn dispatch_event_to_state(state_tx: &StateSender, event: &LcuEvent) {
                 );
                 return;
             };
-            info!(phase = ?phase, raw = %phase_str, "LCU gameflow phase transition");
             set_phase(state_tx, phase);
         }
         TOPIC_CHAMP_SELECT => {
             match serde_json::from_value::<ChampSelectSession>(event.payload.data.clone()) {
-                Ok(session) => {
-                    debug!(
-                        cell_id = session.local_player_cell_id,
-                        team = session.my_team.len(),
-                        finalization = session.is_finalization(),
-                        custom_game = session.is_custom_game,
-                        "Champ-select session update received"
-                    );
-                    apply_session_to_state(state_tx, &session);
-                }
-
-                Err(e) => {
-                    warn!(error = %e, "Could not read the champ-select session from the event");
-                }
+                Ok(session) => apply_session_to_state(state_tx, &session),
+                Err(e) => report_unreadable(&CHAMP_SELECT_UNREADABLE, event, &e),
             }
         }
         TOPIC_LOBBY => {
@@ -208,7 +215,7 @@ pub fn dispatch_event_to_state(state_tx: &StateSender, event: &LcuEvent) {
             }
             match serde_json::from_value::<crate::lobby::LobbySession>(event.payload.data.clone()) {
                 Ok(lobby) => crate::lobby::apply_lobby_to_state(state_tx, Some(&lobby)),
-                Err(e) => warn!(error = %e, "Could not read the lobby from the event"),
+                Err(e) => report_unreadable(&LOBBY_UNREADABLE, event, &e),
             }
         }
         _ => {}

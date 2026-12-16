@@ -62,15 +62,15 @@ impl InjectionTrigger {
 
         match built {
             Ok(Ok(folder)) => {
-                info!(champion_id, regular, skin, %folder, "Teammate classic mod ready");
+                prep_event!(INFO, champion_id, regular, skin, %folder, "Teammate classic mod ready");
                 Some(vec![folder])
             }
             Ok(Err(e)) => {
-                warn!(champion_id, regular, skin, error = %e, "Could not build teammate classic mod");
+                prep_event!(WARN, champion_id, regular, skin, error = %e, "Could not build teammate classic mod");
                 None
             }
             Err(e) => {
-                error!(champion_id, error = %e, "Teammate classic build task failed");
+                warn!(champion_id, error = %e, "Teammate classic build task failed");
                 None
             }
         }
@@ -153,7 +153,8 @@ impl InjectionTrigger {
         match built {
             Ok(Ok(folder)) => {
                 let slots = slots_for(key.classic_slot);
-                info!(
+                prep_event!(
+                    INFO,
                     champ_id = key.champ_id,
                     regular,
                     skin,
@@ -176,36 +177,26 @@ impl InjectionTrigger {
                     parent_skin_id,
                     classic_slots: slots,
                 };
-                let game_dir = self.effective_game_dir(None);
-                let mods_dir = self.paths.mods_dir.clone();
-                if let Ok(Some(loading_mod)) = tokio::task::spawn_blocking(move || {
-                    bullet_classic::loading_name::build_loading_name_mod(
-                        &game_dir,
-                        &mods_dir,
-                        &[pick],
-                        &[],
-                    )
-                })
-                .await
-                {
-                    mods.push(loading_mod);
-                }
+                mods.extend(self.loading_name_mod(vec![pick], Vec::new()).await);
                 Some(mods)
             }
             Ok(Err(e)) => {
-                warn!(
+                prep_event!(
+                    WARN,
                     champ_id = key.champ_id,
                     regular,
                     skin,
                     error = %e,
                     "Rift Classic skin cannot be shown; nothing will be injected"
                 );
-                set_injection_status(
-                    &self.state_tx,
-                    InjectionStatus::Failed {
-                        error: format!("Rift Classic: {e}"),
-                    },
-                );
+                if super::Prep::current() == super::Prep::Arm {
+                    set_injection_status(
+                        &self.state_tx,
+                        InjectionStatus::Failed {
+                            error: format!("Rift Classic: {e}"),
+                        },
+                    );
+                }
                 None
             }
             Err(e) => {
@@ -257,14 +248,15 @@ impl InjectionTrigger {
         let mod_name = format!("{champ_id}_{entry_id}");
         let target_dir = self.paths.mods_dir.join(&mod_name);
 
-        info!(
+        prep_event!(
+            INFO,
             archive = %archive_path.display(),
             mod_name = %mod_name,
             "Found the mod package for the chosen entry; preparing the mod directory"
         );
 
         if let Err(e) = prepare_mod_directory(&archive_path, &target_dir) {
-            error!(error = %e, mod_name = %mod_name, "Could not prepare the mod directory");
+            prep_event!(ERROR, error = %e, mod_name = %mod_name, "Could not prepare the mod directory");
             if report_failure {
                 set_injection_status(
                     &self.state_tx,
@@ -295,9 +287,11 @@ impl InjectionTrigger {
 
         let game_dir = self.effective_game_dir(None);
         if !game_dir.is_dir() {
-            warn!(
+            prep_event!(
+                WARN,
                 champ_id,
-                entry_id, "Game directory not found; cannot dynamically generate skin"
+                entry_id,
+                "Game directory not found; cannot dynamically generate skin"
             );
             if report_failure {
                 set_injection_status(
@@ -336,6 +330,7 @@ impl InjectionTrigger {
         let library_dir = self.paths.library_dir.join(champ_id.to_string());
         let mods_dir = self.paths.mods_dir.clone();
         let cache_dir = self.paths.state_dir.clone();
+        let started = std::time::Instant::now();
         let built = tokio::task::spawn_blocking(move || {
             let alias = resolve_alias_with_id(
                 &game_dir,
@@ -355,18 +350,22 @@ impl InjectionTrigger {
 
         match built {
             Ok(Ok(folder)) => {
-                info!(
+                prep_event!(
+                    INFO,
                     champ_id,
                     entry_id,
                     folder = %folder,
+                    elapsed_ms = started.elapsed().as_millis(),
                     "Dynamic skin mod generated directly from installed game WAD"
                 );
                 Some(vec![folder])
             }
             Ok(Err(e)) => {
-                warn!(
+                prep_event!(
+                    WARN,
                     champ_id,
                     entry_id,
+                    elapsed_ms = started.elapsed().as_millis(),
                     error = %e,
                     "Could not generate dynamic skin from installed game WAD"
                 );

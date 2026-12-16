@@ -11,6 +11,8 @@ use bullet_core::phase::GamePhase;
 
 use crate::update_check::{REPOSITORY, Version};
 
+pub mod handoff;
+
 const SUMS_FILE: &str = "SHA256SUMS";
 pub const SIGNATURE_FILE: &str = "SHA256SUMS.sig";
 #[cfg(windows)]
@@ -141,6 +143,7 @@ impl From<String> for UpdateError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedSetup {
     pub path: PathBuf,
+    pub version: Version,
     pub sha256: String,
 }
 
@@ -150,6 +153,11 @@ pub fn can_install(phase: GamePhase) -> bool {
         phase,
         GamePhase::None | GamePhase::WaitingForStats | GamePhase::EndOfGame
     )
+}
+
+#[must_use]
+pub fn must_announce_wait(phase: GamePhase, already_told: bool) -> bool {
+    !already_told && !can_install(phase)
 }
 
 pub fn open_verified(setup: &StagedSetup) -> Result<std::fs::File, String> {
@@ -214,6 +222,7 @@ impl PendingUpdate {
 }
 
 pub fn clear_staging(state_dir: &Path) {
+    handoff::report(&state_dir.join(STAGING_DIR));
     match std::fs::remove_dir_all(state_dir.join(STAGING_DIR)) {
         Ok(()) => tracing::debug!("Previous update download removed"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -312,11 +321,15 @@ async fn fetch_to_file_once(
     Ok(encode_hex(&hasher.finalize()))
 }
 
-async fn fetch_to_file(client: &reqwest::Client, url: &str, path: &Path) -> Result<String, String> {
+async fn fetch_to_file(
+    client: &reqwest::Client,
+    url: &str,
+    path: &Path,
+) -> Result<(String, usize), String> {
     let mut attempt = 0usize;
     loop {
         match fetch_to_file_once(client, url, path).await {
-            Ok(hash) => return Ok(hash),
+            Ok(hash) => return Ok((hash, attempt + 1)),
             Err((msg, true)) if attempt < RETRY_DELAYS_SECS.len() => {
                 tracing::warn!(attempt = attempt + 1, error = %msg, "Transient update installer download failure; retrying");
                 let _ = tokio::fs::remove_file(path).await; // ignore-ok: clean partial file before retry
@@ -332,6 +345,7 @@ async fn fetch_to_file(client: &reqwest::Client, url: &str, path: &Path) -> Resu
 }
 
 pub async fn download(offer: &Offer, state_dir: &Path) -> Result<StagedSetup, UpdateError> {
+    let started = std::time::Instant::now();
     let client = client()?;
     let sums = fetch_small(&client, asset_url(offer, SUMS_FILE)?).await?;
     let signature = fetch_small(&client, asset_url(offer, SIGNATURE_FILE)?).await?;
@@ -349,22 +363,37 @@ pub async fn download(offer: &Offer, state_dir: &Path) -> Result<StagedSetup, Up
     let fetched = fetch_to_file(&client, url, &partial).await;
     let setup = dir.join(&name);
     let placed = match fetched {
-        Ok(hash) if hash != expected => Err(UpdateError::Untrusted(format!(
+        Ok((hash, _)) if hash != expected => Err(UpdateError::Untrusted(format!(
             "{name} has SHA-256 {hash}, the signed list says {expected}"
         ))),
-        Ok(_) => std::fs::rename(&partial, &setup)
+        Ok((_, attempts)) => std::fs::rename(&partial, &setup)
+            .map(|()| attempts)
             .map_err(|e| UpdateError::Failed(format!("{}: {e}", setup.display()))),
         Err(e) => Err(UpdateError::Failed(e)),
     };
-    if let Err(e) = placed {
-        clear_staging(state_dir);
-        return Err(e);
-    }
+    let attempts = match placed {
+        Ok(attempts) => attempts,
+        Err(e) => {
+            clear_staging(state_dir);
+            return Err(e);
+        }
+    };
+    tracing::info!(
+        version = %offer.version,
+        bytes = std::fs::metadata(&setup).map_or(0, |meta| meta.len()),
+        elapsed_ms = started.elapsed().as_millis(),
+        attempts,
+        "Update downloaded"
+    );
     Ok(StagedSetup {
         path: setup,
+        version: offer.version,
         sha256: expected,
     })
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod handoff_tests;

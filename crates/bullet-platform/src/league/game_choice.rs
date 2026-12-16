@@ -21,7 +21,10 @@ pub fn init_game_dir_choice(state_dir: &Path) {
     };
     let saved = PathBuf::from(raw.trim());
     match super::paths::normalize_game_dir(&saved) {
-        Some(dir) => store(dir),
+        Some(dir) => {
+            info!(game = %dir.display(), "Game folder chosen by the user loaded");
+            store(dir);
+        }
         None => warn!(
             path = %saved.display(),
             "The game folder chosen by the user is no longer a League install; ignoring it"

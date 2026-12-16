@@ -102,8 +102,13 @@ pub(super) fn run_tray_message_loop(
     fill_wide(&mut nid.szTip, &initial_tip);
 
     unsafe {
-        if !Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
-            warn!("Shell_NotifyIcon refused to add the tray icon; Bullet will run without one");
+        if Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
+            info!("Tray icon added");
+        } else {
+            warn!(
+                error = %windows::core::Error::from_thread(),
+                "Shell_NotifyIcon refused to add the tray icon; Bullet will run without one"
+            );
         }
     }
 
@@ -177,9 +182,11 @@ unsafe extern "system" fn tray_wnd_proc(
                     show_context_menu(hwnd, state);
                 }
                 WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
+                    info!(action = "open_panel", via = "icon", "Tray action");
                     let _ = state.event_tx.send(TrayEvent::Activated); // ignore-ok: the receiver is gone only when the app is already shutting down
                 }
                 NIN_BALLOONUSERCLICK => {
+                    info!(action = "open_release", via = "notice", "Tray action");
                     let _ = state.event_tx.send(TrayEvent::OpenRelease); // ignore-ok: the receiver is gone only when the app is already shutting down
                 }
                 _ => {}
@@ -190,6 +197,7 @@ unsafe extern "system" fn tray_wnd_proc(
             let cmd_id = wparam.0 & 0xFFFF;
             match cmd_id {
                 ID_OPEN_PANEL => {
+                    info!(action = "open_panel", via = "menu", "Tray action");
                     let _ = state.event_tx.send(TrayEvent::Activated); // ignore-ok: the receiver is gone only when the app is already shutting down
                 }
                 ID_QUIT => {

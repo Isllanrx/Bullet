@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 
+use tracing::debug;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Controls::Dialogs::{
     CommDlgExtendedError, GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
@@ -49,6 +50,7 @@ pub fn pick_file(
     if !chosen {
         let code = unsafe { CommDlgExtendedError() };
         if code.0 == 0 {
+            debug!(dialog = "file", "File dialog cancelled");
             return Ok(None);
         }
         return Err(PlatformError::Window(format!(
@@ -58,7 +60,9 @@ pub fn pick_file(
     }
 
     let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-    Ok(Some(PathBuf::from(OsString::from_wide(&buffer[..len]))))
+    let path = PathBuf::from(OsString::from_wide(&buffer[..len]));
+    debug!(dialog = "file", path = %path.display(), "File chosen");
+    Ok(Some(path))
 }
 
 pub fn pick_folder(owner: isize, title: &str) -> Result<Option<PathBuf>, PlatformError> {
@@ -66,8 +70,15 @@ pub fn pick_folder(owner: isize, title: &str) -> Result<Option<PathBuf>, Platfor
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
     };
 
-    let initialized =
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
+    let hresult =
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let initialized = hresult.is_ok();
+    if !initialized {
+        debug!(
+            hresult = hresult.0,
+            "COM already initialized differently on this thread"
+        );
+    }
     let outcome = show_folder_dialog(owner, title);
     if initialized {
         unsafe { CoUninitialize() };
@@ -100,7 +111,10 @@ fn show_folder_dialog(owner: isize, title: &str) -> Result<Option<PathBuf>, Plat
             .map_err(|e| failed("title", e))?;
         match dialog.Show(Some(HWND(owner as *mut _))) {
             Ok(()) => {}
-            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => {
+                debug!(dialog = "folder", "Folder dialog cancelled");
+                return Ok(None);
+            }
             Err(e) => return Err(failed("show", e)),
         }
         let item = dialog.GetResult().map_err(|e| failed("result", e))?;
@@ -109,6 +123,7 @@ fn show_folder_dialog(owner: isize, title: &str) -> Result<Option<PathBuf>, Plat
             .map_err(|e| failed("path", e))?;
         let path = PathBuf::from(OsString::from_wide(raw.as_wide()));
         CoTaskMemFree(Some(raw.0 as *const _));
+        debug!(dialog = "folder", path = %path.display(), "Folder chosen");
         Ok(Some(path))
     }
 }

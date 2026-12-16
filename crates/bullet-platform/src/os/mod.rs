@@ -6,5 +6,5 @@ pub use instance::{activation, single_instance};
 pub use storage::vault;
 pub use storage::{disk, fs, preferences};
 pub use system::{
-    authenticode, autostart, elevation, memory, process, user_profile, version, watch,
+    authenticode, autostart, elevation, memory, process, profile, user_profile, version, watch,
 };

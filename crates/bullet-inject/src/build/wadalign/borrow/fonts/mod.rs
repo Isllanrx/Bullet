@@ -313,13 +313,14 @@ pub fn discover_font_donors(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, 
     let boot_shared = boot_wad.as_ref().map(shared_offsets).unwrap_or_default();
 
     let mut donors = HashMap::new();
+    let mut twin_mismatch = 0usize;
     for font in candidates {
         let hash = wad_path_hash(&font);
         let Some(slot) = ui_slots.get(&hash) else {
             continue;
         };
         if !bootstrap_twin_matches(boot_wad.as_ref(), &boot_shared, slot) {
-            debug!(font = %font, "Font donor skipped: Bootstrap twin does not match UI slot");
+            twin_mismatch += 1;
             continue;
         }
         donors.insert(hash, font);
@@ -333,6 +334,7 @@ pub fn discover_font_donors(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, 
     info!(
         locales = ?locales,
         donors = donors.len(),
+        twin_mismatch,
         "Dynamic font donors discovered from ux/fonts"
     );
     donors

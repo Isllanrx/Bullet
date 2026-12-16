@@ -41,6 +41,8 @@ mods chosen ──▶ compatibility check ──▶ overlay build ──▶ inje
 | `injector/overlay_process/native.rs` | Starts `bullet-br.exe`, passes the StarGate file path, and turns its stdout and stderr into signals and structured failures |
 | `pipeline/mod.rs` | Orchestrates build → arm → confirm |
 | `pipeline/overlay.rs` | Builds the overlay for a pipeline run and records it in the overlay cache, unless stray WADs from an earlier build could not be removed |
+| `provider/on_disk/mod.rs` | The on-disk provider: restores a patch left by an earlier match, plans the patch from the game and the mods, writes it before the game starts and undoes it after the game exits |
+| `provider/on_disk/warm.rs` | Pick warm-up: plans the on-disk patch for a skin chosen before its arm without restoring, writing or journaling anything, so the compressed payloads are already in the fit cache when the real arm plans. One plan runs at a time (the real plan waits for a warm-up step in progress), and a patch of Bullet still on the game files skips it |
 | `injector/trust/mod.rs` | Runs Bullet's own engine (`bullet-br.exe`, `bullet-br.dll`) only when it carries the publisher the build pins in `BULLET_NATIVE_PUBLISHER` |
 | `injector/dll_validator.rs` | SHA-256 helpers used to tell installed and published DLLs apart |
 

@@ -109,6 +109,7 @@ fn test_a_pending_update_is_taken_once() {
     assert_eq!(pending.take(), None);
     let staged = StagedSetup {
         path: PathBuf::from("setup.exe"),
+        version: v("1.3"),
         sha256: "0".repeat(64),
     };
     pending.clone().set(staged.clone()).expect("set");
@@ -137,6 +138,7 @@ fn test_the_installer_is_hashed_again_and_held_before_it_runs() {
     std::fs::write(&path, b"setup").expect("setup");
     let staged = StagedSetup {
         path: path.clone(),
+        version: v("1.3"),
         sha256: encode_hex(&Sha256::digest(b"setup")),
     };
     let held = open_verified(&staged).expect("verified");
@@ -172,4 +174,120 @@ fn test_bullet_closes_for_an_update_only_outside_queue_and_matches() {
     ] {
         assert!(!can_install(phase), "{phase:?}");
     }
+}
+
+#[test]
+fn test_the_update_handoff_tells_an_installed_update_from_a_failed_one() {
+    let handoff = handoff::Handoff {
+        from: "1.21".to_owned(),
+        to: "1.22".to_owned(),
+        setup_log: "setup-1.22.log".to_owned(),
+    };
+    assert_eq!(
+        handoff::outcome(&handoff, v("1.22")),
+        handoff::Outcome::Installed
+    );
+    assert_eq!(
+        handoff::outcome(&handoff, v("1.21")),
+        handoff::Outcome::NotInstalled
+    );
+    assert_eq!(
+        handoff::outcome(&handoff, v("1.23")),
+        handoff::Outcome::Unexpected
+    );
+}
+
+#[test]
+fn test_the_update_handoff_is_written_beside_the_installer_and_cleared_with_it() {
+    let state =
+        std::env::temp_dir().join(format!("bullet_self_update_handoff_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state); // ignore-ok: fixture may not exist yet
+    let setup = state.join(STAGING_DIR).join("setup.exe");
+    std::fs::create_dir_all(state.join(STAGING_DIR)).expect("fixture dir");
+    let handoff = handoff::Handoff {
+        from: "1.21".to_owned(),
+        to: "1.22".to_owned(),
+        setup_log: "setup-1.22.log".to_owned(),
+    };
+    let marker = handoff::record(&setup, &handoff).expect("record");
+    let stored: handoff::Handoff =
+        serde_json::from_slice(&std::fs::read(&marker).expect("read")).expect("parse");
+    assert_eq!(stored, handoff);
+    clear_staging(&state);
+    assert!(!marker.exists());
+    let _ = std::fs::remove_dir_all(&state); // ignore-ok: fixture cleanup
+}
+
+#[test]
+fn test_the_installer_gets_the_install_folder_and_its_log_path_quoted() {
+    let dir = PathBuf::from(r"C:\Program Files\Bullet");
+    let log = PathBuf::from(r"C:\Users\A B\AppData\Local\Bullet\logs\setup-1.22.log");
+    assert_eq!(
+        handoff::installer_args(Some(&dir), Some(&log)),
+        vec![
+            r#"/DIR="C:\Program Files\Bullet""#.to_owned(),
+            r#"/LOG="C:\Users\A B\AppData\Local\Bullet\logs\setup-1.22.log""#.to_owned(),
+        ]
+    );
+    assert!(handoff::installer_args(None, None).is_empty());
+}
+
+#[test]
+fn test_the_setup_log_is_passed_only_when_it_can_be_written() {
+    let base = std::env::temp_dir().join(format!(
+        "bullet_self_update_setup_log_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base); // ignore-ok: fixture may not exist yet
+    let log = handoff::prepare_setup_log(&base.join("logs"), v("1.22")).expect("writable");
+    assert_eq!(log, base.join("logs").join("setup-1.22.log"));
+    assert!(log.is_file());
+    std::fs::write(
+        base.join("blocked"),
+        b"a file where the logs folder should be",
+    )
+    .expect("blocker");
+    assert!(handoff::prepare_setup_log(&base.join("blocked"), v("1.22")).is_err());
+    let _ = std::fs::remove_dir_all(&base); // ignore-ok: fixture cleanup
+}
+
+#[cfg(windows)]
+#[test]
+fn test_only_a_clean_installer_exit_keeps_the_handoff_for_the_next_start() {
+    use std::os::windows::process::ExitStatusExt;
+    let exited = |code: u32| Ok(std::process::ExitStatus::from_raw(code));
+    assert!(!handoff::installer_failed(&exited(0)));
+    assert!(handoff::installer_failed(&exited(5)));
+    assert!(handoff::installer_failed(&exited(1223)));
+    assert!(handoff::installer_failed(&Err(std::io::Error::other(
+        "not started"
+    ))));
+}
+
+#[test]
+fn test_the_handoff_records_the_running_version_and_the_offered_one() {
+    let state =
+        std::env::temp_dir().join(format!("bullet_self_update_begin_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state); // ignore-ok: fixture may not exist yet
+    std::fs::create_dir_all(state.join(STAGING_DIR)).expect("fixture dir");
+    let staged = StagedSetup {
+        path: state.join(STAGING_DIR).join("setup.exe"),
+        version: v("99.1"),
+        sha256: "0".repeat(64),
+    };
+    let marker = handoff::begin(&staged, "setup-99.1.log").expect("begin");
+    let stored: handoff::Handoff =
+        serde_json::from_slice(&std::fs::read(&marker).expect("read")).expect("parse");
+    let running = Version::current().expect("running version");
+    assert_eq!(stored.from, running.to_string());
+    assert_eq!(stored.to, "99.1");
+    assert_eq!(
+        handoff::outcome(&stored, running),
+        handoff::Outcome::NotInstalled
+    );
+    assert_eq!(
+        handoff::outcome(&stored, v("99.1")),
+        handoff::Outcome::Installed
+    );
+    let _ = std::fs::remove_dir_all(&state); // ignore-ok: fixture cleanup
 }

@@ -9,7 +9,9 @@ logic that decides **what** to inject and **when**.
 2. **User and logging.** It resolves the signed-in desktop user and starts a daily rotating log in
    `%LOCALAPPDATA%\Bullet\logs`. Logging never blocks the app, and any lines dropped under pressure are counted.
 3. **Discovery.** It finds the game install and Bullet's injection tools (`bullet_launcher.exe` and `bullet_bridge.dll`, shipped
-   by the installer in the `tools` folder). Missing tools stop the start and ask the user to reinstall Bullet.
+   by the installer in the `tools` folder). Missing tools stop the start and ask the user to reinstall Bullet,
+   except in a copy the setup did not install while the League folder is still unknown: that copy starts and
+   looks for the game again when a skin is prepared.
 4. **Game build.** It reads the installed game build. After a patch, cached overlays and locale data are thrown
    away.
 5. **Warm-up.** The index of the game's archives is built in the background, so champion select does not have
@@ -22,7 +24,8 @@ logic that decides **what** to inject and **when**.
 `trigger/mod.rs` is the heart of the app. It watches the shared state and, during champion select:
 
 1. works out the skin you want, from the selection window and the champion you have locked,
-2. waits briefly for the choice to settle before acting (100 ms for the first choice, 900 ms after a change),
+2. waits briefly for the choice to settle before acting (250 ms for the first choice, 300 ms after a change,
+   50 ms when rearming for a reconnect),
    so quickly scrolling through skins does not start a build each time,
 3. gathers the mods: the generated skin, your custom mods and your party members' skins (only the ones that
    pass the team check),
@@ -36,13 +39,14 @@ logic that decides **what** to inject and **when**.
 | `main.rs` | Startup, tray, lifecycle and shutdown |
 | `boot/startup/library.rs`, `boot/startup/reports.rs` | Startup steps: the skin library and its seeding, prewarming the game index and custom mods, the profile, game build and native engine file reports |
 | `boot/startup/update.rs` | The update question (Yes/No, once per version), the fallback to the download page, and running the verified installer after shutdown |
-| `boot/startup/injector.rs` | The startup injection tools check: missing tools stop the start with a message that asks to reinstall Bullet |
+| `boot/startup/injector.rs` | The startup injection tools check: missing tools stop the start with a message that asks to reinstall Bullet, except in a copy the setup did not install while the League folder is unknown |
 | `boot/tray/panel.rs`, `boot/tray/tasks.rs` | The control panel links, the tray status and actions (including the "mark a problem" log marker and the diagnostics export), and the supervised tasks the tray starts (notices, Bullet's own update check, activation) |
 | `trigger/mod.rs` | Decides when to build and arm, and with which mods; holds the audited tool hashes |
 | `trigger/arm/arm_key.rs`, `trigger/arm/arming.rs`, `trigger/arm/game_start.rs` | What to arm (keys, wanted skin, decision), arming and registering the patcher, and the game-start confirmation and late injection |
 | `trigger/prepare/paths.rs` | Resolves the game, tools, library, mods and overlay folders (`ResolvedPaths`) |
 | `trigger/prepare/mods.rs` | Prepares the mods for an arm: library packages, generated store and Classic skins, party skins, custom mods and their compatibility check |
 | `trigger/prepare/skins.rs` | Prepares the skin itself: Classic party skins and aliases, library packages and generated skins |
+| `trigger/warm/mod.rs`, `trigger/warm/plan.rs` | Pick warm-up: a skin chosen in the selection window before an arm can start (champion not known yet, lobby, reconnect screen) is prepared and planned in the background once the choice has settled for 1.2 s; the latest choice wins and one warm-up runs at a time. It stops when an arm is scheduled or starts, and that arm then finds its compressed payloads in the cache |
 | `selection/overlay_session/mod.rs` | Drives the selection window: sends it the catalog, receives the user's choice |
 | `selection/overlay_session/choice.rs`, `selection/overlay_session/mods.rs`, `selection/overlay_session/preview.rs`, `selection/overlay_session/import.rs` | The session's commands, historic, presets and random choice; mods panel; chroma previews; mod import |
 | `selection/catalog/mod.rs` | Builds the list of skins and chromas for a champion, from the local library or from the client |
@@ -62,8 +66,12 @@ logic that decides **what** to inject and **when**.
 | `game/live_game/data.rs`, `game/live_game/logs.rs` | Parsing the live data API, and the game log, screenshots and diagnostics exports after a match |
 | `updates/update_check.rs` | Reads the latest published release from GitHub 15 s after launch and every six hours, and hands a newer one to the update question once; the control panel shows it too. Off with `BULLET_UPDATE_CHECK=0` |
 | `updates/self_update/mod.rs` | Verifies and stages an update: the release assets, the Ed25519 signature of `SHA256SUMS` against the embedded release key, the installer's SHA-256, staging under `state/update` |
+| `game/full_load/mod.rs` | Full loading (opt-in): runs at start and again when turned on in the control panel, turns light loading off while on, the gate that holds arming, the overlay, the background prewarm and the skin sync until the warm-up ends, the files it already read (the champion-select prefetch skips them), the recent map and champions it plans from, and its tray notices |
+| `game/full_load/session/mod.rs` | One warm-up: the guard (HDD only, League closed, enough free memory), the blocking window, the League process watch every 250 ms, Skip and shutdown, and the single `Full loading finished` log line |
+| `game/full_load/plan.rs`, `game/full_load/policy.rs` | Which game files to read and in which order (active map, Common, Global, UI, the on-disk plan's WAD tables, the three most recent champions, small boot files), the memory budget, the stop rules and the progress math; pure |
+| `game/full_load/reader.rs`, `game/full_load/recent.rs` | The single-thread read loop (4 MiB buffer, normal priority, stops within one chunk, re-checks free memory every 256 MiB) and `recent_play.json` |
 | `game/auto_accept.rs` | Accepts the ready check after a short delay when the option is on, only if the player has not answered meanwhile |
-| `game/game_log_trace/mod.rs` | Picks the animation, mesh and skin lines out of the game log for the debug trace after a match |
+| `game/game_log_trace/mod.rs` | Picks the animation, mesh and skin lines out of the game log for the debug trace after a match, leaving out roster and match-id lines and anything with a Riot ID |
 | `diagnostics/startup.rs` | The native engine verdict behind the startup check: a missing or unsigned engine file refuses the start and names the files |
 | `diagnostics/control_panel/mod.rs` | Turns the app state into the control panel's snapshot: status lines, party line, game and tools found |
 | `diagnostics/control_panel/export.rs`, `diagnostics/control_panel/redact.rs` | The diagnostics export: a zip of the last three days of logs, the overlay and generated-skin manifests and any screenshots, written as `.partial` then renamed; `redact.rs` masks the user's profile path, every `Users\<name>` folder and UUIDs in the text files before they are zipped |
@@ -84,7 +92,7 @@ logic that decides **what** to inject and **when**.
   is fetched from the client with one connection, four at a time, and pushed to the page as it arrives.
   The session loop only polls that stream, so a `Select` is handled at once even while previews are still
   coming; hovering a chroma whose preview is not there yet waits for the stream instead of fetching it again.
-- **A supervised task that is essential and ends logs an error**, not a warning (`Supervisor::spawn_essential`): the observer, tray, auto-accept, party and the injection trigger are started that way.
+- **A supervised task that is essential and ends logs an error**, not a warning (`Supervisor::spawn_essential`): the observer, tray, auto-accept, party and the injection trigger are started that way. A task that ends by design (the custom mods notice) uses `Supervisor::spawn_oneshot`, so its return is not reported as a stopped task.
 - **Auto-accept waits a moment** after the ready check appears: the client refuses an accept sent on the very
   first phase event about as often as it takes it. If the user accepted, declined or dodged meanwhile, nothing
   is sent.

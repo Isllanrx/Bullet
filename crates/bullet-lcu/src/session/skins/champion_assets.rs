@@ -2,6 +2,7 @@ use serde::Deserialize;
 use tracing::{debug, warn};
 
 use crate::client::LcuClient;
+use crate::connection::request_log::{self, elapsed_ms};
 use crate::error::LcuError;
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -146,11 +147,18 @@ impl LcuClient {
         {
             return Ok(cached.clone());
         }
+        let started = std::time::Instant::now();
         let assets: ChampionAssets = self
             .get_json(&format!(
                 "/lol-game-data/assets/v1/champions/{champion_id}.json"
             ))
             .await?;
+        debug!(
+            champion_id,
+            skins = assets.skins.len(),
+            elapsed_ms = elapsed_ms(started),
+            "Champion assets read"
+        );
         if assets.skins.is_empty() {
             warn!(
                 champion_id,
@@ -158,6 +166,7 @@ impl LcuClient {
             );
         } else if let Ok(mut guard) = assets_cache().lock() {
             if guard.len() >= MAX_CACHED_CHAMPIONS && !guard.contains_key(&key) {
+                debug!(entries = guard.len(), "Champion assets cache full; cleared");
                 guard.clear();
             }
             guard.insert(key, assets.clone());
@@ -172,7 +181,7 @@ impl LcuClient {
             debug!(
                 path,
                 status = status.as_u16(),
-                elapsed_ms = started.elapsed().as_millis(),
+                elapsed_ms = elapsed_ms(started),
                 "LCU refused an asset"
             );
             return Err(LcuError::Parse(format!(
@@ -181,14 +190,32 @@ impl LcuClient {
             )));
         }
 
-        let bytes = resp.bytes().await?;
+        let bytes = match resp.bytes().await {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                debug!(
+                    path,
+                    elapsed_ms = elapsed_ms(started),
+                    error = %e,
+                    "LCU asset body could not be read"
+                );
+                return Err(e.into());
+            }
+        };
         if bytes.len() > MAX_ASSET_BYTES {
+            warn!(
+                path,
+                bytes = bytes.len(),
+                cap = MAX_ASSET_BYTES,
+                "LCU asset rejected: larger than the cap"
+            );
             return Err(LcuError::Parse(format!(
                 "asset at {path} exceeds the {MAX_ASSET_BYTES}-byte cap ({} bytes)",
                 bytes.len()
             )));
         }
 
+        request_log::answered("GET", path, status.as_u16(), started);
         Ok(bytes.to_vec())
     }
 }

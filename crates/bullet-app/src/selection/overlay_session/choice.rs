@@ -52,6 +52,7 @@ pub(super) fn handle_command(
                         skin_id = target.skin_id,
                         chroma_id = ?target.chroma_id,
                         package_entry = target.package_entry_id(),
+                        origin = "user",
                         "Injection target chosen in the overlay"
                     );
                     set_overlay_target(state_tx, target);
@@ -67,7 +68,7 @@ pub(super) fn handle_command(
             }
         }
         OverlayCommand::Clear => {
-            debug!("Selection cleared in the overlay");
+            info!(origin = "user", "Selection cleared in the overlay");
             clear_overlay_target(state_tx);
         }
 

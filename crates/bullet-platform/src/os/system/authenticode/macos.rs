@@ -7,9 +7,12 @@ const CODESIGN: &str = "/usr/bin/codesign";
 
 pub fn signer(path: &Path) -> Result<String, SignatureError> {
     let shown = path.display().to_string();
-    let untrusted = |code: i32| SignatureError::Untrusted {
-        path: shown.clone(),
-        code: code as u32,
+    let untrusted = |code: i32| {
+        tracing::warn!(path = %shown, code, "Code signature not trusted");
+        SignatureError::Untrusted {
+            path: shown.clone(),
+            code: code as u32,
+        }
     };
     let verified = Command::new(CODESIGN)
         .args(["--verify", "--strict"])

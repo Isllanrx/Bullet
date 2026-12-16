@@ -14,7 +14,9 @@ use tracing::{debug, error, info, warn};
 mod arm;
 mod lifecycle;
 mod prepare;
+mod session;
 mod support;
+mod warm;
 pub(crate) use support::{ARM_DEBOUNCE, GAME_PROCESS_POLL, INITIAL_ARM_DEBOUNCE};
 
 use arm::{arm_key, arming};
@@ -23,10 +25,25 @@ use arm_key::{
     is_classic, lobby_mods_fingerprint, lobby_overlay_serves, party_skins, should_disarm,
     wanted_skin_when,
 };
-use arming::{ArmedPatcher, Arming, next_armed, resume_for_reconnect};
+use arming::{ArmedPatcher, Arming, next_armed};
 pub use paths::{ResolvedPaths, ToolsSource, required_tool_files, tools_ready};
 use prepare::paths;
+use session::resume_for_reconnect;
 use support::{match_ended, note_wanted, prefer_lazy_wad_checks};
+
+static LAST_PROVIDER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static LAST_MISSING_GAME_DIR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn changed_since_last(slot: &std::sync::Mutex<Option<String>>, key: String) -> bool {
+    let mut last = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if last.as_deref() == Some(key.as_str()) {
+        return false;
+    }
+    *last = Some(key);
+    true
+}
 
 pub struct InjectionTrigger {
     state_tx: StateSender,

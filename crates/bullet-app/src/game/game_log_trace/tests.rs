@@ -29,3 +29,14 @@ fn test_the_number_of_distinct_lines_is_capped_and_tracing_runs_with_logs_on() {
         .finish();
     tracing::subscriber::with_default(subscriber, || trace(&log));
 }
+
+#[test]
+fn lines_that_name_a_player_or_the_match_never_enter_the_trace() {
+    let log = "000006.372| ALWAYS| GameStartInfo GPP match Id = 00000000-0000-0000-0000-000000000000, mapskin = Map\n\
+               000006.472| ALWAYS|  ROST| CONNECTION READY | TeamOrder 0) 'Player#TAG' **LOCAL** - Champion(Viego) SkinID(0) PUUID(00000000-0000-0000-0000-000000000000)\n\
+               000007.000| ALWAYS| Skin loaded for 'Player#TAG'\n\
+               000008.000| WARN| Missing animation clip Spell1 for Viego\n";
+    let lines = animation_lines(log);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines.contains_key("WARN| Missing animation clip Spell1 for Viego"));
+}

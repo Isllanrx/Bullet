@@ -1,4 +1,4 @@
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -62,8 +62,49 @@ fn package_in(dir: &Path, id: u32) -> Option<PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
+#[derive(Debug, Default)]
+struct ScanCounts {
+    skipped_not_numeric: usize,
+    skipped_no_package: usize,
+    chromas: usize,
+    unreadable_skin_dirs: usize,
+    first_error: Option<String>,
+}
+
+fn elapsed_ms(started: std::time::Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 #[must_use]
 pub fn scan_champion(root: &Path, champion_id: u32) -> ChampionLibrary {
+    let started = std::time::Instant::now();
+    let mut counts = ScanCounts::default();
+    let library = scan_champion_counted(root, champion_id, &mut counts);
+    if counts.unreadable_skin_dirs > 0 {
+        warn!(
+            champion_id,
+            unreadable = counts.unreadable_skin_dirs,
+            first_error = ?counts.first_error,
+            "Some skin folders could not be read; their chromas are not offered"
+        );
+    }
+    debug!(
+        champion_id,
+        skins = library.skins.len(),
+        chromas = counts.chromas,
+        skipped_no_package = counts.skipped_no_package,
+        skipped_not_numeric = counts.skipped_not_numeric,
+        elapsed_ms = elapsed_ms(started),
+        "Skin library indexed for champion"
+    );
+    library
+}
+
+fn scan_champion_counted(
+    root: &Path,
+    champion_id: u32,
+    counts: &mut ScanCounts,
+) -> ChampionLibrary {
     let champion_dir = root.join(champion_id.to_string());
     let mut skins = Vec::new();
 
@@ -89,34 +130,40 @@ pub fn scan_champion(root: &Path, champion_id: u32) -> ChampionLibrary {
         }
     };
 
-    let mut skipped_not_numeric = 0usize;
-    let mut skipped_no_package = 0usize;
-
     for entry in entries.flatten() {
         let Some(skin_id) = numeric_dir_name(&entry) else {
-            skipped_not_numeric += 1;
+            counts.skipped_not_numeric += 1;
             continue;
         };
         let skin_dir = entry.path();
         let Some(package) = package_in(&skin_dir, skin_id) else {
-            skipped_no_package += 1;
+            counts.skipped_no_package += 1;
             continue;
         };
 
         let mut chromas = Vec::new();
-        if let Ok(inner) = std::fs::read_dir(&skin_dir) {
-            for chroma_entry in inner.flatten() {
-                let Some(chroma_id) = numeric_dir_name(&chroma_entry) else {
-                    continue;
-                };
-                if let Some(chroma_package) = package_in(&chroma_entry.path(), chroma_id) {
-                    chromas.push(LibraryChroma {
-                        id: chroma_id,
-                        package: chroma_package,
-                    });
+        match std::fs::read_dir(&skin_dir) {
+            Ok(inner) => {
+                for chroma_entry in inner.flatten() {
+                    let Some(chroma_id) = numeric_dir_name(&chroma_entry) else {
+                        continue;
+                    };
+                    if let Some(chroma_package) = package_in(&chroma_entry.path(), chroma_id) {
+                        chromas.push(LibraryChroma {
+                            id: chroma_id,
+                            package: chroma_package,
+                        });
+                    }
                 }
             }
+            Err(e) => {
+                counts.unreadable_skin_dirs += 1;
+                counts
+                    .first_error
+                    .get_or_insert_with(|| format!("{}: {e}", skin_dir.display()));
+            }
         }
+        counts.chromas += chromas.len();
         chromas.sort_by_key(|c| c.id);
 
         skins.push(LibrarySkin {
@@ -127,22 +174,13 @@ pub fn scan_champion(root: &Path, champion_id: u32) -> ChampionLibrary {
     }
 
     skins.sort_by_key(|s| s.id);
-
-    if skipped_no_package > 0 || skipped_not_numeric > 0 {
-        debug!(
-            champion_id,
-            skins = skins.len(),
-            skipped_no_package,
-            skipped_not_numeric,
-            "Library folders skipped while indexing this champion"
-        );
-    }
-
     ChampionLibrary { champion_id, skins }
 }
 
 #[must_use]
 pub fn champions_with_content(root: &Path) -> BTreeMap<u32, usize> {
+    let started = std::time::Instant::now();
+    let mut counts = ScanCounts::default();
     let mut found = BTreeMap::new();
     let entries = match std::fs::read_dir(root) {
         Ok(entries) => entries,
@@ -161,11 +199,27 @@ pub fn champions_with_content(root: &Path) -> BTreeMap<u32, usize> {
         let Some(champion_id) = numeric_dir_name(&entry) else {
             continue;
         };
-        let count = scan_champion(root, champion_id).package_count();
+        let count = scan_champion_counted(root, champion_id, &mut counts).package_count();
         if count > 0 {
             found.insert(champion_id, count);
         }
     }
+    let packages: usize = found.values().sum();
+    if counts.unreadable_skin_dirs > 0 {
+        warn!(
+            unreadable = counts.unreadable_skin_dirs,
+            first_error = ?counts.first_error,
+            "Some skin folders could not be read; their chromas are not offered"
+        );
+    }
+    info!(
+        champions = found.len(),
+        packages,
+        chromas = counts.chromas,
+        skipped = counts.skipped_no_package + counts.skipped_not_numeric,
+        elapsed_ms = elapsed_ms(started),
+        "Skin library indexed"
+    );
     found
 }
 

@@ -5,39 +5,48 @@ const MAX_DESCRIPTION_CHARS: usize = 300;
 static REPORTED_REJECTS: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
-fn report_rejected(dir: &Path, rejected: Vec<PathBuf>) {
+static REPORTED_UNREADABLE: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn report_rejected(dir: &Path, rejected: Vec<(PathBuf, &'static str)>) {
     let mut reported = REPORTED_REJECTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let new: Vec<PathBuf> = rejected
+    let new: Vec<(PathBuf, &'static str)> = rejected
         .into_iter()
-        .filter(|path| reported.insert(path.clone()))
+        .filter(|(path, _)| reported.insert(path.clone()))
         .collect();
-    if let Some(first) = new.first() {
+    if let Some((first, reason)) = new.first() {
         warn!(
             dir = %dir.display(),
             rejected = new.len(),
             first = %first.display(),
+            reason,
             "Entries skipped: not a mod folder (META/info.json plus WAD/ or RAW/) nor an archive"
         );
     }
 }
 
-#[must_use]
-pub fn is_valid_mod_dir(dir: &Path) -> bool {
+fn mod_dir_problem(dir: &Path) -> Option<&'static str> {
     let Some(meta) = child_dir_ci(dir, "META") else {
-        return false;
+        return Some("no META folder");
     };
     if !meta.join("info.json").is_file() {
-        return false;
+        return Some("no META/info.json");
     }
-    ["WAD", "RAW"].iter().any(|name| {
+    let has_content = ["WAD", "RAW"].iter().any(|name| {
         child_dir_ci(dir, name).is_some_and(|content| {
             std::fs::read_dir(content)
                 .map(|mut entries| entries.next().is_some())
                 .unwrap_or(false)
         })
-    })
+    });
+    (!has_content).then_some("no content in WAD/ or RAW/")
+}
+
+#[must_use]
+pub fn is_valid_mod_dir(dir: &Path) -> bool {
+    mod_dir_problem(dir).is_none()
 }
 
 fn child_dir_ci(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -67,7 +76,14 @@ fn read_description(path: &Path, package: ModPackage) -> Option<String> {
         ModPackage::Directory => path.join("description.txt"),
         ModPackage::Archive => path.with_extension("txt"),
     };
-    let text = std::fs::read_to_string(file).ok()?;
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            debug!(path = %file.display(), error = %e, "Mod description could not be read");
+            return None;
+        }
+    };
     let trimmed: String = text.trim().chars().take(MAX_DESCRIPTION_CHARS).collect();
     (!trimmed.is_empty()).then_some(trimmed)
 }
@@ -77,7 +93,15 @@ fn list_dir(dir: &Path, root: &ModRoot, category: ModCategory, id_prefix: &str) 
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         Err(e) => {
-            warn!(dir = %dir.display(), error = %e, "Mods folder could not be read");
+            let first = REPORTED_UNREADABLE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(dir.to_path_buf());
+            if first {
+                warn!(dir = %dir.display(), error = %e, "Mods folder could not be read");
+            } else {
+                debug!(dir = %dir.display(), error = %e, "Mods folder could not be read");
+            }
             return Vec::new();
         }
     };
@@ -87,7 +111,7 @@ fn list_dir(dir: &Path, root: &ModRoot, category: ModCategory, id_prefix: &str) 
     for entry in entries.flatten() {
         let path = entry.path();
         let Some(file_name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
-            rejected.push(path);
+            rejected.push((path, "name is not valid Unicode"));
             continue;
         };
         if file_name.starts_with('.') {
@@ -98,8 +122,8 @@ fn list_dir(dir: &Path, root: &ModRoot, category: ModCategory, id_prefix: &str) 
             if category == ModCategory::Skin && file_name.parse::<u32>().is_ok() {
                 continue;
             }
-            if !is_valid_mod_dir(&path) {
-                rejected.push(path);
+            if let Some(reason) = mod_dir_problem(&path) {
+                rejected.push((path, reason));
                 continue;
             }
             (file_name, ModPackage::Directory)
@@ -199,6 +223,7 @@ pub fn scan_catalog(
     champion_id: Option<ChampionId>,
     belongs: &dyn Fn(&ModEntry) -> bool,
 ) -> ModCatalog {
+    let started = std::time::Instant::now();
     let mut catalog = ModCatalog::default();
     for root in roots {
         if let Some(champion_id) = champion_id {
@@ -222,5 +247,16 @@ pub fn scan_catalog(
             .cmp(&b.category)
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
+    debug!(
+        roots = roots.len(),
+        champion_id = ?champion_id,
+        skin = catalog.skin.len(),
+        map = catalog.map.len(),
+        font = catalog.font.len(),
+        announcer = catalog.announcer.len(),
+        others = catalog.others.len(),
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "Mod catalog scanned"
+    );
     catalog
 }

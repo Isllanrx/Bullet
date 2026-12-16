@@ -1,5 +1,3 @@
-use tracing::warn;
-
 use crate::binary::u32_le;
 
 const SKL_FORMAT_TOKEN: u32 = 0x22fd_4fc3;
@@ -319,17 +317,13 @@ fn add_null_vertex(data: &[u8]) -> Result<Vec<u8>, &'static str> {
     Ok(out)
 }
 
-pub(super) fn rebuild_mesh(mut data: Vec<u8>) -> (Vec<u8>, &'static str) {
+pub(super) fn rebuild_mesh(mut data: Vec<u8>) -> (Vec<u8>, &'static str, Option<&'static str>) {
     if data.len() >= SKL_HEADER_SIZE && data[4..8] == SKL_FORMAT_TOKEN.to_le_bytes() {
         match add_null_joint(&data) {
-            Ok(rebuilt) => return (rebuilt, "skl_null_joint"),
+            Ok(rebuilt) => return (rebuilt, "skl_null_joint", None),
             Err(reason) => {
-                warn!(
-                    reason,
-                    "Modern SKL structural rebuild failed; falling back to padding"
-                );
                 data.extend_from_slice(&MESH_PADDING);
-                return (data, "skl_fallback_pad");
+                return (data, "skl_fallback_pad", Some(reason));
             }
         }
     }
@@ -337,23 +331,19 @@ pub(super) fn rebuild_mesh(mut data: Vec<u8>) -> (Vec<u8>, &'static str) {
         let id = u32::from_le_bytes([data[12], data[13], data[14], data[15]]) ^ 0x424c_5431;
         data[12..16].copy_from_slice(&id.to_le_bytes());
         data.extend_from_slice(&MESH_PADDING);
-        return (data, "skl_legacy_id");
+        return (data, "skl_legacy_id", None);
     }
     if data.len() >= 12 && data[0..4] == SKN_MAGIC.to_le_bytes() {
         match add_null_vertex(&data) {
-            Ok(rebuilt) => return (rebuilt, "skn_null_vertex"),
+            Ok(rebuilt) => return (rebuilt, "skn_null_vertex", None),
             Err(reason) => {
-                warn!(
-                    reason,
-                    "SKN structural rebuild failed; falling back to padding"
-                );
                 data.extend_from_slice(&MESH_PADDING);
-                return (data, "skn_fallback_pad");
+                return (data, "skn_fallback_pad", Some(reason));
             }
         }
     }
     data.extend_from_slice(&MESH_PADDING);
-    (data, "fallback_pad")
+    (data, "fallback_pad", None)
 }
 
 #[cfg(test)]

@@ -171,12 +171,17 @@ fn an_oversized_file_takes_a_borrowed_slot_and_its_bin_is_rewritten() {
 
     let hosts = donor_host(bin_hash);
     let mut entries = vec![big, bin];
-    let first = crate::build::wadalign::plan::compute(&hosts, &entries).expect("plan");
+    let first = crate::build::wadalign::plan::compute(
+        &hosts,
+        &entries,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .expect("plan");
     assert_eq!(first.overflow.len(), 1, "only the oversized file overflows");
 
     let pass = run(&hosts, &mut entries, first).expect("borrow pass");
     assert_eq!(pass.borrowed.len(), 1, "the file takes a borrowed slot");
-    assert_eq!(pass.dropped, 0, "its BIN is placed, so it stays");
+    assert_eq!(pass.dropped.len(), 0, "its BIN is placed, so it stays");
     assert_eq!(pass.rewritten, 1, "the referencing BIN was repointed");
     assert_eq!(
         pass.redirects.get(&moved).map(|t| t.path_hash),
@@ -207,10 +212,16 @@ fn a_redirect_the_skin0_stub_will_point_at_survives_its_own_overflow() {
     let mut hosts = donor_host(skin0);
     hosts.remove("Champions");
     let mut entries = vec![big, bin];
-    let first = crate::build::wadalign::plan::compute(&hosts, &entries).expect("plan");
+    let first = crate::build::wadalign::plan::compute(
+        &hosts,
+        &entries,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .expect("plan");
     let pass = run(&hosts, &mut entries, first).expect("borrow pass");
     assert_eq!(
-        pass.dropped, 0,
+        pass.dropped.len(),
+        0,
         "skin0::apply always places the stub, so its borrowed assets are reachable"
     );
     assert_eq!(pass.borrowed.len(), 1, "the asset keeps its borrowed slot");
@@ -237,11 +248,17 @@ fn a_redirect_survives_even_when_its_bin_cannot_be_placed() {
     let mut hosts = donor_host(bin_hash);
     hosts.remove("Champions");
     let mut entries = vec![big, bin];
-    let first = crate::build::wadalign::plan::compute(&hosts, &entries).expect("plan");
+    let first = crate::build::wadalign::plan::compute(
+        &hosts,
+        &entries,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .expect("plan");
 
     let pass = run(&hosts, &mut entries, first).expect("borrow pass");
     assert_eq!(
-        pass.dropped, 0,
+        pass.dropped.len(),
+        0,
         "the redirect is kept: an unreferenced slot is harmless, a dropped pointer is not"
     );
     assert_eq!(pass.borrowed.len(), 1, "the asset keeps its borrowed slot");
@@ -307,8 +324,12 @@ fn a_bin_too_large_for_its_slot_links_its_particles_from_a_borrowed_slot() {
     bin.path = "ASSETS/Characters/Ahri/Skins/Skin01/skin01.bin".to_string();
     bin.game_wad = Some(std::path::PathBuf::from("Champions/Ahri.wad.client"));
 
-    let first =
-        crate::build::wadalign::plan::compute(&hosts, std::slice::from_ref(&bin)).expect("plan");
+    let first = crate::build::wadalign::plan::compute(
+        &hosts,
+        std::slice::from_ref(&bin),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .expect("plan");
     assert_eq!(
         first.overflow,
         vec![0],

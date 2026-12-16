@@ -40,8 +40,17 @@ pub(super) fn restore_base(stored: &Path, out: &Path) {
     if out.exists() || !stored.is_file() || !base_stamp_path(stored).is_file() {
         return;
     }
-    if let Err(e) = move_with_stamp(stored, out) {
-        debug!(file = %stored.display(), error = %e, "Kept game WAD copy not restored; it is copied again");
+    match move_with_stamp(stored, out) {
+        Ok(()) => info!(
+            file = %out.display(),
+            bytes = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0),
+            "Kept game WAD copy restored into the overlay"
+        ),
+        Err(e) => warn!(
+            file = %stored.display(),
+            error = %e,
+            "Kept game WAD copy not restored; it is copied again"
+        ),
     }
 }
 
@@ -50,7 +59,10 @@ pub(super) struct Strays {
     pub removed: usize,
     pub stuck: usize,
     pub unlisted: usize,
+    kept: usize,
+    unkept: usize,
     first_error: Option<String>,
+    first_unkept: Option<String>,
 }
 
 impl Strays {
@@ -96,16 +108,19 @@ pub(super) fn remove_strays(dir: &Path, keep: &HashSet<&str>, base_store: Option
                         if let Some((store, relative)) = kept_copy {
                             match move_with_stamp(&path, &store.join(relative)) {
                                 Ok(()) => {
-                                    strays.removed += 1;
-                                    continue;
-                                }
-                                Err(e) if !path.exists() => {
-                                    debug!(file = %path.display(), error = %e, "Game WAD copy kept without its stamp; it is copied again");
+                                    strays.kept += 1;
                                     strays.removed += 1;
                                     continue;
                                 }
                                 Err(e) => {
-                                    debug!(file = %path.display(), error = %e, "Game WAD copy not kept; it is removed")
+                                    strays.unkept += 1;
+                                    strays
+                                        .first_unkept
+                                        .get_or_insert_with(|| format!("{}: {e}", path.display()));
+                                    if !path.exists() {
+                                        strays.removed += 1;
+                                        continue;
+                                    }
                                 }
                             }
                         }
@@ -126,6 +141,14 @@ pub(super) fn remove_strays(dir: &Path, keep: &HashSet<&str>, base_store: Option
                 }
             }
         }
+    }
+    if strays.kept + strays.unkept > 0 {
+        debug!(
+            kept = strays.kept,
+            unkept = strays.unkept,
+            first_error = strays.first_unkept.as_deref().unwrap_or_default(),
+            "Game WAD copies moved to the store"
+        );
     }
     if strays.stuck > 0 || strays.unlisted > 0 {
         warn!(

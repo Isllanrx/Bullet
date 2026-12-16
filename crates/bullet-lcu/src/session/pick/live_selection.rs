@@ -1,9 +1,13 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use bullet_core::selection::{ChampionId, SkinId};
 use serde::Deserialize;
 use tracing::{debug, warn};
 
 use crate::client::LcuClient;
 use crate::error::LcuError;
+
+static AMBIGUOUS_CHAMPION_WARNED: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionSource {
@@ -94,6 +98,10 @@ impl GameflowSession {
             if by_identity.is_some() {
                 return by_identity;
             }
+            debug!(
+                players = self.game_data.player_champion_selections.len(),
+                "Local summoner not found by identity in the gameflow session; matching by champion"
+            );
         }
 
         let champion = known_champion?;
@@ -104,10 +112,17 @@ impl GameflowSession {
             .filter(|p| p.champion_id == champion);
         let first = matching.next()?;
         if matching.next().is_some() {
-            warn!(
-                champion_id = champion,
-                "Several players locked this champion and the summoner is unknown; refusing to guess"
-            );
+            if AMBIGUOUS_CHAMPION_WARNED.swap(champion, Ordering::Relaxed) == champion {
+                debug!(
+                    champion_id = champion,
+                    "Several players locked this champion and the summoner is unknown; refusing to guess"
+                );
+            } else {
+                warn!(
+                    champion_id = champion,
+                    "Several players locked this champion and the summoner is unknown; refusing to guess"
+                );
+            }
             return None;
         }
         Some(first)
@@ -151,7 +166,12 @@ pub async fn resolve_live_selection(
     let selection = session
         .local_selection(summoner.as_ref(), known_champion)
         .ok_or_else(|| {
-            LcuError::Parse("no local player selection in the gameflow session".into())
+            LcuError::Parse(format!(
+                "no local player selection in the gameflow session (players={}, summoner_known={}, champion_known={})",
+                session.game_data.player_champion_selections.len(),
+                summoner.is_some(),
+                known_champion.is_some()
+            ))
         })?;
 
     debug!(

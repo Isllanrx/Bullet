@@ -27,7 +27,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = format!("{host}:{port}");
 
     let listener = TcpListener::bind(&addr).await?;
-    info!("Bullet Party Relay listening on http://{addr} (ws://{addr}/room?key=...)");
+    info!(
+        addr = %addr,
+        max_members = bullet_relay::MAX_MEMBERS,
+        max_per_ip = bullet_relay::MAX_CONNECTIONS_PER_IP,
+        join_timeout_ms = u64::try_from(bullet_relay::JOIN_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
+        "Bullet Party Relay listening (ws://<addr>/room?key=...)"
+    );
 
     let server = Arc::new(bullet_relay::RelayServer::new());
     let cancel = CancellationToken::new();

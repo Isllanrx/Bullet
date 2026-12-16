@@ -39,6 +39,7 @@ impl OverlayTracker {
     pub fn tick(&mut self, controller: &OverlayController, wanted: bool) -> Option<WindowRect> {
         if !wanted {
             if self.was_wanted {
+                tracing::info!(reason = "not_wanted", "Overlay hidden");
                 controller.hide();
                 self.was_wanted = false;
                 self.last_client_rect = None;
@@ -54,6 +55,11 @@ impl OverlayTracker {
                 if self.last_client_rect != Some(client_rect)
                     || REPOSITION_FAILED.load(Ordering::Relaxed)
                 {
+                    if !self.was_wanted {
+                        tracing::info!(?rect, "Overlay shown");
+                    } else if self.last_client_rect != Some(client_rect) {
+                        tracing::debug!(?rect, "Overlay repositioned");
+                    }
                     controller.show_at(rect);
                     self.last_client_rect = Some(client_rect);
                 }
@@ -62,6 +68,7 @@ impl OverlayTracker {
             }
             ClientWindowState::Hidden | ClientWindowState::Absent => {
                 if self.was_wanted {
+                    tracing::info!(reason = "client_window_gone", "Overlay hidden");
                     controller.hide();
                     self.was_wanted = false;
                     self.last_client_rect = None;

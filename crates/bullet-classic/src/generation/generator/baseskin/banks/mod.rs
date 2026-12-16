@@ -1,8 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
-
-use bullet_wad::hash::wad_path_hash;
-use bullet_wad::wad::WadFile;
 
 use crate::binary::u32_le;
 use crate::error::ClassicError;
@@ -304,93 +300,6 @@ pub(super) fn localized_bank_path(lower: &str, locale: &str) -> Option<String> {
     (out != lower).then_some(out)
 }
 
-pub(super) struct LocaleWadSlot {
-    path: PathBuf,
-    locale: String,
-    opened: Option<Option<WadFile>>,
-}
+mod locale;
 
-pub(super) fn load_bank(
-    main_wad: &WadFile,
-    wad_root: &Path,
-    locale_wads: &mut Option<Vec<LocaleWadSlot>>,
-    bank_path: &str,
-) -> Option<LoadedBank> {
-    let lower = bank_path.to_ascii_lowercase();
-    let local = wad_root.join(&lower);
-    let direct = if local.is_file() {
-        std::fs::read(&local).ok()
-    } else {
-        main_wad.read(wad_path_hash(&lower)).ok().flatten()
-    };
-    if let Some(bytes) = direct {
-        return Some(LoadedBank {
-            path: bank_path.to_owned(),
-            localized: false,
-            bank: ParsedEventBank::parse_bytes(&bytes).ok()?,
-        });
-    }
-    let hash = wad_path_hash(&lower);
-    let slots = locale_wads.get_or_insert_with(|| discover_locale_wad_paths(main_wad.path()));
-    for slot in slots.iter_mut() {
-        let Some(lwad) = slot
-            .opened
-            .get_or_insert_with(|| WadFile::open(&slot.path).ok())
-            .as_ref()
-        else {
-            continue;
-        };
-        let alt = localized_bank_path(&lower, &slot.locale).map(|p| wad_path_hash(&p));
-        let raw = lwad
-            .read(hash)
-            .ok()
-            .flatten()
-            .or_else(|| alt.and_then(|h| lwad.read(h).ok().flatten()));
-        if let Some(bytes) = raw
-            && let Ok(bank) = ParsedEventBank::parse_bytes(&bytes)
-        {
-            return Some(LoadedBank {
-                path: bank_path.to_owned(),
-                localized: true,
-                bank,
-            });
-        }
-    }
-    None
-}
-
-fn discover_locale_wad_paths(main_path: &Path) -> Vec<LocaleWadSlot> {
-    let Some(dir) = main_path.parent() else {
-        return Vec::new();
-    };
-    let Some(stem) = main_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .and_then(|n| n.strip_suffix(".wad.client"))
-    else {
-        return Vec::new();
-    };
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    paths
-        .into_iter()
-        .filter_map(|p| {
-            let locale = p
-                .file_name()
-                .and_then(|s| s.to_str())
-                .and_then(|n| n.strip_prefix(stem))
-                .and_then(|r| r.strip_prefix('.'))
-                .and_then(|r| r.strip_suffix(".wad.client"))
-                .filter(|l| is_locale_segment(l))?
-                .to_owned();
-            Some(LocaleWadSlot {
-                path: p,
-                locale,
-                opened: None,
-            })
-        })
-        .collect()
-}
+pub(super) use locale::{BankMisses, load_bank, write_sidecar};

@@ -1,3 +1,4 @@
+use tracing::{info, warn};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ,
@@ -55,12 +56,21 @@ pub fn process_desktop(pid: u32) -> Option<String> {
 
 #[must_use]
 pub fn terminate_process(pid: u32) -> bool {
-    let Ok(handle) = (unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) }) else {
-        return false;
-    };
-    let ok = unsafe { TerminateProcess(handle, 1) }.is_ok();
-    let _ = unsafe { CloseHandle(handle) }; // ignore-ok: process handle released after terminate
-    ok
+    let result = unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) }.and_then(|handle| {
+        let terminated = unsafe { TerminateProcess(handle, 1) };
+        let _ = unsafe { CloseHandle(handle) }; // ignore-ok: process handle released after terminate
+        terminated
+    });
+    match result {
+        Ok(()) => {
+            info!(pid, "Process terminated");
+            true
+        }
+        Err(e) => {
+            warn!(pid, error = %e, "Could not terminate the process");
+            false
+        }
+    }
 }
 
 #[must_use]

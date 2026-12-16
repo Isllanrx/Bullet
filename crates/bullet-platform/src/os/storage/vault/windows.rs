@@ -58,6 +58,9 @@ pub fn unseal(sealed: &[u8], purpose: &str) -> Result<Vec<u8>, PlatformError> {
             &mut out,
         )
     }
-    .map_err(|e| PlatformError::Security(format!("DPAPI could not open the data: {e}")))?;
+    .map_err(|e| {
+        tracing::warn!(purpose, bytes = sealed.len(), error = %e, "DPAPI could not open sealed data");
+        PlatformError::Security(format!("DPAPI could not open the data: {e}"))
+    })?;
     Ok(take(out))
 }

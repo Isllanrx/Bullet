@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::process::Stdio;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::io::AsyncWriteExt;
+use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
-use tracing::{debug, error, info, warn};
+use tracing::{info, warn};
 
 use super::eol::HOST_LOCK_CODE;
-use super::{OverlayProcess, PatcherSignal};
+use super::{HostOutput, OverlayProcess, PatcherSignal, read_host_output};
 use crate::error::InjectError;
 
 const LTK_LOG_LEVEL: u32 = 16;
@@ -65,6 +65,24 @@ pub(crate) fn parse_ltk_host_signal(line: &str) -> Option<PatcherSignal> {
     None
 }
 
+fn ltk_signal_logged(line: &str) -> Option<PatcherSignal> {
+    let signal = parse_ltk_host_signal(line);
+    if signal == Some(PatcherSignal::Failed) {
+        warn!(line, "LTK standalone host reported failure");
+    }
+    signal
+}
+
+async fn abandon_child(mut child: Child, pid: Option<u32>, error: &str) {
+    let killed = child.kill().await;
+    warn!(
+        pid = ?pid,
+        error,
+        killed = killed.is_ok(),
+        "LTK standalone host could not be configured; terminated it"
+    );
+}
+
 pub(super) async fn spawn_ltk_standalone_host(
     host_exe: &Path,
     overlay_dir: &Path,
@@ -90,78 +108,54 @@ pub(super) async fn spawn_ltk_standalone_host(
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    info!(
-        host = %program_str,
-        overlay = %overlay_dir.display(),
-        "Spawning LTK standalone host"
-    );
-
     let mut child = cmd.spawn().map_err(|e| {
         InjectError::Process(format!(
             "failed to spawn LTK standalone host '{program_str}': {e}"
         ))
     })?;
+    let spawned = std::time::Instant::now();
+    let pid = child.id();
 
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| InjectError::Process("LTK standalone host stdin unavailable".into()))?;
+    let Some(mut stdin) = child.stdin.take() else {
+        abandon_child(child, pid, "stdin unavailable").await;
+        return Err(InjectError::Process(
+            "LTK standalone host stdin unavailable".into(),
+        ));
+    };
     let commands = build_stdin_commands(overlay_dir);
-    stdin.write_all(commands.as_bytes()).await.map_err(|e| {
-        InjectError::Process(format!(
+    let written = match stdin.write_all(commands.as_bytes()).await {
+        Ok(()) => stdin.flush().await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = written {
+        abandon_child(child, pid, &e.to_string()).await;
+        return Err(InjectError::Process(format!(
             "failed writing commands to LTK standalone host: {e}"
-        ))
-    })?;
-    stdin.flush().await.map_err(|e| {
-        InjectError::Process(format!(
-            "failed flushing commands to LTK standalone host: {e}"
-        ))
-    })?;
+        )));
+    }
+    info!(
+        pid = ?pid,
+        host = %program_str,
+        overlay = %overlay_dir.display(),
+        commands = %commands.trim_end().replace('\n', "; "),
+        "LTK standalone host spawned"
+    );
 
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
     let (tx, rx) = mpsc::unbounded_channel();
-
-    let tx_stdout = tx.clone();
-    let stdout_reader = stdout.map(|out| {
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(out);
-            let mut line = String::new();
-            while let Ok(n) = reader.read_line(&mut line).await {
-                if n == 0 {
-                    break;
-                }
-                let trimmed = line.trim();
-                debug!(target: "overlay::ltk-host", "{}", trimmed);
-                if let Some(signal) = parse_ltk_host_signal(trimmed) {
-                    if signal == PatcherSignal::Failed {
-                        error!(target: "overlay::ltk-host", line = trimmed, "LTK standalone host reported failure");
-                    }
-                    let _ = tx_stdout.send(signal); // ignore-ok: dispatch standalone host signal
-                }
-                line.clear();
-            }
-        })
-    });
-
-    let tx_stderr = tx.clone();
-    let stderr_reader = stderr.map(|err| {
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(err);
-            let mut line = String::new();
-            while let Ok(n) = reader.read_line(&mut line).await {
-                if n == 0 {
-                    break;
-                }
-                let trimmed = line.trim();
-                warn!(target: "overlay::ltk-stderr", "{}", trimmed);
-                if let Some(signal) = parse_ltk_host_signal(trimmed) {
-                    let _ = tx_stderr.send(signal); // ignore-ok: dispatch standalone stderr signal
-                }
-                line.clear();
-            }
-        })
-    });
+    let output = |stream| HostOutput {
+        host: "ltk",
+        stream,
+        spawned,
+        classify: ltk_signal_logged,
+    };
+    let stdout_reader = child
+        .stdout
+        .take()
+        .map(|out| read_host_output(output("stdout"), out, tx.clone()));
+    let stderr_reader = child
+        .stderr
+        .take()
+        .map(|err| read_host_output(output("stderr"), err, tx));
 
     Ok(OverlayProcess::from_subprocess(
         child,

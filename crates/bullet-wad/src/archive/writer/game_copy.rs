@@ -126,6 +126,7 @@ impl WadWriter {
         revision: &str,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<WriteOutcome>, WadError> {
+        let started = std::time::Instant::now();
         let Some(game_path) = self.sources.first() else {
             return Ok(None);
         };
@@ -181,7 +182,9 @@ impl WadWriter {
             }
         }
 
+        let copy_started = std::time::Instant::now();
         let reusable = !ensure_game_copy(game_path, path, revision, cancelled)?;
+        let copy_ms = u64::try_from(copy_started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
         let mut tail = Vec::new();
         let mut placed: HashMap<DedupKey, u64> = HashMap::new();
@@ -227,6 +230,18 @@ impl WadWriter {
             .map_err(io(path))?;
         out.write_all(&toc).map_err(io(path))?;
         out.flush().map_err(io(path))?;
+        info!(
+            path = %path.display(),
+            source = %game_path.display(),
+            entries = self.entries.len(),
+            replaced = replaced.len(),
+            appended_bytes = tail.len(),
+            bytes = total,
+            copied = !reusable,
+            copy_ms,
+            elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "WAD written over game copy"
+        );
         Ok(Some(WriteOutcome::Written { bytes: total }))
     }
 }

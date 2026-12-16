@@ -357,3 +357,24 @@ fn builds_of_one_folder_run_one_at_a_time() {
     }
     assert_eq!(peak.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+#[test]
+fn a_rebuild_names_the_reason_the_previous_skin_was_not_reused() {
+    let dir = std::env::temp_dir().join(format!("bullet_stale_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: fixture may not exist yet
+    let key = serde_json::json!({ "skin": 1, "game_wad": "a" });
+    let reason = || reuse::stale_reason(&dir, &key);
+    assert_eq!(reason().as_deref(), Some("no_manifest"));
+    std::fs::create_dir_all(dir.join("META")).expect("meta");
+    std::fs::write(dir.join("META").join("manifest.json"), b"[").expect("manifest");
+    assert_eq!(reason().as_deref(), Some("manifest_corrupt"));
+    let manifest = serde_json::json!({ "skin": 1, "game_wad": "b" });
+    std::fs::write(dir.join("META").join("manifest.json"), manifest.to_string()).expect("manifest");
+    assert_eq!(reason().as_deref(), Some("no_wad_folder"));
+    std::fs::create_dir_all(dir.join("WAD")).expect("wad");
+    assert_eq!(reason().as_deref(), Some("game_wad_changed"));
+    std::fs::write(dir.join("META").join("manifest.json"), key.to_string()).expect("manifest");
+    assert_eq!(reason(), None);
+    assert_eq!(reuse::tree_size(&dir), (1, key.to_string().len() as u64));
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: fixture cleanup
+}

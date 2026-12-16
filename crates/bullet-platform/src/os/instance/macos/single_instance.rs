@@ -55,7 +55,7 @@ impl SingleInstanceGuard {
             warn!(path = %pid_path.display(), error = %e, "Could not record the instance PID file");
         }
 
-        debug!(name, pid = current_pid, "Single-instance lock acquired");
+        info!(name, pid = current_pid, "Single-instance lock acquired");
         Ok(Self { _lock: lock })
     }
 }

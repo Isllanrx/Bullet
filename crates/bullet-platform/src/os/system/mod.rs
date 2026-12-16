@@ -9,4 +9,5 @@ pub use launch::process;
 
 pub mod authenticode;
 pub mod memory;
+pub mod profile;
 pub mod watch;

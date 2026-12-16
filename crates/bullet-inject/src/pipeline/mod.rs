@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use bullet_core::state::{InjectionStatus, StateSender, set_injection_status};
 use bullet_platform::process::ProcessInstance;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::error::InjectError;
 use crate::overlay::{OverlayConfig, OverlayManager};
@@ -63,6 +63,14 @@ pub const DEFAULT_HOOK_TIMEOUT: Duration = Duration::from_secs(40);
 pub const DEFAULT_LATE_BUDGET: Duration = Duration::from_secs(60);
 
 pub const LATE_BUDGET_LIMIT: Duration = Duration::from_secs(180);
+
+type EngineFiles = (
+    crate::provider::ProviderKind,
+    Option<PathBuf>,
+    Option<PathBuf>,
+);
+
+static ACCEPTED_ENGINE: std::sync::Mutex<Option<EngineFiles>> = std::sync::Mutex::new(None);
 
 struct CancelOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
@@ -140,6 +148,7 @@ impl InjectionPipeline {
         self.publish(InjectionStatus::Pending);
 
         info!(
+            provider = ?self.config.provider_kind,
             pid = game_pid,
             mods = ?mods,
             "Starting injection pipeline"
@@ -148,7 +157,7 @@ impl InjectionPipeline {
         self.require_game_integration()?;
 
         if let Err(e) = self.validate_patcher_binaries() {
-            error!(error = %e, "Injection aborted: the native engine is missing or not signed by Bullet's publisher");
+            error!(provider = ?self.config.provider_kind, error = %e, "Injection aborted: the patcher files failed validation");
             self.publish(InjectionStatus::Failed {
                 error: format!("injector validation error: {e}"),
             });
@@ -165,7 +174,11 @@ impl InjectionPipeline {
                 })
             }
             Err(e @ (InjectError::GameAlreadyLoading { .. } | InjectError::Cancelled)) => {
-                warn!(error = %e, "Injection skipped");
+                if matches!(e, InjectError::Cancelled) {
+                    info!(error = %e, "Injection cancelled");
+                } else {
+                    warn!(error = %e, "Injection skipped");
+                }
                 self.publish(InjectionStatus::Failed {
                     error: e.to_string(),
                 });
@@ -234,23 +247,32 @@ impl InjectionPipeline {
     ) -> Result<(OverlayProcess, OverlayBuild), InjectError> {
         self.publish(InjectionStatus::Pending);
 
-        info!(mods = ?mods, "Arming the patcher before the game starts");
+        info!(provider = ?self.config.provider_kind, mods = ?mods, "Arming the patcher before the game starts");
 
         self.require_game_integration()?;
 
         if let Err(e) = self.validate_patcher_binaries() {
-            error!(error = %e, "Arming aborted: the native engine is missing or not signed by Bullet's publisher");
+            error!(provider = ?self.config.provider_kind, error = %e, "Arming aborted: the patcher files failed validation");
             self.publish(InjectionStatus::Failed {
                 error: format!("injector validation error: {e}"),
             });
             return Err(e);
         }
-        info!(
-            provider = ?self.config.provider_kind,
-            host = ?self.config.native_host_exe,
-            dll = ?self.config.native_dll_path,
-            "Native engine files accepted"
+        let accepted = (
+            self.config.provider_kind,
+            self.config.native_host_exe.clone(),
+            self.config.native_dll_path.clone(),
         );
+        if crate::log_once::changed(&ACCEPTED_ENGINE, accepted) {
+            info!(
+                provider = ?self.config.provider_kind,
+                host = ?self.config.native_host_exe,
+                dll = ?self.config.native_dll_path,
+                "Native engine files accepted"
+            );
+        } else {
+            debug!(provider = ?self.config.provider_kind, "Native engine files accepted");
+        }
 
         let build = if self.config.provider_kind == crate::provider::ProviderKind::Ltf {
             match self.prepare_ltf_summary(mods) {
@@ -264,7 +286,9 @@ impl InjectionPipeline {
                 }
             }
         } else if self.config.provider_kind == crate::provider::ProviderKind::OnDisk {
-            info!("On-disk provider patches the game WADs in place; no overlay is written");
+            info!(
+                "On-disk provider patches the game WADs in place; no overlay is written and no loading game is awaited"
+            );
             OverlayBuild {
                 wad_files: 0,
                 bytes: 0,
@@ -284,9 +308,7 @@ impl InjectionPipeline {
         };
 
         if self.config.provider_kind == crate::provider::ProviderKind::OnDisk {
-            info!(
-                "On-disk provider writes the game WADs directly; applying now without waiting for a loading game"
-            );
+            debug!("On-disk provider skips the loading-game wait");
         } else if bullet_platform::preferences::HOOK_LOADING_GAME.is_enabled() {
             if let Some((pid, age)) = game_already_loading_excluding(exclude_games) {
                 warn!(
@@ -310,17 +332,30 @@ impl InjectionPipeline {
             }
         };
 
+        let arm_started = std::time::Instant::now();
         match overlay
             .wait_for(PatcherSignal::Armed, DEFAULT_ARM_TIMEOUT)
             .await
         {
             Ok(_) => {
-                info!(
-                    wad_files = build.wad_files,
-                    overlay_bytes = build.bytes,
-                    build_ms = build.elapsed.as_millis(),
-                    "Patcher armed and watching for the game"
-                );
+                let arm_wait_ms =
+                    u64::try_from(arm_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                if self.config.provider_kind == crate::provider::ProviderKind::OnDisk {
+                    info!(
+                        provider = ?self.config.provider_kind,
+                        arm_wait_ms,
+                        "Patcher armed and watching for the game"
+                    );
+                } else {
+                    info!(
+                        provider = ?self.config.provider_kind,
+                        arm_wait_ms,
+                        wad_files = build.wad_files,
+                        overlay_bytes = build.bytes,
+                        build_ms = build.elapsed.as_millis(),
+                        "Patcher armed and watching for the game"
+                    );
+                }
                 Ok((overlay, build))
             }
             Err(e) => {
@@ -339,52 +374,6 @@ impl InjectionPipeline {
                     },
                 });
                 Err(e)
-            }
-        }
-    }
-
-    pub async fn confirm_hook(
-        &self,
-        overlay: &mut OverlayProcess,
-        budget: Duration,
-    ) -> InjectionStatus {
-        let waited = std::time::Instant::now();
-
-        if budget.is_zero() {
-            warn!("Late-path budget already spent; not waiting for the hook");
-            return InjectionStatus::Unconfirmed;
-        }
-
-        let result = overlay.wait_for(PatcherSignal::Hooked, budget).await;
-
-        match result {
-            Ok(()) => {
-                info!(
-                    elapsed_ms = waited.elapsed().as_millis(),
-                    "Hook confirmed by the patcher before resuming the game"
-                );
-                InjectionStatus::Confirmed
-            }
-            Err(InjectError::HookFailed) => InjectionStatus::Failed {
-                error: InjectError::HookFailed.to_string(),
-            },
-            Err(e) => {
-                if let Some(code) = overlay.exited_within(Duration::from_millis(500)).await {
-                    warn!(
-                        exit_code = code,
-                        exit_code_hex = %exit_code_hex(code),
-                        closed_by_another_program = closed_by_another_program(code),
-                        "The patcher exited before confirming the hook; the overlay is not active"
-                    );
-                    return InjectionStatus::PatcherExited { code };
-                }
-
-                warn!(
-                    error = %e,
-                    elapsed_ms = waited.elapsed().as_millis(),
-                    "Hook not confirmed; resuming the game and reporting Unconfirmed"
-                );
-                InjectionStatus::Unconfirmed
             }
         }
     }

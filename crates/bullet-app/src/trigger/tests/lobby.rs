@@ -209,7 +209,16 @@ fn the_reconnect_screen_keeps_nothing_armed_without_a_running_patcher() {
         WantedSkin::Nothing,
         wanted_skin(&state),
     ] {
-        let (armed, running) = resume_for_reconnect(None, wanted);
+        let (armed, running) = resume_for_reconnect(None, wanted, 0);
         assert!(armed.is_none() && running.is_none());
     }
+}
+
+#[test]
+fn a_repeated_log_key_is_reported_only_when_it_changes() {
+    let slot = std::sync::Mutex::new(None);
+    assert!(changed_since_last(&slot, "LtkStandalone|D:/Game".into()));
+    assert!(!changed_since_last(&slot, "LtkStandalone|D:/Game".into()));
+    assert!(changed_since_last(&slot, "OnDisk|D:/Game".into()));
+    assert!(changed_since_last(&slot, "LtkStandalone|D:/Game".into()));
 }

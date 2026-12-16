@@ -90,6 +90,7 @@ fn test_rejects_decompression_size_mismatch() {
             path_hash,
             declared,
             actual,
+            ..
         } => {
             assert_eq!(path_hash, 0x9999);
             assert_eq!(declared, 100);

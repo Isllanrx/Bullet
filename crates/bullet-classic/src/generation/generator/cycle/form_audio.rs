@@ -5,6 +5,7 @@ pub(crate) struct FormAudio {
     pub(crate) bank_path: String,
     pub(crate) bank: Vec<u8>,
     pub(crate) skin0: Vec<u8>,
+    pub(crate) events: usize,
 }
 
 impl StandardChampion {
@@ -20,9 +21,7 @@ impl StandardChampion {
                 return None;
             }
         };
-        if paths.is_empty() {
-            debug!(alias = %self.alias, "No sound bank to add form sounds to");
-        }
+        let banks = paths.len();
         for path in paths {
             let added = self
                 .wad
@@ -40,6 +39,7 @@ impl StandardChampion {
                 }
             }
         }
+        debug!(alias = %self.alias, banks, "No sound bank takes per-form switches; every form keeps the first form's sounds");
         None
     }
 
@@ -65,6 +65,7 @@ impl StandardChampion {
                     bank_path,
                     bank: sounds.bank,
                     skin0,
+                    events: sounds.events.len(),
                 })
             }
             Err(e) => {

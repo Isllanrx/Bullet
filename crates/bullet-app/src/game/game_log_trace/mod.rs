@@ -7,6 +7,8 @@ const KEYWORDS: [&str; 12] = [
     "particle", "vfx", "emote",
 ];
 
+const PRIVATE: [&str; 4] = ["rost|", "puuid", "match id", "#"];
+
 const MAX_DISTINCT: usize = 300;
 
 #[must_use]
@@ -15,7 +17,8 @@ pub fn animation_lines(content: &str) -> BTreeMap<String, (String, usize)> {
     for line in content.lines() {
         let (time, message) = line.split_once('|').unwrap_or(("", line));
         let lower = message.to_ascii_lowercase();
-        if !KEYWORDS.iter().any(|k| lower.contains(k)) {
+        if !KEYWORDS.iter().any(|k| lower.contains(k)) || PRIVATE.iter().any(|p| lower.contains(p))
+        {
             continue;
         }
         let message = message.trim().to_owned();

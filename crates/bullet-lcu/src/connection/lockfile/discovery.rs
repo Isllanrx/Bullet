@@ -1,11 +1,13 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use bullet_platform::process::{ProcessEntry, ProcessFinder};
-use tracing::{debug, warn};
+use tracing::{debug, info};
 
-use super::{Lockfile, clear_report, warn_once};
+use super::Lockfile;
+use super::report::{self, Scan, warn_once};
 use crate::error::LcuError;
 
 static SEEN_LOCKFILE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -19,11 +21,21 @@ pub fn seen_lockfile_dir() -> Option<PathBuf> {
 }
 
 pub fn remember_lockfile_dir(lockfile_path: &Path) {
-    if let Some(parent) = lockfile_path.parent()
-        && let Ok(mut guard) = SEEN_LOCKFILE_DIR.lock()
-    {
-        *guard = Some(parent.to_path_buf());
+    let Some(parent) = lockfile_path.parent() else {
+        return;
+    };
+    let mut guard = SEEN_LOCKFILE_DIR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if guard.as_deref() == Some(parent) {
+        return;
     }
+    info!(
+        old = %guard.as_deref().map_or_else(|| "none".into(), |p| p.display().to_string()),
+        new = %parent.display(),
+        "Lockfile folder changed"
+    );
+    *guard = Some(parent.to_path_buf());
 }
 
 fn is_client_exe_name(name: &str) -> bool {
@@ -38,26 +50,62 @@ fn is_ux_exe_name(name: &str) -> bool {
         .any(|exe| name.eq_ignore_ascii_case(exe) && exe.to_ascii_lowercase().contains("ux"))
 }
 
-pub(crate) fn is_lockfile_candidate(path: &Path, snapshot: Option<&[ProcessEntry]>) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Candidate {
+    Absent,
+    Unreadable,
+    NotClient,
+    Accepted,
+}
+
+fn classify_candidate(path: &Path, snapshot: Option<&[ProcessEntry]>) -> Candidate {
     if !path.is_file() {
-        return false;
+        return Candidate::Absent;
     }
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return false;
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) => {
+            debug!(path = %path.display(), error = %e, "Lockfile candidate could not be read");
+            return Candidate::Unreadable;
+        }
     };
     let Ok(data) = Lockfile::parse(&content) else {
-        return true;
+        return Candidate::Accepted;
     };
     if data.pid == 0 {
-        return false;
+        return Candidate::NotClient;
     }
     let Some(processes) = snapshot else {
-        return true;
+        return Candidate::Accepted;
     };
-    if let Some(proc_entry) = processes.iter().find(|p| p.pid == data.pid) {
-        return is_client_exe_name(&proc_entry.name);
+    if processes
+        .iter()
+        .find(|p| p.pid == data.pid)
+        .is_some_and(|p| is_client_exe_name(&p.name))
+    {
+        Candidate::Accepted
+    } else {
+        Candidate::NotClient
     }
-    false
+}
+
+#[cfg(test)]
+pub(crate) fn is_lockfile_candidate(path: &Path, snapshot: Option<&[ProcessEntry]>) -> bool {
+    classify_candidate(path, snapshot) == Candidate::Accepted
+}
+
+fn process_snapshot() -> Option<Vec<ProcessEntry>> {
+    match ProcessFinder::running_processes() {
+        Ok(processes) => Some(processes),
+        Err(e) => {
+            warn_once!(
+                "process-snapshot",
+                error = %e,
+                "Process list unavailable; lockfile candidates are not checked against running clients"
+            );
+            None
+        }
+    }
 }
 
 fn candidate_lockfiles_in_dir(dir: &Path) -> [PathBuf; 3] {
@@ -68,11 +116,21 @@ fn candidate_lockfiles_in_dir(dir: &Path) -> [PathBuf; 3] {
     ]
 }
 
-fn find_in_dir(dir: &Path, snapshot: Option<&[ProcessEntry]>, source: &str) -> Option<PathBuf> {
+fn find_in_dir(
+    dir: &Path,
+    snapshot: Option<&[ProcessEntry]>,
+    source: &str,
+    scan: &mut Scan,
+) -> Option<PathBuf> {
     for candidate in candidate_lockfiles_in_dir(dir) {
-        if is_lockfile_candidate(&candidate, snapshot) {
-            debug!(path = %candidate.display(), source, "Lockfile located");
-            return Some(candidate);
+        match classify_candidate(&candidate, snapshot) {
+            Candidate::Accepted => {
+                report::located(&candidate, source);
+                return Some(candidate);
+            }
+            Candidate::Unreadable => scan.rejected_unreadable += 1,
+            Candidate::NotClient => scan.rejected_not_client += 1,
+            Candidate::Absent => {}
         }
     }
     None
@@ -82,9 +140,17 @@ pub fn find_lockfile_path_with(
     explicit_path: Option<&Path>,
     seen_dir: Option<&Path>,
 ) -> Option<PathBuf> {
+    find_scanned(explicit_path, seen_dir, &mut Scan::default())
+}
+
+fn find_scanned(
+    explicit_path: Option<&Path>,
+    seen_dir: Option<&Path>,
+    scan: &mut Scan,
+) -> Option<PathBuf> {
     if let Some(p) = explicit_path {
         if p.is_file() {
-            debug!(path = %p.display(), source = "explicit", "Lockfile located");
+            report::located(p, "explicit");
             return Some(p.to_path_buf());
         }
         warn_once!(
@@ -94,41 +160,53 @@ pub fn find_lockfile_path_with(
         );
     }
 
-    if let Ok(env_val) = std::env::var("LCU_LOCKFILE") {
-        let env_path = PathBuf::from(env_val);
-        if env_path.is_file() {
-            debug!(path = %env_path.display(), source = "LCU_LOCKFILE", "Lockfile located");
-            return Some(env_path);
+    match std::env::var("LCU_LOCKFILE") {
+        Ok(env_val) => {
+            let env_path = PathBuf::from(env_val);
+            if env_path.is_file() {
+                report::located(&env_path, "LCU_LOCKFILE");
+                return Some(env_path);
+            }
+            warn_once!(
+                &format!("env:{}", env_path.display()),
+                path = %env_path.display(),
+                "LCU_LOCKFILE is set but points nowhere"
+            );
         }
-        warn_once!(
-            &format!("env:{}", env_path.display()),
-            path = %env_path.display(),
-            "LCU_LOCKFILE is set but points nowhere"
-        );
+        Err(std::env::VarError::NotUnicode(_)) => {
+            warn_once!(
+                "env:not-unicode",
+                "LCU_LOCKFILE is set but is not valid Unicode; ignored"
+            );
+        }
+        Err(std::env::VarError::NotPresent) => {}
     }
 
-    let snapshot = ProcessFinder::running_processes().ok();
+    let snapshot = process_snapshot();
     let snap_ref = snapshot.as_deref();
 
-    if let Some(dir) = seen_dir
-        && let Some(found) = find_in_dir(dir, snap_ref, "seen-dir")
-    {
-        return Some(found);
+    if let Some(dir) = seen_dir {
+        scan.seen_dir_checked = true;
+        if let Some(found) = find_in_dir(dir, snap_ref, "seen-dir", scan) {
+            return Some(found);
+        }
     }
 
     for install in bullet_platform::paths::riot_league_installs() {
-        if let Some(found) = find_in_dir(&install, snap_ref, "riot-client-installs") {
+        scan.installs_checked += 1;
+        if let Some(found) = find_in_dir(&install, snap_ref, "riot-client-installs", scan) {
             return Some(found);
         }
     }
 
     if let Some(processes) = snap_ref {
         for proc_entry in processes.iter().filter(|p| is_client_exe_name(&p.name)) {
+            scan.procs_scanned += 1;
             match ProcessFinder::get_process_path(proc_entry.pid) {
                 Ok(Some(exe_path)) => {
                     for ancestor in exe_path.ancestors().skip(1).take(7) {
                         if let Some(found) =
-                            find_in_dir(ancestor, snap_ref, proc_entry.name.as_str())
+                            find_in_dir(ancestor, snap_ref, proc_entry.name.as_str(), scan)
                         {
                             return Some(found);
                         }
@@ -153,7 +231,6 @@ pub fn find_lockfile_path_with(
         }
     }
 
-    debug!("No lockfile found by any resolution step");
     None
 }
 
@@ -201,15 +278,18 @@ pub(crate) fn discover_with_seen(
     explicit_path: Option<&Path>,
     seen_dir: Option<&Path>,
 ) -> Result<Lockfile, LcuError> {
+    let started = Instant::now();
+    let mut scan = Scan::default();
     let mut saw_lockfile = false;
-    if let Some(path) = find_lockfile_path_with(explicit_path, seen_dir) {
+    if let Some(path) = find_scanned(explicit_path, seen_dir, &mut scan) {
         saw_lockfile = true;
         remember_lockfile_dir(&path);
         if let Ok(lockfile) = Lockfile::from_file(&path) {
             if lockfile.is_client_alive() {
-                clear_report();
+                report::found();
                 return Ok(lockfile);
             }
+            scan.stale += 1;
             warn_once!(
                 &format!("stale:{}:{}", path.display(), lockfile.pid),
                 path = %path.display(),
@@ -217,51 +297,55 @@ pub(crate) fn discover_with_seen(
                 port = lockfile.port,
                 "Stale lockfile: the client process is gone. Not connecting"
             );
+        } else {
+            scan.rejected_unreadable += 1;
         }
     }
 
-    let snapshot = ProcessFinder::running_processes().ok();
-    if let Some(processes) = snapshot {
-        let mut ux_seen = 0usize;
-        let mut unreadable = 0usize;
-        let mut without_credentials = 0usize;
+    if let Some(processes) = process_snapshot() {
         for proc_entry in processes.iter().filter(|p| is_ux_exe_name(&p.name)) {
-            ux_seen += 1;
+            scan.ux_seen += 1;
             let Some(cmd) = bullet_platform::process::query_process_cmdline(proc_entry.pid) else {
-                unreadable += 1;
+                scan.ux_unreadable += 1;
                 continue;
             };
             let Some(found) = Lockfile::parse_ux_cmdline(&cmd, proc_entry.pid) else {
-                without_credentials += 1;
+                scan.ux_without_credentials += 1;
                 continue;
             };
-            debug!(
-                pid = found.pid,
-                port = found.port,
-                token_len = found.auth_token.len(),
-                "LCU credentials recovered from LeagueClientUx command line"
-            );
-            clear_report();
-            return Ok(found);
-        }
-        if ux_seen > 0 {
-            if saw_lockfile {
-                warn_once!(
-                    &format!("cmdline:{ux_seen}:{unreadable}:{without_credentials}"),
-                    ux_seen,
-                    unreadable,
-                    without_credentials,
-                    "LeagueClientUx is running but its command line gave no LCU credentials"
+            if report::client_changed(found.pid, found.port) {
+                info!(
+                    pid = found.pid,
+                    port = found.port,
+                    token_len = found.auth_token.len(),
+                    "LCU credentials recovered from LeagueClientUx command line"
                 );
             } else {
                 debug!(
-                    ux_seen,
-                    unreadable,
-                    without_credentials,
-                    "LeagueClientUx is running without LCU credentials yet"
+                    pid = found.pid,
+                    port = found.port,
+                    "LCU credentials recovered from LeagueClientUx command line"
                 );
             }
+            report::found();
+            return Ok(found);
+        }
+        if scan.ux_seen > 0 && saw_lockfile {
+            warn_once!(
+                &format!(
+                    "cmdline:{}:{}:{}",
+                    scan.ux_seen, scan.ux_unreadable, scan.ux_without_credentials
+                ),
+                ux_seen = scan.ux_seen,
+                unreadable = scan.ux_unreadable,
+                without_credentials = scan.ux_without_credentials,
+                "LeagueClientUx is running but its command line gave no LCU credentials"
+            );
         }
     }
+    report::missing(
+        &scan,
+        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    );
     Err(LcuError::LockfileNotFound)
 }

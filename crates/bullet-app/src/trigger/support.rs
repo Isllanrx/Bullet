@@ -28,7 +28,7 @@ pub(super) async fn match_ended(state_rx: &mut StateReceiver) {
 
 pub(super) fn note_wanted(last: &mut Option<WantedSkin>, wanted: WantedSkin, phase: GamePhase) {
     if *last != Some(wanted) {
-        debug!(phase = ?phase, wanted = ?wanted, "The skin to arm for changed");
+        info!(phase = ?phase, wanted = ?wanted, "The skin to arm for changed");
         *last = Some(wanted);
     }
 }
@@ -193,7 +193,11 @@ impl InjectionTrigger {
                 info!(from = %dir.display(), discovered = %discovered.display(), "The game folder did not exist; using the discovered path");
                 return discovered;
             }
-            warn!(game = %dir.display(), "The game folder is not known or does not exist; the overlay build may fail");
+            if changed_since_last(&LAST_MISSING_GAME_DIR, dir.display().to_string()) {
+                warn!(game = %dir.display(), "The game folder is not known or does not exist; the overlay build may fail");
+            } else {
+                debug!(game = %dir.display(), "The game folder is still not known");
+            }
         }
         dir
     }
@@ -259,14 +263,22 @@ impl InjectionTrigger {
                 _ => (ProviderKind::Ltf, None, None, None),
             };
 
-        info!(
-            tools_dir = %self.paths.tools_dir.display(),
-            provider = ?provider_kind,
-            diagnostics = %diagnostics,
-            game_dir = %resolved_game_dir.display(),
-            league_root = %league_root.display(),
-            "Pipeline provider resolved"
+        let provider_key = format!(
+            "{provider_kind:?}|{diagnostics}|{}",
+            resolved_game_dir.display()
         );
+        if changed_since_last(&LAST_PROVIDER, provider_key) {
+            info!(
+                tools_dir = %self.paths.tools_dir.display(),
+                provider = ?provider_kind,
+                diagnostics = %diagnostics,
+                game_dir = %resolved_game_dir.display(),
+                league_root = %league_root.display(),
+                "Pipeline provider resolved"
+            );
+        } else {
+            debug!(provider = ?provider_kind, "Pipeline provider unchanged");
+        }
 
         let active_map = self.state_rx.borrow().queue.as_ref().map(|q| q.map_id);
         bullet_inject::wadalign::set_active_map_id(active_map);
@@ -319,19 +331,22 @@ impl InjectionTrigger {
 
     pub(super) fn spawn_map_prewarm(
         &self,
-        selection: bullet_core::mods::ModSelection,
+        selection: &bullet_core::mods::ModSelection,
         fp: u64,
-        slot: MapPrewarmSlot,
+        slot: &MapPrewarmSlot,
+        helpers: &mut bullet_core::supervisor::Supervisor,
     ) {
         if !slot.try_claim(fp) {
             return;
         }
+        let selection = selection.clone();
+        let slot = slot.clone();
         let dirs = self.ltf_tools_dirs();
         let roots = self.paths.mod_roots.clone();
         let mods_dir = self.paths.mods_dir.clone();
         let prewarm_dir = mods_dir.clone();
         let game_dir = self.effective_game_dir(None);
-        tokio::spawn(async move {
+        helpers.spawn_oneshot("map-prewarm", move |_| async move {
             let staged = tokio::task::spawn_blocking(move || {
                 let catalog = bullet_core::mods::scan_catalog(&roots, None, &|_| true);
                 let map_others: Vec<String> = selection
@@ -360,7 +375,11 @@ impl InjectionTrigger {
                 prepare::mods::drop_incompatible_mods(staged, &mods_dir, &game_dir)
             })
             .await
-            .unwrap_or_default();
+            .unwrap_or_else(|e| {
+                warn!(error = %e, "Map mod pre-staging task failed");
+                slot.release_on_failure(fp);
+                Vec::new()
+            });
             if staged.is_empty() {
                 return;
             }

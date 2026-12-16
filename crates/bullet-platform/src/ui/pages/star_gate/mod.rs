@@ -28,6 +28,7 @@ pub struct GateView {
 
 pub struct StarGateDialog {
     window: slint::Weak<StarGateWindow>,
+    update_failed: std::sync::atomic::AtomicBool,
 }
 
 impl StarGateDialog {
@@ -43,12 +44,22 @@ impl StarGateDialog {
             .recv()
             .map_err(|_| PlatformError::Window("the star gate window was never created".into()))?
             .map_err(|e| PlatformError::Window(format!("the star gate window failed: {e}")))?;
-        Ok(Self { window })
+        Ok(Self {
+            window,
+            update_failed: std::sync::atomic::AtomicBool::new(false),
+        })
     }
 
     pub fn show(&self, view: GateView) {
         if let Err(e) = self.window.upgrade_in_event_loop(move |w| apply(&w, &view)) {
-            warn!(error = %e, "The star gate window could not be updated");
+            if self
+                .update_failed
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                debug!(error = %e, "The star gate window could not be updated");
+            } else {
+                warn!(error = %e, "The star gate window could not be updated; repeats log at debug");
+            }
         }
     }
 

@@ -11,6 +11,8 @@ fn facts() -> Facts {
         injection: true,
         random_skin: true,
         light_loading: true,
+        full_loading: false,
+        full_loading_ssd: false,
         in_client_ui: false,
         autostart: false,
         reduce_motion: false,
@@ -352,4 +354,45 @@ fn test_elevated_league_client_marks_privileges_check_failed() {
         assert!(!row.ok);
         assert_eq!(row.detail, text.detail_league_elevated);
     }
+}
+
+#[test]
+fn test_diagnostics_carry_the_newest_install_logs_redacted_and_capped() {
+    let root = std::env::temp_dir().join(format!("bullet_diag_install_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root); // ignore-ok: fixture may not exist yet
+    let dir = root.join("logs");
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("bullet.log.2026-12-15"), b"today").expect("log");
+    let setup = r"Bullet: setup 1.23.0 starting; log C:\Users\Ana Silva\AppData\Local\Bullet";
+    std::fs::write(dir.join("setup-1.23.0.log"), setup).expect("setup log");
+    std::fs::write(dir.join("install-20261215-101010.log"), b"Install started")
+        .expect("install log");
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for n in 0..8 {
+        let mut old = std::fs::File::create(dir.join(format!("setup-v1.{n}.log"))).expect("old");
+        std::io::Write::write_all(&mut old, b"old").expect("old");
+        old.set_modified(past).expect("mtime");
+    }
+    let zip_path = export_diagnostics(&dir, std::time::SystemTime::now(), &[]).expect("export");
+    let mut archive =
+        zip::ZipArchive::new(std::fs::File::open(&zip_path).expect("zip")).expect("archive");
+    let install: Vec<String> = archive
+        .file_names()
+        .filter_map(|name| name.ok().filter(|n| n.starts_with("install/")))
+        .map(std::borrow::Cow::into_owned)
+        .collect();
+    assert_eq!(install.len(), 6, "{install:?}");
+    assert!(install.contains(&"install/setup-1.23.0.log".to_owned()));
+    assert!(install.contains(&"install/install-20261215-101010.log".to_owned()));
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("install/setup-1.23.0.log").expect("setup"),
+        &mut text,
+    )
+    .expect("text");
+    assert!(
+        text.contains("Bullet: setup 1.23.0 starting") && !text.contains("Ana Silva"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&root); // ignore-ok: fixture cleanup
 }

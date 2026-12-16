@@ -37,19 +37,29 @@ impl ClientGameData {
             .collect();
         paths.sort();
         let mut archives = Vec::with_capacity(paths.len());
+        let mut first_error = None;
         for path in &paths {
             match WadFile::open_toc_only(path) {
                 Ok(wad) => archives.push(wad),
                 Err(e) => {
-                    warn!(archive = %path.display(), error = %e, "Client game data archive unreadable; skipped")
+                    first_error.get_or_insert_with(|| format!("{}: {e}", path.display()));
                 }
             }
+        }
+        if let Some(error) = first_error {
+            warn!(
+                plugin = %plugin.display(),
+                skipped = paths.len() - archives.len(),
+                error = %error,
+                "Client game data archives unreadable; skipped"
+            );
         }
         if archives.is_empty() {
             return Err(ClassicError::ChampionNotFound {
                 alias: format!("no client game data archive in {}", plugin.display()),
             });
         }
+        debug!(plugin = %plugin.display(), archives = archives.len(), "Client game data archives opened");
         Ok(Self { archives })
     }
 
@@ -97,11 +107,18 @@ impl ClientGameData {
         })?;
         let entries: Vec<SummaryEntry> =
             serde_json::from_slice(&bytes).map_err(|e| ClassicError::Bin(e.to_string()))?;
-        Ok(entries
+        let listed = entries.len();
+        let aliases: BTreeMap<u32, String> = entries
             .into_iter()
             .filter_map(|entry| Some((u32::try_from(entry.id).ok()?, entry.alias)))
             .filter(|(id, alias)| *id > 0 && !alias.is_empty())
-            .collect())
+            .collect();
+        debug!(
+            champions = aliases.len(),
+            dropped = listed - aliases.len(),
+            "Champion summary read from the client's game data"
+        );
+        Ok(aliases)
     }
 }
 

@@ -116,6 +116,7 @@ impl InjectionPipeline {
             bullet_platform::paths::normalize_game_dir(&self.config.overlay_config.game_dir)
                 .unwrap_or_else(|| self.config.overlay_config.game_dir.clone());
 
+        let check_started = std::time::Instant::now();
         if let Some((wad_files, bytes)) = crate::overlay_cache::OverlayCache::is_fresh(
             &effective_game_dir,
             &self.config.overlay_config.mods_dir,
@@ -126,6 +127,7 @@ impl InjectionPipeline {
                 mods = ?mods,
                 wad_files,
                 overlay_bytes = bytes,
+                check_ms = u64::try_from(check_started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 "Overlay cache hit: fingerprint and base game WADs unchanged; skipping build"
             );
             return Ok(OverlayBuild {
@@ -187,6 +189,7 @@ impl InjectionPipeline {
             .unwrap_or_else(|| config.game_dir.clone());
         let (mods_dir, overlay_dir) = (config.mods_dir.clone(), config.overlay_dir.clone());
         let mods = mods.to_vec();
+        let mod_count = mods.len();
 
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let _cancel_on_drop = CancelOnDrop(cancel.clone());
@@ -217,6 +220,7 @@ impl InjectionPipeline {
             ));
         }
         info!(
+            mods = mod_count,
             wad_files,
             rewritten = native.written,
             overlay_bytes = bytes,

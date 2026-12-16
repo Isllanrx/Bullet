@@ -1,10 +1,11 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bullet_core::phase::GamePhase;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
-use tracing::{debug, warn};
+use tracing::{debug, trace, warn};
 
 use crate::champ_select::ChampSelectSession;
+use crate::connection::request_log::{self, elapsed_ms, failure_kind, warn_first};
 use crate::error::LcuError;
 use crate::live_selection::{CurrentSummoner, GameflowSession};
 use crate::lockfile::Lockfile;
@@ -31,9 +32,18 @@ impl LcuClient {
     }
 
     pub async fn discover() -> Result<Self, LcuError> {
-        let lockfile = tokio::task::spawn_blocking(|| Lockfile::discover(None))
-            .await
-            .map_err(|e| LcuError::Io(std::io::Error::other(e)))??;
+        let started = Instant::now();
+        let lockfile = match tokio::task::spawn_blocking(|| Lockfile::discover(None)).await {
+            Ok(found) => found?,
+            Err(e) => {
+                warn!(
+                    elapsed_ms = elapsed_ms(started),
+                    error = %e,
+                    "Lockfile discovery task failed to join"
+                );
+                return Err(LcuError::Io(std::io::Error::other(e)));
+            }
+        };
         Self::new(&lockfile, DEFAULT_LCU_TIMEOUT)
     }
 
@@ -49,7 +59,7 @@ impl LcuClient {
             .timeout(timeout)
             .build()?;
 
-        debug!(
+        trace!(
             base_url = %lockfile.base_url(),
             timeout_ms = timeout.as_millis(),
             "LCU REST client built"
@@ -61,45 +71,27 @@ impl LcuClient {
         })
     }
 
-    pub(crate) async fn fetch(
-        &self,
-        path: &str,
-    ) -> Result<(reqwest::Response, std::time::Instant), LcuError> {
+    pub(crate) async fn fetch(&self, path: &str) -> Result<(reqwest::Response, Instant), LcuError> {
         let url = format!("{}{path}", self.base_url);
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         match self.client.get(&url).send().await {
             Ok(resp) => Ok((resp, started)),
             Err(e) => {
-                warn!(
-                    path = path,
-                    elapsed_ms = started.elapsed().as_millis(),
-                    timeout = e.is_timeout(),
+                let kind = failure_kind(&e);
+                warn_first!(
+                    path,
+                    kind,
+                    method = "GET",
+                    path,
+                    kind,
+                    is_connect = e.is_connect(),
+                    is_timeout = e.is_timeout(),
+                    elapsed_ms = elapsed_ms(started),
                     error = %e,
                     "LCU request failed before a response arrived"
                 );
                 Err(e.into())
             }
-        }
-    }
-
-    pub(crate) fn log_refusal(
-        path: &str,
-        status: reqwest::StatusCode,
-        started: std::time::Instant,
-    ) {
-        if status == reqwest::StatusCode::NOT_FOUND {
-            debug!(
-                path = path,
-                elapsed_ms = started.elapsed().as_millis(),
-                "LCU resource not found"
-            );
-        } else {
-            warn!(
-                path = path,
-                status = status.as_u16(),
-                elapsed_ms = started.elapsed().as_millis(),
-                "LCU answered with a non-success status"
-            );
         }
     }
 
@@ -110,11 +102,25 @@ impl LcuClient {
         let (resp, started) = self.fetch(path).await?;
         let status = resp.status();
         if status == reqwest::StatusCode::NOT_FOUND {
-            Self::log_refusal(path, status, started);
+            debug!(
+                path,
+                elapsed_ms = elapsed_ms(started),
+                "LCU resource not found"
+            );
             return Ok(None);
         }
         if !status.is_success() {
-            Self::log_refusal(path, status, started);
+            let body = request_log::error_body(resp).await;
+            warn_first!(
+                path,
+                status.as_str(),
+                method = "GET",
+                path,
+                status = status.as_u16(),
+                elapsed_ms = elapsed_ms(started),
+                lcu_error = %body,
+                "LCU answered with a non-success status"
+            );
             return Err(LcuError::Parse(format!(
                 "{path} unavailable (HTTP {})",
                 status.as_u16()
@@ -123,20 +129,15 @@ impl LcuClient {
 
         match resp.json::<T>().await {
             Ok(value) => {
-                debug!(
-                    path = path,
-                    status = status.as_u16(),
-                    elapsed_ms = started.elapsed().as_millis(),
-                    "LCU request succeeded"
-                );
+                request_log::answered("GET", path, status.as_u16(), started);
                 Ok(Some(value))
             }
 
             Err(e) => {
                 warn!(
-                    path = path,
+                    path,
                     status = status.as_u16(),
-                    elapsed_ms = started.elapsed().as_millis(),
+                    elapsed_ms = elapsed_ms(started),
                     error = %e,
                     "LCU response could not be deserialized"
                 );
@@ -192,13 +193,36 @@ impl LcuClient {
     pub async fn accept_ready_check(&self) -> Result<bool, LcuError> {
         let path = "/lol-matchmaking/v1/ready-check/accept";
         let url = format!("{}{path}", self.base_url);
-        let resp = self.client.post(&url).send().await?;
+        let started = Instant::now();
+        let resp = match self.client.post(&url).send().await {
+            Ok(resp) => resp,
+            Err(e) => {
+                warn_first!(
+                    path,
+                    failure_kind(&e),
+                    method = "POST",
+                    path,
+                    elapsed_ms = elapsed_ms(started),
+                    error = %e,
+                    "LCU ready-check accept failed before a response arrived"
+                );
+                return Err(e.into());
+            }
+        };
         let status = resp.status();
-        debug!(
-            path,
-            status = status.as_u16(),
-            "LCU ready-check accept answered"
-        );
+        if status.is_success() {
+            request_log::answered("POST", path, status.as_u16(), started);
+        } else {
+            warn_first!(
+                path,
+                status.as_str(),
+                method = "POST",
+                path,
+                status = status.as_u16(),
+                elapsed_ms = elapsed_ms(started),
+                "LCU refused the ready-check accept"
+            );
+        }
         Ok(status.is_success())
     }
 
@@ -208,7 +232,7 @@ impl LcuClient {
         skin_id: u32,
     ) -> Result<reqwest::StatusCode, LcuError> {
         let url = format!("{}{path}", self.base_url);
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let payload = serde_json::json!({ "selectedSkinId": skin_id });
 
         let resp = match self.client.patch(&url).json(&payload).send().await {
@@ -217,7 +241,7 @@ impl LcuClient {
                 warn!(
                     path,
                     skin_id,
-                    elapsed_ms = started.elapsed().as_millis(),
+                    elapsed_ms = elapsed_ms(started),
                     error = %e,
                     "LCU skin PATCH failed before a response arrived"
                 );
@@ -226,11 +250,12 @@ impl LcuClient {
         };
 
         let status = resp.status();
+        request_log::answered("PATCH", path, status.as_u16(), started);
         debug!(
             path,
             skin_id,
             status = status.as_u16(),
-            elapsed_ms = started.elapsed().as_millis(),
+            elapsed_ms = elapsed_ms(started),
             "LCU skin PATCH answered"
         );
         Ok(status)
@@ -275,6 +300,7 @@ impl LcuClient {
             item_id: Option<i64>,
         }
 
+        let started = Instant::now();
         let items: Vec<InventoryItem> = self
             .get_json("/lol-inventory/v2/inventory/CHAMPION_SKIN")
             .await?;
@@ -290,11 +316,12 @@ impl LcuClient {
                 total,
                 "The client inventory listed skins but none had a usable id; the skin schema may have changed"
             );
-        } else if owned.len() != total {
+        } else {
             debug!(
                 total,
                 usable = owned.len(),
-                "Some inventory items had no usable skin id"
+                elapsed_ms = elapsed_ms(started),
+                "Owned skins read from the client inventory"
             );
         }
         Ok(owned)

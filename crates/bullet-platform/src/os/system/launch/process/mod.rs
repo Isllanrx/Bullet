@@ -1,11 +1,13 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_NO_MORE_FILES, FILETIME};
+use windows::Win32::Foundation::{CloseHandle, ERROR_NO_MORE_FILES, FILETIME, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-    TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    CREATE_TOOLHELP_SNAPSHOT_FLAGS, CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW,
+    Process32NextW, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First,
+    Thread32Next,
 };
 use windows::Win32::System::Threading::{
     GetCurrentThread, GetProcessTimes, OpenProcess, PROCESS_NAME_FORMAT,
@@ -18,7 +20,7 @@ pub use super::desktop::{
     is_default_desktop, process_desktop, query_process_cmdline, terminate_process,
 };
 
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::error::PlatformError;
 
@@ -46,6 +48,35 @@ impl Drop for BackgroundThread {
 }
 pub(crate) fn is_end_of_list(error: &windows::core::Error) -> bool {
     error.code() == HRESULT::from_win32(ERROR_NO_MORE_FILES.0)
+}
+
+fn snapshot(flags: CREATE_TOOLHELP_SNAPSHOT_FLAGS) -> Result<HANDLE, PlatformError> {
+    unsafe { CreateToolhelp32Snapshot(flags, 0) }.map_err(|e| {
+        debug!(flags = flags.0, error = %e, "Toolhelp snapshot failed");
+        PlatformError::from(e)
+    })
+}
+
+static DENIED_PIDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn first_denial(pid: u32) -> bool {
+    let mut seen = DENIED_PIDS.lock().unwrap_or_else(PoisonError::into_inner);
+    if seen.contains(&pid) {
+        return false;
+    }
+    if seen.len() >= 64 {
+        seen.clear();
+    }
+    seen.push(pid);
+    true
+}
+
+fn report_image_path_denied(pid: u32, error: &windows::core::Error) {
+    if first_denial(pid) {
+        warn!(pid, error = %error, "Process image path denied; repeats for this process log at debug");
+    } else {
+        debug!(pid, error = %error, "Process image path denied");
+    }
 }
 
 const FILETIME_TICKS_PER_SEC: u64 = 10_000_000;
@@ -96,7 +127,7 @@ impl ProcessFinder {
     }
 
     pub fn running_processes() -> Result<Vec<ProcessEntry>, PlatformError> {
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }?;
+        let snapshot = snapshot(TH32CS_SNAPPROCESS)?;
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
@@ -140,7 +171,16 @@ impl ProcessFinder {
         let matches = Self::find_all_processes(exe_names)?;
         Ok(matches
             .into_iter()
-            .map(|(_, pid)| (pid, Self::process_creation_ticks(pid).unwrap_or(0)))
+            .map(|(_, pid)| {
+                let ticks = Self::process_creation_ticks(pid).unwrap_or_else(|| {
+                    debug!(
+                        pid,
+                        "Process creation time unavailable; treating it as unknown"
+                    );
+                    0
+                });
+                (pid, ticks)
+            })
             .collect())
     }
 
@@ -148,7 +188,7 @@ impl ProcessFinder {
         let handle = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
             Ok(h) => h,
             Err(e) => {
-                debug!(pid, error = %e, "Process not openable for its image path");
+                report_image_path_denied(pid, &e);
                 return Ok(None);
             }
         };
@@ -179,7 +219,7 @@ impl ProcessFinder {
                 Ok(None)
             }
             Err(e) => {
-                debug!(pid, error = %e, "Process image path unavailable");
+                report_image_path_denied(pid, &e);
                 Ok(None)
             }
         }
@@ -197,7 +237,7 @@ impl ProcessFinder {
     }
 
     pub fn find_any_process(exe_names: &[&str]) -> Result<Option<u32>, PlatformError> {
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }?;
+        let snapshot = snapshot(TH32CS_SNAPPROCESS)?;
 
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
@@ -246,7 +286,7 @@ impl ProcessFinder {
     }
 
     pub fn find_all_processes(exe_names: &[&str]) -> Result<Vec<(String, u32)>, PlatformError> {
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }?;
+        let snapshot = snapshot(TH32CS_SNAPPROCESS)?;
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
@@ -286,7 +326,7 @@ impl ProcessFinder {
     }
 
     pub fn find_first_thread_id(pid: u32) -> Result<Option<u32>, PlatformError> {
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }?;
+        let snapshot = snapshot(TH32CS_SNAPTHREAD)?;
 
         let mut entry = THREADENTRY32 {
             dwSize: std::mem::size_of::<THREADENTRY32>() as u32,

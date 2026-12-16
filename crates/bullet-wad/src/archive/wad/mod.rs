@@ -2,7 +2,7 @@ use std::io::Read;
 
 use flate2::read::GzDecoder;
 
-use tracing::{debug, warn};
+use tracing::{debug, trace, warn};
 
 use crate::error::WadError;
 
@@ -339,7 +339,7 @@ mod file;
 
 use decode::{MAX_PREALLOCATION, decompress_entry};
 pub use decode::{SubchunkToc, subchunk_toc_name};
-pub use file::{WAD_SIGNATURE_SIZE, WadFile};
+pub use file::{WAD_SIGNATURE_SIZE, WadFile, toc_bytes, toc_reads};
 
 #[cfg(test)]
 mod integrity_tests;

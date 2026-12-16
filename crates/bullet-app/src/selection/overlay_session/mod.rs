@@ -154,6 +154,7 @@ impl OverlaySession {
     }
 
     pub async fn run(mut self, token: CancellationToken) {
+        crate::full_load::wait_open(&token).await;
         let mut shown = false;
         let mut in_client_active = false;
         let mut catalog_key = CatalogKey::default();

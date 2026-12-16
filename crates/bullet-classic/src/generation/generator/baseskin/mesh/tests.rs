@@ -64,7 +64,7 @@ fn sample_skn_v4() -> Vec<u8> {
 #[test]
 fn rebuild_modern_skl_adds_null_bone_and_updates_table() {
     let orig = sample_modern_skl();
-    let (rebuilt, kind) = rebuild_mesh(orig.clone());
+    let (rebuilt, kind, _) = rebuild_mesh(orig.clone());
     assert_eq!(kind, "skl_null_joint");
     assert_eq!(u32_le(&rebuilt, 0), Some(rebuilt.len() as u32));
     assert_eq!(u16_le(&rebuilt, SKL_JOINT_COUNT), Some(2));
@@ -86,14 +86,14 @@ fn rebuild_modern_skl_adds_null_bone_and_updates_table() {
     let null_hash = elf_hash_lower(NULL_JOINT_NAME);
     assert!(h0 == null_hash || h1 == null_hash);
 
-    let (rebuilt_again, _) = rebuild_mesh(rebuilt.clone());
+    let (rebuilt_again, _, _) = rebuild_mesh(rebuilt.clone());
     assert_eq!(rebuilt_again, rebuilt);
 }
 
 #[test]
 fn rebuild_skn_v4_duplicates_last_vertex_and_updates_counts() {
     let orig = sample_skn_v4();
-    let (rebuilt, kind) = rebuild_mesh(orig.clone());
+    let (rebuilt, kind, _) = rebuild_mesh(orig.clone());
     assert_eq!(kind, "skn_null_vertex");
     assert_eq!(rebuilt.len(), orig.len() + 52);
     assert_ne!(&rebuilt[..orig.len()], &orig[..]);

@@ -30,6 +30,7 @@ pub struct PrefetchReport {
     pub bytes: u64,
     pub elapsed_ms: u64,
     pub cancelled: bool,
+    pub failed_files: usize,
 }
 
 pub struct WadPrefetcher {
@@ -76,24 +77,33 @@ impl WadPrefetcher {
             .spawn(move || {
                 let _background = bullet_platform::process::BackgroundThread::enter();
                 let Some(mem) = bullet_platform::memory::system_memory() else {
-                    debug!("System memory unavailable; skipping WAD pre-warming");
+                    info!("System memory unavailable; skipping WAD pre-warming");
                     return;
                 };
                 let budget = budget_bytes(mem.total_gb(), mem.avail_gb());
                 if budget == 0 {
-                    debug!(
+                    info!(
                         total_gb = format_args!("{:.1}", mem.total_gb()),
                         avail_gb = format_args!("{:.1}", mem.avail_gb()),
                         "Available RAM below safety reserve; skipping WAD pre-warming"
                     );
                     return;
                 }
-                let planned = plan_files(&dir, &target);
+                let planned = uncovered(plan_files(&dir, &target));
                 let selected = select_within_budget(planned, budget);
                 let ordered = reverse_for_standby_fifo(selected);
                 if ordered.is_empty() {
+                    info!(map_id = ?target.map_id, "No game file to pre-warm; skipping WAD pre-warming");
                     return;
                 }
+                info!(
+                    planned_files = ordered.len(),
+                    mib = ordered.iter().map(|e| e.size).sum::<u64>() / (1024 * 1024),
+                    budget_mib = budget / (1024 * 1024),
+                    avail_gb = format_args!("{:.1}", mem.avail_gb()),
+                    map_id = ?target.map_id,
+                    "WAD pre-warming started"
+                );
                 let chunk_size = if budget < SMALL_BUDGET_THRESHOLD {
                     SMALL_READ_CHUNK_BYTES
                 } else {
@@ -105,6 +115,7 @@ impl WadPrefetcher {
                     mib = report.bytes / (1024 * 1024),
                     elapsed_ms = report.elapsed_ms,
                     cancelled = report.cancelled,
+                    failed_files = report.failed_files,
                     map_id = ?target.map_id,
                     champion = ?target.champion_alias,
                     "OS page-cache WAD pre-warming finished"
@@ -175,6 +186,14 @@ fn map_wad_stem(map_id: Option<u32>) -> &'static str {
 }
 
 #[must_use]
+pub fn uncovered(entries: Vec<PrefetchEntry>) -> Vec<PrefetchEntry> {
+    entries
+        .into_iter()
+        .filter(|entry| !crate::full_load::covered(&entry.path, entry.size))
+        .collect()
+}
+
+#[must_use]
 pub fn plan_files(game_dir: &Path, target: &PrefetchTarget) -> Vec<PrefetchEntry> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -242,6 +261,7 @@ pub fn warm_entries(
     let mut files = 0usize;
     let mut bytes = 0u64;
     let mut cancelled = false;
+    let mut failed_files = 0usize;
 
     for entry in entries {
         if cancel.load(Ordering::Relaxed) {
@@ -249,6 +269,7 @@ pub fn warm_entries(
             break;
         }
         let Ok(mut file) = File::open(&entry.path) else {
+            failed_files += 1;
             continue;
         };
         let mut read_any = false;
@@ -266,7 +287,10 @@ pub fn warm_entries(
                         std::thread::sleep(IO_YIELD_BETWEEN_CHUNKS);
                     }
                 }
-                Err(_) => break,
+                Err(_) => {
+                    failed_files += 1;
+                    break;
+                }
             }
         }
         if read_any {
@@ -282,5 +306,6 @@ pub fn warm_entries(
         bytes,
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         cancelled,
+        failed_files,
     }
 }

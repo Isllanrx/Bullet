@@ -26,10 +26,12 @@ pub fn system_memory() -> Option<SystemMemory> {
         ..Default::default()
     };
     let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
-    ok.ok().map(|()| SystemMemory {
-        total_bytes: status.ullTotalPhys,
-        avail_bytes: status.ullAvailPhys,
-    })
+    ok.inspect_err(|e| tracing::debug!(error = %e, "System memory status unavailable"))
+        .ok()
+        .map(|()| SystemMemory {
+            total_bytes: status.ullTotalPhys,
+            avail_bytes: status.ullAvailPhys,
+        })
 }
 
 #[cfg(not(windows))]
@@ -44,8 +46,8 @@ pub fn lower_current_thread_priority() {
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
     };
 
-    unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); // ignore-ok: best-effort background priority
+    if let Err(e) = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) } {
+        tracing::debug!(error = %e, "Thread priority not lowered; the work runs at normal priority");
     }
 }
 

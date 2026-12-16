@@ -1,0 +1,200 @@
+import { Theme, ExposeLayer, GoldButton, Wordmark, Halo, Surface, Glyph } from "../theme.slint";
+
+export enum FullLoadState {
+    planning,
+    reading,
+    done,
+    partial,
+}
+
+component LoadTrack inherits Rectangle {
+    in property <float> progress;
+    in property <bool> moving;
+    in property <string> label;
+    in property <int> percent;
+    property <float> phase: mod(animation-tick() / 1400ms, 1.0);
+    height: 8px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.line-gold;
+    background: Theme.input;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        height: parent.height - 2px;
+        width: (parent.width - 2px) * max(0.0, min(1.0, root.progress));
+        border-radius: 3px;
+        background: @linear-gradient(90deg, #8a6a30 0%, #d2b26e 100%);
+    }
+    if root.moving && !Theme.reduced-motion: Rectangle {
+        y: 1px;
+        height: parent.height - 2px;
+        width: 56px;
+        x: 1px + (parent.width - 2px - self.width) * root.phase;
+        border-radius: 3px;
+        background: @linear-gradient(90deg, #f5ecd800 0%, #f5ecd8aa 50%, #f5ecd800 100%);
+    }
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+    accessible-value: root.percent + "%";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+}
+
+export component FullLoadWindow inherits Window {
+    in property <bool> expose-flip;
+    in property <string> version;
+    in property <string> heading;
+    in property <string> ready-heading;
+    in property <string> warning;
+    in property <string> planning-label;
+    in property <string> progress-label;
+    in property <string> skip-label;
+    in property <string> close-label;
+    in property <FullLoadState> state: FullLoadState.planning;
+    in property <float> progress;
+    in property <int> percent;
+    in property <string> progress-line;
+    in property <string> eta-line;
+    in property <string> ready-body;
+    callback skip();
+    callback dismiss();
+    property <bool> finished: root.state == FullLoadState.done || root.state == FullLoadState.partial;
+    title: "Bullet";
+    icon: @image-url("../assets/logo.png");
+    preferred-width: 500px;
+    preferred-height: 360px;
+    min-width: 440px;
+    min-height: 330px;
+    background: Theme.backdrop;
+    default-font-family: Theme.sans;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape || event.text == Key.Return {
+                if root.finished {
+                    root.dismiss();
+                } else {
+                    root.skip();
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+
+    VerticalLayout {
+        padding-left: 28px;
+        padding-right: 28px;
+        padding-top: 22px;
+        padding-bottom: 24px;
+        spacing: 14px;
+        Rectangle {
+            height: 72px;
+            Halo {
+                x: -72px;
+                y: -64px;
+            }
+            HorizontalLayout {
+                spacing: 16px;
+                Image {
+                    source: @image-url("../assets/logo-56.png");
+                    width: 56px;
+                    height: 56px;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 5px;
+                    Wordmark {
+                        version: root.version;
+                        size: 11px;
+                    }
+                    Text {
+                        text: root.finished ? root.ready-heading : root.heading;
+                        color: Theme.gold-bright;
+                        font-family: Theme.serif;
+                        font-size: 20px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                }
+            }
+        }
+        Surface {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding-top: 16px;
+                padding-bottom: 16px;
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 12px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: start;
+                        Glyph {
+                            icon: root.finished ? "M 3 8.5 L 6.5 12 L 13 4.5" : "M 8 1.8 L 14.2 13.6 L 1.8 13.6 Z M 8 6.2 L 8 9.4 M 8 11.4 L 8 11.6";
+                            size: 16px;
+                            tint: Theme.gold;
+                        }
+                    }
+                    Text {
+                        text: root.finished ? root.ready-body : root.warning;
+                        color: Theme.text;
+                        font-size: Theme.text-base;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                }
+                LoadTrack {
+                    progress: root.finished ? 1.0 : root.progress;
+                    moving: !root.finished;
+                    label: root.progress-label;
+                    percent: root.finished ? 100 : root.percent;
+                }
+                Text {
+                    text: root.state == FullLoadState.planning ? root.planning-label : root.progress-line;
+                    color: Theme.muted;
+                    font-size: Theme.text-sm;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+                if root.state == FullLoadState.reading && root.eta-line != "": Text {
+                    text: root.eta-line;
+                    color: Theme.muted;
+                    font-size: Theme.text-sm;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            if !root.finished: GoldButton {
+                min-height: 38px;
+                font-size: Theme.text-base;
+                icon: "M 3 3 L 8 8 L 3 13 M 8.5 3 L 13.5 8 L 8.5 13";
+                text: root.skip-label;
+                clicked => { root.skip(); }
+            }
+            if root.finished: GoldButton {
+                min-height: 38px;
+                primary: true;
+                font-size: Theme.text-base;
+                icon: "M 3 8.5 L 6.5 12 L 13 4.5";
+                text: root.close-label;
+                clicked => { root.dismiss(); }
+            }
+        }
+    }
+
+    ExposeLayer {
+        flip: root.expose-flip;
+    }
+}

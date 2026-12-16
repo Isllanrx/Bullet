@@ -1,31 +1,55 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bullet_core::phase::GamePhase;
 use bullet_core::state::{StateSender, clear_for_new_game, set_lcu_connected, set_phase};
-use bullet_platform::watch::{FolderWatch, WatchOutcome};
+use bullet_platform::watch::FolderWatch;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
+use super::request_log::elapsed_ms;
 use super::tls::make_lcu_tls_connector;
-use crate::champ_select::apply_session_to_state;
 use crate::client::{DEFAULT_LCU_TIMEOUT, LcuClient};
 use crate::error::LcuError;
-use crate::lockfile::{Lockfile, lockfile_folders, seen_lockfile_dir};
+use crate::lockfile::{Lockfile, seen_lockfile_dir};
 use crate::websocket::{
     BackoffManager, LcuEvent, TOPIC_CHAMP_SELECT, TOPIC_GAMEFLOW, TOPIC_LOBBY,
-    dispatch_event_to_state, make_subscribe_frame,
+    dispatch_event_to_state, make_subscribe_frame, rearm_unreadable_warnings,
 };
 
-const IDLE_REPORT_EVERY: u32 = 10;
+mod sync;
+mod watch;
+
+macro_rules! quiet_when {
+    ($quiet:expr, $($rest:tt)*) => {
+        if $quiet { tracing::debug!($($rest)*) } else { tracing::info!($($rest)*) }
+    };
+}
+const IDLE_REPORT_INTERVAL: Duration = Duration::from_secs(300);
 
 const STABLE_SESSION: Duration = Duration::from_secs(10);
 const CLIENT_WATCH_MAX_WAIT: Duration = Duration::from_secs(15);
 const FOLDER_CHANGE_THROTTLE: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Default)]
+struct ConnectStreak {
+    failures: u32,
+}
+
+impl ConnectStreak {
+    fn failed(&mut self) -> bool {
+        self.failures = self.failures.saturating_add(1);
+        self.failures == 1
+    }
+
+    fn connected(&mut self) {
+        self.failures = 0;
+    }
+}
 
 pub struct LcuObserver {
     explicit_lockfile: Option<PathBuf>,
@@ -45,10 +69,14 @@ impl LcuObserver {
         let folder_watch = Arc::new(FolderWatch::new());
         let mut seen_dir: Option<PathBuf> = None;
 
-        let mut waiting_since: Option<std::time::Instant> = None;
-        let mut idle_reports: u32 = 0;
+        let mut waiting_since: Option<Instant> = None;
+        let mut last_idle_report = Instant::now();
+        let mut attempts: u32 = 0;
+        let mut streak = ConnectStreak::default();
 
         while !token.is_cancelled() {
+            attempts = attempts.saturating_add(1);
+            let discover_started = Instant::now();
             let explicit = self.explicit_lockfile.clone();
             let seen_for_discover = seen_dir.clone();
             let discovery = tokio::task::spawn_blocking(move || {
@@ -65,7 +93,11 @@ impl LcuObserver {
                 joined = discovery => match joined {
                     Ok(res) => res,
                     Err(e) => {
-                        warn!(error = %e, "Lockfile discovery task failed to join");
+                        warn!(
+                            elapsed_ms = elapsed_ms(discover_started),
+                            error = %e,
+                            "Lockfile discovery task failed to join"
+                        );
                         Err(LcuError::LockfileNotFound.to_string())
                     }
                 },
@@ -75,50 +107,93 @@ impl LcuObserver {
                 seen_dir = Some(updated_seen);
             }
 
-            let (had_lockfile, connected) = match lock_res {
+            let (had_lockfile, session) = match lock_res {
                 Ok(lockfile) => {
-                    info!(
+                    let retrying = streak.failures > 0;
+                    quiet_when!(
+                        retrying,
                         pid = lockfile.pid,
                         port = lockfile.port,
+                        attempt = attempts,
+                        discover_ms = elapsed_ms(discover_started),
+                        source = %lockfile.process_name,
                         "League Client lockfile detected. Initiating connection."
                     );
 
-                    let outcome = self.handle_connected_session(&lockfile, &token).await;
+                    let outcome = self
+                        .handle_connected_session(&lockfile, &token, attempts, streak.failures)
+                        .await;
 
                     let previous_phase = self.state_tx.borrow().phase;
-                    info!(previous_phase = ?previous_phase, "LCU session closed; match state reset");
+                    quiet_when!(
+                        retrying && outcome.is_err(),
+                        previous_phase = ?previous_phase,
+                        "LCU session closed; match state reset"
+                    );
                     set_lcu_connected(&self.state_tx, false);
                     clear_for_new_game(&self.state_tx);
                     set_phase(&self.state_tx, GamePhase::None);
 
-                    let established = match outcome {
-                        Ok(session_established) => session_established,
-                        Err(e) => {
-                            warn!(error = %e, pid = lockfile.pid, port = lockfile.port, "LCU session ended or encountered error");
-                            false
+                    let lasted = match outcome {
+                        Ok(lasted) => {
+                            streak.connected();
+                            lasted
+                        }
+                        Err((stage, e)) => {
+                            if streak.failed() {
+                                warn!(
+                                    stage,
+                                    attempt = attempts,
+                                    pid = lockfile.pid,
+                                    port = lockfile.port,
+                                    error = %e,
+                                    "LCU connect failed; retrying while the client starts"
+                                );
+                            } else {
+                                debug!(
+                                    stage,
+                                    attempt = attempts,
+                                    failed_connects = streak.failures,
+                                    error = %e,
+                                    "LCU connect failed again"
+                                );
+                            }
+                            None
                         }
                     };
-                    (true, established)
+                    (true, lasted)
                 }
-                Err(_) => (false, false),
+                Err(_) => (false, None),
             };
 
-            if connected {
+            if token.is_cancelled() {
+                break;
+            }
+            if session.is_some_and(|lasted| lasted >= STABLE_SESSION) {
                 backoff.reset();
                 waiting_since = None;
-                idle_reports = 0;
+                attempts = 0;
                 continue;
             }
 
-            if waiting_since.is_none() {
-                waiting_since = Some(std::time::Instant::now());
-                idle_reports = 0;
-                info!("League Client not running; waiting for it");
-            } else if idle_reports % IDLE_REPORT_EVERY == IDLE_REPORT_EVERY - 1 {
-                let waited = waiting_since.map(|t| t.elapsed().as_secs()).unwrap_or(0);
-                debug!(waited_s = waited, "Still waiting for the League Client");
+            let reason = match (had_lockfile, session) {
+                (false, _) => "no_lockfile",
+                (true, Some(_)) => "unstable_session",
+                (true, None) => "connect_failed",
+            };
+            if let Some(since) = waiting_since {
+                if last_idle_report.elapsed() >= IDLE_REPORT_INTERVAL {
+                    last_idle_report = Instant::now();
+                    info!(
+                        waited_s = since.elapsed().as_secs(),
+                        attempts, reason, "Still waiting for the League Client"
+                    );
+                }
+            } else {
+                waiting_since = Some(Instant::now());
+                last_idle_report = Instant::now();
+                info!(reason, "League Client not connected; waiting for it");
             }
-            idle_reports = idle_reports.saturating_add(1);
 
             if !had_lockfile {
                 backoff.reset();
@@ -134,6 +209,19 @@ impl LcuObserver {
             }
 
             let delay = backoff.next_delay();
+            if let Some(lasted) = session {
+                warn!(
+                    duration_s = lasted.as_secs(),
+                    next_delay_ms = delay.as_millis(),
+                    "LCU session was unstable; reconnecting after a delay"
+                );
+            } else {
+                debug!(
+                    attempt = backoff.attempts(),
+                    delay_ms = delay.as_millis(),
+                    "LCU reconnect backoff"
+                );
+            }
             tokio::select! {
                 () = tokio::time::sleep(delay) => {}
                 () = token.cancelled() => {
@@ -146,145 +234,29 @@ impl LcuObserver {
         info!("LCU observer task finished cleanly");
     }
 
-    async fn wait_for_client_watch(
-        &self,
-        folder_watch: &Arc<FolderWatch>,
-        seen_dir: Option<&Path>,
-        token: &CancellationToken,
-    ) -> bool {
-        let folders = lockfile_folders(self.explicit_lockfile.as_deref(), seen_dir);
-        if folders.is_empty() {
-            return false;
-        }
-        let watch = Arc::clone(folder_watch);
-        let waker = folder_watch.waker();
-        let explicit = self.explicit_lockfile.clone();
-        let seen_owned = seen_dir.map(PathBuf::from);
-        let started = std::time::Instant::now();
-
-        let watch_task = tokio::task::spawn_blocking(move || {
-            watch.wait(&folders, CLIENT_WATCH_MAX_WAIT, || {
-                Lockfile::discover_with_seen(explicit.as_deref(), seen_owned.as_deref()).is_ok()
-            })
-        });
-
-        let outcome = tokio::select! {
-            () = token.cancelled() => {
-                waker.wake();
-                return false;
-            }
-            joined = watch_task => joined.unwrap_or_default(),
-        };
-
-        match outcome {
-            Some(WatchOutcome::Ready | WatchOutcome::Timeout) => true,
-            Some(WatchOutcome::Changed) => {
-                if let Some(rest) = FOLDER_CHANGE_THROTTLE.checked_sub(started.elapsed())
-                    && !rest.is_zero()
-                {
-                    tokio::select! {
-                        () = tokio::time::sleep(rest) => {}
-                        () = token.cancelled() => return false,
-                    }
-                }
-                true
-            }
-            Some(WatchOutcome::Woken) | None => false,
-        }
-    }
-
-    async fn sync_initial_state(&self, rest_client: &LcuClient) {
-        match rest_client.get_current_summoner().await {
-            Ok(summoner) if !summoner.puuid.is_empty() => {
-                debug!("Current summoner identified on LCU connect");
-                let current_team = self.state_tx.borrow().team.clone();
-                bullet_core::state::set_team(&self.state_tx, Some(summoner.puuid), current_team);
-            }
-            Ok(_) => warn!("The client returned the current summoner without an id"),
-            Err(e) => warn!(error = %e, "Could not read the current summoner on LCU connect"),
-        }
-
-        match rest_client.get_gameflow_phase().await {
-            Ok(initial_phase) => {
-                info!(phase = ?initial_phase, "Initial LCU gameflow phase synced");
-                set_phase(&self.state_tx, initial_phase);
-
-                if matches!(
-                    initial_phase,
-                    GamePhase::Lobby | GamePhase::Matchmaking | GamePhase::ReadyCheck
-                ) {
-                    match rest_client.get_lobby().await {
-                        Ok(lobby) => {
-                            crate::lobby::apply_lobby_to_state(&self.state_tx, lobby.as_ref())
-                        }
-                        Err(e) => warn!(error = %e, "Could not read the lobby on connect"),
-                    }
-                }
-
-                if initial_phase == GamePhase::ChampSelect {
-                    match rest_client.get_champ_select_session().await {
-                        Ok(session) => {
-                            info!("Initial champ select session populated");
-                            apply_session_to_state(&self.state_tx, &session);
-                        }
-                        Err(e) => {
-                            warn!(error = %e, "Could not read the champ select session on connect")
-                        }
-                    }
-                }
-
-                if matches!(
-                    initial_phase,
-                    GamePhase::Reconnect | GamePhase::InProgress | GamePhase::GameStart
-                ) {
-                    self.sync_live_game_selection(rest_client).await;
-                }
-            }
-            Err(e) => {
-                warn!(error = %e, "Could not sync the initial gameflow phase; the state may be stale until the next client event");
-            }
-        }
-    }
-
-    async fn sync_live_game_selection(&self, rest_client: &LcuClient) {
-        let known_champion = self.state_tx.borrow().champion_id;
-        match crate::live_selection::resolve_live_selection(rest_client, known_champion).await {
-            Ok(live) => {
-                info!(
-                    champion_id = live.champion_id,
-                    skin_id = live.skin_id,
-                    source = ?live.source,
-                    "Live match champion recovered from LCU gameflow session"
-                );
-                bullet_core::state::set_champion(&self.state_tx, live.champion_id);
-                if live.skin_id != 0 {
-                    bullet_core::state::set_selected_skin(&self.state_tx, live.skin_id);
-                }
-            }
-            Err(e) => {
-                debug!(error = %e, "Live match champion unavailable from LCU gameflow session");
-            }
-        }
-    }
-
     async fn handle_connected_session(
         &self,
         lockfile: &Lockfile,
         token: &CancellationToken,
-    ) -> Result<bool, LcuError> {
-        let rest_client = LcuClient::new(lockfile, DEFAULT_LCU_TIMEOUT)?;
+        attempt: u32,
+        failed_connects: u32,
+    ) -> Result<Option<Duration>, (&'static str, LcuError)> {
+        let connect_started = Instant::now();
+        let rest_client =
+            LcuClient::new(lockfile, DEFAULT_LCU_TIMEOUT).map_err(|e| ("rest_client", e))?;
 
         let mut req = lockfile
             .ws_url()
             .into_client_request()
-            .map_err(|e| LcuError::Parse(e.to_string()))?;
+            .map_err(|e| ("ws_request", LcuError::Parse(e.to_string())))?;
 
         req.headers_mut().insert(
             "Authorization",
-            lockfile
-                .basic_auth_header()
-                .parse()
-                .map_err(|e: reqwest::header::InvalidHeaderValue| LcuError::Parse(e.to_string()))?,
+            lockfile.basic_auth_header().parse().map_err(
+                |e: reqwest::header::InvalidHeaderValue| {
+                    ("ws_request", LcuError::Parse(e.to_string()))
+                },
+            )?,
         );
 
         let connector = make_lcu_tls_connector();
@@ -293,12 +265,17 @@ impl LcuObserver {
         let (mut ws_stream, _) = tokio::select! {
             () = token.cancelled() => {
                 info!("LCU observer cancelled during WebSocket connect");
-                return Ok(false);
+                return Ok(None);
             }
-            res = connect => res.map_err(|e| LcuError::WebSocket(e.to_string()))?,
+            res = connect => res.map_err(|e| ("ws_connect", LcuError::WebSocket(e.to_string())))?,
         };
 
-        info!("LCU WebSocket connected successfully");
+        info!(
+            attempt,
+            failed_connects,
+            connect_ms = elapsed_ms(connect_started),
+            "LCU WebSocket connected"
+        );
 
         let sub_gameflow = make_subscribe_frame(TOPIC_GAMEFLOW);
         let sub_champ_select = make_subscribe_frame(TOPIC_CHAMP_SELECT);
@@ -308,32 +285,41 @@ impl LcuObserver {
             ws_stream
                 .send(Message::Text(frame.into()))
                 .await
-                .map_err(|e| LcuError::WebSocket(e.to_string()))?;
+                .map_err(|e| ("subscribe", LcuError::WebSocket(e.to_string())))?;
         }
 
-        info!("Subscribed to gameflow, champ-select and lobby LCU event streams");
+        debug!("Subscribed to gameflow, champ-select and lobby LCU event streams");
 
-        tokio::select! {
+        let sync_started = Instant::now();
+        let phase = tokio::select! {
             () = token.cancelled() => {
                 info!("LCU observer cancelled during initial REST sync");
-                return Ok(false);
+                return Ok(None);
             }
-            () = self.sync_initial_state(&rest_client) => {}
-        }
-        if let Ok(me) = rest_client.get_current_summoner().await {
-            let puuid = (!me.puuid.is_empty()).then_some(me.puuid.clone());
-            bullet_core::state::set_local_summoner(&self.state_tx, puuid, me.best_name());
-        }
+            phase = self.sync_initial_state(&rest_client) => phase,
+        };
         set_lcu_connected(&self.state_tx, true);
+        rearm_unreadable_warnings();
+        info!(
+            attempt,
+            sync_ms = elapsed_ms(sync_started),
+            phase = ?phase,
+            summoner_known = self.state_tx.borrow().local_puuid.is_some(),
+            "LCU ready"
+        );
 
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let mut undecodable_frames = 0u32;
+        let mut ignored_frames = 0u32;
+        let mut live_sync_failures = 0u32;
+        let mut close_code: Option<u16> = None;
+        let mut close_reason = String::new();
         let reason = loop {
             tokio::select! {
                 () = token.cancelled() => {
                     info!("LCU session received cancellation signal; closing stream");
                     let _ = ws_stream.close(None).await; // ignore-ok: closing a socket we are done with
-                    return Ok(true);
+                    return Ok(None);
                 }
                 msg_opt = ws_stream.next() => {
                     match msg_opt {
@@ -344,8 +330,15 @@ impl LcuObserver {
                                     let s = self.state_tx.borrow();
                                     s.phase == GamePhase::Reconnect && s.champion_id.is_none()
                                 };
-                                if needs_reconnect_champ {
-                                    self.sync_live_game_selection(&rest_client).await;
+                                if needs_reconnect_champ
+                                    && let Err(e) = self.sync_live_game_selection(&rest_client).await
+                                {
+                                    live_sync_failures += 1;
+                                    if live_sync_failures == 1 {
+                                        warn!(error = %e, "Live match champion unavailable during reconnect; retrying on the next client event");
+                                    } else {
+                                        debug!(error = %e, attempt = live_sync_failures, "Live match champion still unavailable during reconnect");
+                                    }
                                 }
                             }
                             Ok(None) => {}
@@ -361,13 +354,19 @@ impl LcuObserver {
                         Some(Ok(Message::Ping(payload))) => {
                             let _ = ws_stream.send(Message::Pong(payload)).await; // ignore-ok: a pong that cannot be sent means the socket is gone; the read loop reports it
                         }
-                        Some(Ok(Message::Close(_))) => break "close frame from the client",
+                        Some(Ok(Message::Close(frame))) => {
+                            if let Some(frame) = frame {
+                                close_code = Some(u16::from(frame.code));
+                                close_reason = frame.reason.to_string();
+                            }
+                            break "close frame from the client";
+                        }
                         Some(Err(e)) => {
                             warn!(error = %e, "LCU WebSocket read error");
                             break "read error";
                         }
                         None => break "stream ended",
-                        _ => {}
+                        _ => ignored_frames += 1,
                     }
                 }
             }
@@ -376,11 +375,15 @@ impl LcuObserver {
         let lasted = started.elapsed();
         info!(
             reason,
+            close_code = ?close_code,
+            close_reason = %close_reason,
             duration_s = lasted.as_secs(),
             undecodable_frames,
+            ignored_frames,
+            live_sync_failures,
             "LCU WebSocket session ended"
         );
-        Ok(lasted >= STABLE_SESSION)
+        Ok(Some(lasted))
     }
 }
 

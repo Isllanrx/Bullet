@@ -22,6 +22,9 @@ const MAX_ACTIONS: usize = 127;
 const SOUND_EVENT: &str = "BulletFormSound";
 const FIELD_BOOL: u8 = 1;
 const FIELD_POINTER: u8 = 0x82;
+const MISSING_SHOWN: usize = 10;
+
+type EntryClips<'a> = BTreeMap<u32, (usize, &'static str, &'a str)>;
 
 pub struct FormSounds {
     pub bank: Vec<u8>,
@@ -191,28 +194,35 @@ pub fn fire_on_entry(
     else {
         return Err(ClassicError::Bin("the form graph has no clips".into()));
     };
-    let entry_clips: BTreeMap<u32, &str> = events
+    let entry_clips: EntryClips<'_> = events
         .iter()
         .enumerate()
         .flat_map(|(form, event)| {
             [
-                crate::form_state::state_key(form),
-                crate::form_state::kick_key(form),
+                (crate::form_state::state_key(form), "state"),
+                (crate::form_state::kick_key(form), "kick"),
             ]
-            .map(|key| (key, event.as_str()))
+            .map(|(key, role)| (key, (form, role, event.as_str())))
         })
         .collect();
     let sound_key = hash_value(h(SOUND_EVENT));
-    let expected = entry_clips.len();
-    let mut fired = 0usize;
+    let present: BTreeSet<u32> = clips.iter().filter_map(|(key, _)| key.as_u32()).collect();
+    let expected = entry_clips
+        .iter()
+        .filter(|(key, (_, role, _))| *role == "state" || present.contains(key))
+        .count();
+    let mut fired = BTreeSet::new();
     for (key, clip) in clips.iter_mut() {
-        let Some(event) = key.as_u32().and_then(|k| entry_clips.get(&k)) else {
+        let Some((clip_key, (_, _, event))) = key
+            .as_u32()
+            .and_then(|k| entry_clips.get(&k).map(|found| (k, found)))
+        else {
             continue;
         };
         let Some(clip_fields) = clip.fields_mut() else {
             continue;
         };
-        fired += 1;
+        fired.insert(clip_key);
         let sound = (sound_key.clone(), sound_event(event));
         match tree::field_mut(clip_fields, h("mEventDataMap")) {
             Some(Value::Map { entries, .. }) => entries.push(sound),
@@ -227,15 +237,37 @@ pub fn fire_on_entry(
             ),
         }
     }
-    if fired < expected {
+    let (missing, count) = missing_entry_clips(&entry_clips, &present, &fired);
+    if count > 0 {
         warn!(
             expected,
-            fired,
-            "Form sound events missing on some form clips; those forms keep the first form's sounds"
+            fired = fired.len(),
+            count,
+            missing = ?missing,
+            "Form sound events missing on some form clips; those forms keep the first form's sounds (forms counted from 1)"
         );
     }
     entry.body = tree::write_fields(&fields).map_err(bin_error)?;
     serialize_prop_file(&file).map_err(bin_error)
+}
+
+fn missing_entry_clips(
+    entry_clips: &EntryClips<'_>,
+    present: &BTreeSet<u32>,
+    fired: &BTreeSet<u32>,
+) -> (Vec<String>, usize) {
+    let mut shown = Vec::new();
+    let mut count = 0usize;
+    let missing = entry_clips.iter().filter(|(key, (_, role, _))| {
+        !fired.contains(key) && (*role == "state" || present.contains(key))
+    });
+    for (key, (form, role, event)) in missing {
+        count += 1;
+        if shown.len() < MISSING_SHOWN {
+            shown.push(format!("form {} {role} clip {key:08x}: {event}", form + 1));
+        }
+    }
+    (shown, count)
 }
 
 pub fn list_events(

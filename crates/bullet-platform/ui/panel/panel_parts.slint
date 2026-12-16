@@ -169,11 +169,13 @@ export component Toggle inherits Rectangle {
     in property <string> hint;
     in property <bool> checked;
     in property <bool> divider: true;
+    in property <bool> enabled: true;
     callback toggled();
     property <bool> focused: keys.has-focus;
     border-radius: 10px;
     border-width: root.focused ? 2px : 0px;
     border-color: Theme.gold-bright;
+    opacity: root.enabled ? 1 : 0.5;
     background: touch.pressed ? #ffffff14 : touch.has-hover ? #ffffff09 : #ffffff00;
     animate background { duration: Theme.dur-fast; }
     VerticalLayout {
@@ -213,18 +215,20 @@ export component Toggle inherits Rectangle {
         }
     }
     keys := FocusScope {
+        enabled: root.enabled;
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return { root.toggled(); return accept; }
             reject
         }
     }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.toggled(); } }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: root.enabled ? pointer : default; clicked => { root.toggled(); } }
     accessible-role: switch;
     accessible-label: root.label;
     accessible-description: root.hint;
     accessible-checkable: true;
     accessible-checked: root.checked;
-    accessible-action-default => { root.toggled(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.toggled(); } }
 }
 
 export component PowerCard inherits Rectangle {

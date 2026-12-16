@@ -180,3 +180,53 @@ fn test_a_broken_game_archive_does_not_stop_the_scan() {
     assert_eq!(report.repaired.len(), 1);
     let _ = std::fs::remove_dir_all(&dir); // ignore-ok: cleanup
 }
+
+#[derive(Clone, Default)]
+struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|_| std::io::Error::other("log buffer poisoned"))?
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn test_an_archive_reader_warning_names_the_archive_it_read() {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let _logs = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish(),
+    );
+    let dir = temp("archive_path_span");
+    let source = dir.join("Broken Manifest.fantome");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&source).expect("zip"));
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("META/info.json", options).expect("meta");
+    zip.write_all(b"[]").expect("meta");
+    zip.finish().expect("finish");
+    let refused = crate::mods_store::import_archive(
+        &dir.join("custom_mods"),
+        bullet_core::mods::ModCategory::Map,
+        None,
+        &source,
+    );
+    assert_eq!(refused, Err(crate::mods_store::ImportRefusal::NoManifest));
+    let text = String::from_utf8(captured.0.lock().expect("logs").clone()).expect("utf8");
+    let warning = text
+        .lines()
+        .find(|line| line.contains("META/info.json is not a JSON object"))
+        .expect("the reader warns");
+    assert!(warning.contains(&source.display().to_string()), "{warning}");
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: fixture cleanup
+}

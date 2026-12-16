@@ -1,145 +1,38 @@
-use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::path::Path;
-use tracing::{debug, error, warn};
+use tracing::{error, info, warn};
 use zip::ZipArchive;
 
 use super::path::{ExtractLimits, link_on_the_way, validate_archive_path};
+use super::pinned::{discard_partial, open_pinned_root, verify_handle_within_root};
 use crate::error::PlatformError;
 use crate::os::storage::fs::path_units;
-
-#[cfg(windows)]
-fn resolve_handle_path(file: &File) -> Option<std::path::PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use std::os::windows::io::AsRawHandle;
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Storage::FileSystem::{
-        FILE_NAME_NORMALIZED, GETFINALPATHNAMEBYHANDLE_FLAGS, GetFinalPathNameByHandleW,
-        VOLUME_NAME_DOS, VOLUME_NAME_NT,
-    };
-
-    let handle = HANDLE(file.as_raw_handle() as _);
-    let mut buffer = [0u16; 1024];
-    for volume_flag in [VOLUME_NAME_DOS, VOLUME_NAME_NT] {
-        let flags = GETFINALPATHNAMEBYHANDLE_FLAGS(FILE_NAME_NORMALIZED.0 | volume_flag.0);
-        let len = unsafe { GetFinalPathNameByHandleW(handle, &mut buffer, flags) };
-        if len > 0 && (len as usize) < buffer.len() {
-            return Some(std::path::PathBuf::from(std::ffi::OsString::from_wide(
-                &buffer[..len as usize],
-            )));
-        }
-    }
-    None
-}
-
-#[cfg(windows)]
-fn open_pinned_root(dest_dir: &Path) -> Result<(File, std::path::PathBuf), PlatformError> {
-    use std::os::windows::fs::OpenOptionsExt;
-    const FILE_LIST_DIRECTORY: u32 = 0x0000_0001;
-    const FILE_SHARE_READ: u32 = 0x0000_0001;
-    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-
-    let root_file = std::fs::OpenOptions::new()
-        .access_mode(FILE_LIST_DIRECTORY)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(dest_dir)
-        .map_err(|source| PlatformError::Io {
-            context: format!(
-                "failed to open pinned destination directory '{}'",
-                dest_dir.display()
-            ),
-            source,
-        })?;
-    let canonical_dest = resolve_handle_path(&root_file).ok_or_else(|| {
-        PlatformError::Security(format!(
-            "could not resolve final path of destination directory '{}'",
-            dest_dir.display()
-        ))
-    })?;
-    Ok((root_file, canonical_dest))
-}
-
-#[cfg(not(windows))]
-fn open_pinned_root(dest_dir: &Path) -> Result<(File, std::path::PathBuf), PlatformError> {
-    let canonical_dest = dest_dir.canonicalize().map_err(|e| PlatformError::Io {
-        context: format!(
-            "failed to canonicalize destination directory '{}'",
-            dest_dir.display()
-        ),
-        source: e,
-    })?;
-    let root_file = File::open(dest_dir).map_err(|source| PlatformError::Io {
-        context: format!(
-            "failed to open destination directory '{}'",
-            dest_dir.display()
-        ),
-        source,
-    })?;
-    Ok((root_file, canonical_dest))
-}
-
-#[cfg(windows)]
-fn verify_handle_within_root(file: &File, canonical_dest: &Path) -> Result<(), PlatformError> {
-    let final_path = resolve_handle_path(file).ok_or_else(|| {
-        PlatformError::Security(
-            "could not resolve final path of created file to verify reparse point safety".into(),
-        )
-    })?;
-    if !final_path.starts_with(canonical_dest) {
-        return Err(PlatformError::Security(format!(
-            "created file '{}' escaped destination root '{}' via reparse point (TOCTOU violation)",
-            final_path.display(),
-            canonical_dest.display()
-        )));
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn verify_handle_within_root(_file: &File, _canonical_dest: &Path) -> Result<(), PlatformError> {
-    Ok(())
-}
-
-#[cfg(windows)]
-fn discard_partial(file: File) {
-    use std::os::windows::io::AsRawHandle;
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Storage::FileSystem::{
-        FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
-    };
-
-    let handle = HANDLE(file.as_raw_handle() as _);
-    let mut disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
-    let result = unsafe {
-        SetFileInformationByHandle(
-            handle,
-            FileDispositionInfo,
-            &mut disposition as *mut _ as *mut std::ffi::c_void,
-            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
-        )
-    };
-
-    if let Err(e) = result {
-        warn!(
-            error = %e,
-            "Could not mark partial file for deletion by handle; dropping handle without unsafe path removal fallback"
-        );
-    }
-    drop(file);
-}
-
-#[cfg(not(windows))]
-fn discard_partial(file: File) {
-    drop(file);
-}
 
 pub fn safe_extract_zip<R: Read + Seek>(
     reader: R,
     dest_dir: &Path,
     limits: &ExtractLimits,
+) -> Result<usize, PlatformError> {
+    let started = std::time::Instant::now();
+    let mut bytes = 0u64;
+    let result = extract_entries(reader, dest_dir, limits, &mut bytes);
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    match &result {
+        Ok(files) => {
+            info!(dest = %dest_dir.display(), files, bytes, elapsed_ms, "Archive extracted")
+        }
+        Err(e) => {
+            warn!(dest = %dest_dir.display(), bytes, elapsed_ms, error = %e, "Archive extraction failed")
+        }
+    }
+    result
+}
+
+fn extract_entries<R: Read + Seek>(
+    reader: R,
+    dest_dir: &Path,
+    limits: &ExtractLimits,
+    total_extracted_bytes: &mut u64,
 ) -> Result<usize, PlatformError> {
     if let Some(link) = link_on_the_way(dest_dir, Path::new(""))? {
         return Err(PlatformError::Security(format!(
@@ -177,7 +70,6 @@ pub fn safe_extract_zip<R: Read + Seek>(
         )));
     }
 
-    let mut total_extracted_bytes: u64 = 0;
     let mut extracted_count = 0;
 
     for i in 0..archive.len() {
@@ -271,8 +163,8 @@ pub fn safe_extract_zip<R: Read + Seek>(
                 source: e,
             })?;
 
-        if let Err(e) = verify_handle_within_root(&pinned_root, &canonical_dest)
-            .and_then(|()| verify_handle_within_root(&out_file, &canonical_dest))
+        if let Err(e) = verify_handle_within_root(&pinned_root, &canonical_dest, &clean_relative)
+            .and_then(|()| verify_handle_within_root(&out_file, &canonical_dest, &clean_relative))
         {
             discard_partial(out_file);
             return Err(e);
@@ -303,7 +195,7 @@ pub fn safe_extract_zip<R: Read + Seek>(
             }
 
             entry_bytes += bytes_read as u64;
-            total_extracted_bytes += bytes_read as u64;
+            *total_extracted_bytes += bytes_read as u64;
 
             if entry_bytes > limits.max_single_file_bytes {
                 warn!(
@@ -320,11 +212,11 @@ pub fn safe_extract_zip<R: Read + Seek>(
                 )));
             }
 
-            if total_extracted_bytes > limits.max_total_bytes {
+            if *total_extracted_bytes > limits.max_total_bytes {
                 error!(
                     dest = %dest_dir.display(),
                     entry = %clean_relative.display(),
-                    extracted = total_extracted_bytes,
+                    extracted = *total_extracted_bytes,
                     limit = limits.max_total_bytes,
                     "Aborted extraction: cumulative size limit exceeded (zip bomb)"
                 );
@@ -335,8 +227,10 @@ pub fn safe_extract_zip<R: Read + Seek>(
                 )));
             }
 
-            if let Err(e) = verify_handle_within_root(&pinned_root, &canonical_dest)
-                .and_then(|()| verify_handle_within_root(&out_file, &canonical_dest))
+            if let Err(e) =
+                verify_handle_within_root(&pinned_root, &canonical_dest, &clean_relative).and_then(
+                    |()| verify_handle_within_root(&out_file, &canonical_dest, &clean_relative),
+                )
             {
                 discard_partial(out_file);
                 return Err(e);
@@ -365,7 +259,7 @@ pub fn safe_extract_zip<R: Read + Seek>(
             });
         }
 
-        if let Err(e) = verify_handle_within_root(&out_file, &canonical_dest) {
+        if let Err(e) = verify_handle_within_root(&out_file, &canonical_dest, &clean_relative) {
             discard_partial(out_file);
             return Err(e);
         }
@@ -373,11 +267,5 @@ pub fn safe_extract_zip<R: Read + Seek>(
         extracted_count += 1;
     }
 
-    debug!(
-        dest = %dest_dir.display(),
-        files = extracted_count,
-        bytes = total_extracted_bytes,
-        "Archive extracted"
-    );
     Ok(extracted_count)
 }

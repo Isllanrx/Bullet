@@ -3,12 +3,10 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::mpsc::{Sender, channel};
@@ -43,7 +41,11 @@ pub const CLOSE_ROOM_FULL: u16 = 4009;
 mod limits;
 mod room;
 
-use limits::IpLimiter;
+use limits::{
+    INVALID_KEY, IpLimiter, JOIN_TIMEOUTS, PER_IP, WARN_EVERY_SECS, elapsed_ms, note_bad_message,
+    note_handshake_failure, note_room_full, respond_and_close, room_prefix,
+};
+use room::extract_room_key;
 pub use room::{ClientInbound, MemberInfo, Room, RoomsMap, SealedBlob, is_valid_room_key};
 
 const HEALTH_RESPONSE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"service\":\"bullet-party-relay\"}";
@@ -51,7 +53,6 @@ const HEALTH_RESPONSE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: application/js
 const BAD_REQUEST_RESPONSE: &[u8] =
     b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\nInvalid room key";
 
-const ROOM_FULL_WARN_EVERY_SECS: u64 = 60;
 const ROOM_FULL_RESPONSE: &[u8] = b"HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\nRoom is full";
 
 const UPGRADE_REQUIRED_RESPONSE: &[u8] = b"HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\n\r\nBullet party relay: WebSocket upgrade required at /room?key=";
@@ -113,7 +114,9 @@ impl RelayServer {
                         continue;
                     };
                     let Some(ip_permit) = self.ip_limiter.try_acquire(peer_addr.ip()) else {
-                        debug!(limit = MAX_CONNECTIONS_PER_IP, "Connection refused: per-IP limit reached");
+                        if let Some(count) = PER_IP.admit(1) {
+                            warn!(limit = self.ip_limiter.max_per_ip(), count, window_secs = WARN_EVERY_SECS, "Connections refused: per-IP limit reached");
+                        }
                         continue;
                     };
                     saturated = false;
@@ -134,11 +137,11 @@ impl RelayServer {
             Ok(Ok(n)) if n > 0 => n,
             Ok(Ok(_)) => return,
             Ok(Err(e)) => {
-                debug!(error = %e, "Connection dropped before sending a request");
+                note_handshake_failure("request_read", &e.to_string());
                 return;
             }
             Err(_) => {
-                debug!("Connection sent no request in time");
+                note_handshake_failure("request_timeout", "");
                 return;
             }
         };
@@ -146,11 +149,7 @@ impl RelayServer {
         let request_str = String::from_utf8_lossy(&peek_buf[..n]);
 
         if request_str.starts_with("GET / HTTP/") || request_str.starts_with("GET / ") {
-            let mut discard = [0u8; 1024];
-            let _ = stream.read(&mut discard).await; // ignore-ok: consume request before response
-            let _ = stream.write_all(HEALTH_RESPONSE).await; // ignore-ok: client disconnect
-            let _ = stream.flush().await; // ignore-ok: client disconnect
-            let _ = stream.shutdown().await; // ignore-ok: clean TCP FIN
+            respond_and_close(&mut stream, HEALTH_RESPONSE).await;
             return;
         }
 
@@ -159,22 +158,20 @@ impl RelayServer {
             .contains("upgrade: websocket");
         if !is_websocket {
             debug!("Request refused: WebSocket upgrade required");
-            let mut discard = [0u8; 1024];
-            let _ = stream.read(&mut discard).await; // ignore-ok: consume request before response
-            let _ = stream.write_all(UPGRADE_REQUIRED_RESPONSE).await; // ignore-ok: client disconnect
-            let _ = stream.flush().await; // ignore-ok: client disconnect
-            let _ = stream.shutdown().await; // ignore-ok: clean TCP FIN
+            respond_and_close(&mut stream, UPGRADE_REQUIRED_RESPONSE).await;
             return;
         }
 
-        let room_key = Self::extract_room_key(&request_str);
+        let room_key = extract_room_key(&request_str);
         let Some(key) = room_key else {
-            debug!("Request refused: invalid room key");
-            let mut discard = [0u8; 1024];
-            let _ = stream.read(&mut discard).await; // ignore-ok: consume request before response
-            let _ = stream.write_all(BAD_REQUEST_RESPONSE).await; // ignore-ok: client disconnect
-            let _ = stream.flush().await; // ignore-ok: client disconnect
-            let _ = stream.shutdown().await; // ignore-ok: clean TCP FIN
+            if let Some(count) = INVALID_KEY.admit(1) {
+                warn!(
+                    count,
+                    window_secs = WARN_EVERY_SECS,
+                    "Requests refused: invalid room key"
+                );
+            }
+            respond_and_close(&mut stream, BAD_REQUEST_RESPONSE).await;
             return;
         };
 
@@ -182,11 +179,7 @@ impl RelayServer {
         if let Some(room) = existing {
             if room.read().await.is_full() {
                 note_room_full("before the handshake");
-                let mut discard = [0u8; 1024];
-                let _ = stream.read(&mut discard).await; // ignore-ok: consume request before response
-                let _ = stream.write_all(ROOM_FULL_RESPONSE).await; // ignore-ok: client disconnect
-                let _ = stream.flush().await; // ignore-ok: client disconnect
-                let _ = stream.shutdown().await; // ignore-ok: clean TCP FIN
+                respond_and_close(&mut stream, ROOM_FULL_RESPONSE).await;
                 return;
             }
         }
@@ -198,11 +191,11 @@ impl RelayServer {
         let ws_stream = match tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await {
             Ok(Ok(ws)) => ws,
             Ok(Err(e)) => {
-                debug!(error = %e, "WebSocket handshake failed");
+                note_handshake_failure("websocket", &e.to_string());
                 return;
             }
             Err(_) => {
-                debug!("WebSocket handshake timed out");
+                note_handshake_failure("websocket_timeout", "");
                 return;
             }
         };
@@ -215,28 +208,16 @@ impl RelayServer {
                 .or_insert_with(|| Arc::new(RwLock::new(Room::new())))
                 .clone();
             if opened {
-                info!(rooms = rooms.len(), "Relay: room opened");
+                info!(
+                    room_prefix = room_prefix(&key),
+                    rooms = rooms.len(),
+                    "Relay: room opened"
+                );
             }
             room
         };
 
-        debug!(room = %key, "Client joined room");
-
         self.run_client_session(ws_stream, room_arc, key).await;
-    }
-
-    fn extract_room_key(request: &str) -> Option<String> {
-        let first_line = request.lines().next()?;
-        let path = first_line.split_whitespace().nth(1)?;
-        let query = path.split_once('?')?;
-        for pair in query.1.split('&') {
-            if let Some((k, v)) = pair.split_once('=') {
-                if k == "key" && is_valid_room_key(v) {
-                    return Some(v.to_string());
-                }
-            }
-        }
-        None
     }
 
     async fn run_client_session(
@@ -263,6 +244,8 @@ impl RelayServer {
             room.add_member(tx)
         };
 
+        let prefix = room_prefix(&room_key);
+        let connected_at = tokio::time::Instant::now();
         let mut joined = false;
         let join_deadline = tokio::time::sleep(self.join_timeout);
         tokio::pin!(join_deadline);
@@ -270,7 +253,9 @@ impl RelayServer {
         loop {
             tokio::select! {
                 () = &mut join_deadline, if !joined => {
-                    debug!(room = %room_key, "Session closed: no join sent within the timeout");
+                    if let Some(count) = JOIN_TIMEOUTS.admit(1) {
+                        warn!(room_prefix = prefix, close_code = CLOSE_JOIN_TIMEOUT, waited_ms = elapsed_ms(connected_at), count, "Session closed: no join sent within the timeout");
+                    }
                     let frame = CloseFrame {
                         code: CloseCode::Library(CLOSE_JOIN_TIMEOUT),
                         reason: "join timeout".into(),
@@ -285,9 +270,11 @@ impl RelayServer {
                             reason: "replaced by a newer connection".into(),
                         };
                         let _ = write.send(Message::Close(Some(frame))).await; // ignore-ok: the member was already dropped from the room
+                        info!(room_prefix = prefix, close_code = CLOSE_REPLACED, "Relay: session replaced by a newer connection of the same member");
                         break;
                     };
-                    if write.send(Message::Text(payload.into())).await.is_err() {
+                    if let Err(e) = write.send(Message::Text(payload.into())).await {
+                        debug!(room_prefix = prefix, error = %e, "Session ended: could not forward the room snapshot");
                         break;
                     }
                 }
@@ -297,9 +284,9 @@ impl RelayServer {
                         Ok(m) => m,
                         Err(e) => {
                             if matches!(e, tokio_tungstenite::tungstenite::Error::Capacity(_)) {
-                                warn!(room = %room_key, error = %e, "Session closed: message over the size limit");
+                                note_bad_message(prefix, "oversize");
                             } else {
-                                debug!(room = %room_key, error = %e, "Session ended with a read error");
+                                debug!(room_prefix = prefix, error = %e, "Session ended with a read error");
                             }
                             break;
                         }
@@ -314,23 +301,28 @@ impl RelayServer {
                             let inbound = match serde_json::from_str::<ClientInbound>(&text) {
                                 Ok(inbound) => inbound,
                                 Err(e) => {
-                                    debug!(room = %room_key, error = %e, "Message not understood; ignored");
+                                    debug!(room_prefix = prefix, category = ?e.classify(), text_len = text.len(), "Message not understood; ignored");
+                                    note_bad_message(prefix, "not_understood");
                                     continue;
                                 }
                             };
                             match inbound {
                                 ClientInbound::Join { summoner_id, .. } => {
                                     if summoner_id == 0 {
-                                        debug!(room = %room_key, "Join ignored: member id is zero");
+                                        note_bad_message(prefix, "join_id_zero");
                                         continue;
                                     }
-                                    joined = true;
-                                    let replaced = room_arc.write().await.update_join(session_id, summoner_id);
-                                    if replaced > 0 {
-                                        info!(replaced, "Relay: an older connection of the same member was replaced");
+                                    let mut room = room_arc.write().await;
+                                    let replaced = room.update_join(session_id, summoner_id);
+                                    if !std::mem::replace(&mut joined, true) {
+                                        info!(room_prefix = prefix, members_after = room.live_members(), replaced, join_ms = elapsed_ms(connected_at), "Relay: member joined");
                                     }
                                 }
                                 ClientInbound::Skin { skin } => {
+                                    if !joined {
+                                        note_bad_message(prefix, "skin_before_join");
+                                        continue;
+                                    }
                                     let mut room = room_arc.write().await;
                                     room.update_skin(session_id, skin);
                                 }
@@ -353,6 +345,14 @@ impl RelayServer {
         let is_empty = {
             let mut room = room_arc.write().await;
             room.remove_member(session_id);
+            if joined {
+                info!(
+                    room_prefix = prefix,
+                    members_after = room.live_members(),
+                    lifetime_ms = elapsed_ms(connected_at),
+                    "Relay: member left"
+                );
+            }
             room.is_empty()
         };
 
@@ -361,33 +361,14 @@ impl RelayServer {
             if let Some(r) = rooms.get(&room_key) {
                 if r.read().await.is_empty() {
                     rooms.remove(&room_key);
-                    info!(rooms = rooms.len(), "Relay: room closed");
+                    info!(
+                        room_prefix = prefix,
+                        rooms = rooms.len(),
+                        "Relay: room closed"
+                    );
                 }
             }
         }
-    }
-}
-
-fn note_room_full(stage: &'static str) {
-    static LAST_WARN_SECS: AtomicU64 = AtomicU64::new(0);
-    static SUPPRESSED: AtomicU64 = AtomicU64::new(0);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let last = LAST_WARN_SECS.load(Ordering::Relaxed);
-    if now.saturating_sub(last) >= ROOM_FULL_WARN_EVERY_SECS
-        && LAST_WARN_SECS
-            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
-            .is_ok()
-    {
-        let suppressed = SUPPRESSED.swap(0, Ordering::Relaxed);
-        warn!(
-            max_members = MAX_MEMBERS,
-            stage, suppressed, "Join refused: the room is full"
-        );
-    } else {
-        SUPPRESSED.fetch_add(1, Ordering::Relaxed);
-        debug!(stage, "Join refused: the room is full");
     }
 }
 

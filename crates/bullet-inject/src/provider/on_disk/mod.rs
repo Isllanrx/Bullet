@@ -1,3 +1,5 @@
+pub mod warm;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;
@@ -19,6 +21,7 @@ pub async fn spawn_on_disk(
         .unwrap_or_else(|| config.overlay_config.game_dir.clone());
     let mods_dir = config.overlay_config.mods_dir.clone();
     let mods = mods.to_vec();
+    let started = std::time::Instant::now();
     info!(
         step = "start",
         mods = ?mods,
@@ -53,26 +56,43 @@ pub async fn spawn_on_disk(
     apply_patch(game_dir.clone(), Arc::clone(&patch)).await?;
     let _ = signal_tx.send(PatcherSignal::Armed); // ignore-ok: unbounded channel; receiver lives in OverlayProcess returned below
     let _ = signal_tx.send(PatcherSignal::Hooked); // ignore-ok: same
+    info!(
+        step = "armed",
+        slots = patch.slot_count(),
+        elapsed_ms = started.elapsed().as_millis(),
+        "on-disk arming complete"
+    );
     let shutdown_hook: ShutdownHook = Box::new(move || {
         Box::pin(async move {
+            let waited = std::time::Instant::now();
             if game_is_running() {
                 info!("Game still running; waiting for it to exit before the patch is undone");
                 if !wait_for_game_exit().await {
                     warn!(
+                        waited_ms = waited.elapsed().as_millis(),
                         "The game outlived the wait; the patch stays and is undone before the next match"
                     );
                     return;
                 }
             }
-            let result =
-                tokio::task::spawn_blocking(move || wadalign::restore(&game_dir, &patch)).await;
+            let waited_ms = waited.elapsed().as_millis();
+            let dir = game_dir.clone();
+            let result = tokio::task::spawn_blocking(move || wadalign::restore(&dir, &patch)).await;
+            let elapsed_ms = waited.elapsed().as_millis() - waited_ms;
+            let game_dir = game_dir.display();
             match result {
-                Ok(Ok(n)) => info!(restored = n, "on-disk patch restored"),
+                Ok(Ok(n)) => info!(
+                    restored = n,
+                    waited_ms, elapsed_ms, "on-disk patch restored"
+                ),
                 Ok(Err(e)) => warn!(
                     err = %e,
+                    %game_dir,
+                    waited_ms,
+                    elapsed_ms,
                     "on-disk restore failed; WAD files may need manual recovery"
                 ),
-                Err(e) => warn!(err = %e, "on-disk restore task panicked"),
+                Err(e) => warn!(err = %e, %game_dir, "on-disk restore task panicked"),
             }
         })
     });
@@ -100,18 +120,20 @@ fn restore_previous_patch(game_dir: &std::path::Path) {
     match wadalign::restore_from_disk(game_dir) {
         Ok(0) => debug!(
             step = "restore_previous",
-            ms = started.elapsed().as_millis(),
+            elapsed_ms = started.elapsed().as_millis(),
             "on-disk step done: no patch left by an earlier match"
         ),
-        Ok(n) => info!(
+        Ok(n) => warn!(
             step = "restore_previous",
-            ms = started.elapsed().as_millis(),
+            elapsed_ms = started.elapsed().as_millis(),
             restored = n,
+            recovery = true,
             "on-disk step done: patch left by an earlier match restored"
         ),
         Err(e) => warn!(
             step = "restore_previous",
-            ms = started.elapsed().as_millis(),
+            elapsed_ms = started.elapsed().as_millis(),
+            recovery = true,
             err = %e,
             "on-disk step degraded: patch left by an earlier match not restored"
         ),
@@ -134,30 +156,31 @@ async fn plan_patch(
     let started = std::time::Instant::now();
     let cancel = Arc::new(AtomicBool::new(false));
     let _cancel_guard = CancelOnDrop(Arc::clone(&cancel));
-    let result = tokio::task::spawn_blocking({
+    let (result, stats) = tokio::task::spawn_blocking({
         let game_dir = game_dir.clone();
         let cancel = Arc::clone(&cancel);
         move || {
-            let entries = collect_overlay_entries(&game_dir, &mods_dir, &mods, &cancel)?;
-            wadalign::build_patch(&game_dir, &entries, &cancel)
+            let waiting = std::time::Instant::now();
+            let _gate = warm::plan_gate();
+            let waited_ms = u64::try_from(waiting.elapsed().as_millis()).unwrap_or(u64::MAX);
+            if waited_ms >= 50 {
+                info!(
+                    step = "plan_patch",
+                    waited_ms, "on-disk plan waited for a pick warm-up to finish its current step"
+                );
+            }
+            wadalign::stats::begin();
+            let result = collect_overlay_entries(&game_dir, &mods_dir, &mods, &cancel)
+                .and_then(|entries| wadalign::build_patch(&game_dir, &entries, &cancel));
+            (result, wadalign::stats::finish())
         }
     })
     .await
     .map_err(|e| InjectError::Process(format!("wadalign build task panicked: {e}")))?;
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match &result {
-        Ok(patch) => info!(
-            step = "plan_patch",
-            ms = started.elapsed().as_millis(),
-            slots = patch.slot_count(),
-            wads = patch.wads.len(),
-            "on-disk step done: patch planned"
-        ),
-        Err(e) => error!(
-            step = "plan_patch",
-            ms = started.elapsed().as_millis(),
-            err = %e,
-            "on-disk step failed: the patch could not be planned"
-        ),
+        Ok(patch) => stats.log_planned(elapsed_ms, patch.slot_count(), patch.wads.len()),
+        Err(e) => stats.log_failed(elapsed_ms, e),
     }
     result
 }
@@ -174,14 +197,14 @@ async fn apply_patch(
     match &result {
         Ok(written) => info!(
             step = "apply_patch",
-            ms = started.elapsed().as_millis(),
+            elapsed_ms = started.elapsed().as_millis(),
             slots,
             written,
             "on-disk step done: the game WAD files hold the patch"
         ),
         Err(e) => error!(
             step = "apply_patch",
-            ms = started.elapsed().as_millis(),
+            elapsed_ms = started.elapsed().as_millis(),
             slots,
             err = %e,
             "on-disk step failed: the patch was not written"
@@ -196,14 +219,18 @@ const RECONNECT_EXIT_POLL: std::time::Duration = std::time::Duration::from_milli
 const RECONNECT_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 async fn wait_briefly_for_exiting_game() {
-    let deadline = std::time::Instant::now() + RECONNECT_EXIT_WAIT;
-    while std::time::Instant::now() < deadline {
+    let started = std::time::Instant::now();
+    let mut timed_out = true;
+    while timed_out && started.elapsed() < RECONNECT_EXIT_WAIT {
         tokio::time::sleep(RECONNECT_EXIT_POLL).await;
-        if !game_is_running() {
-            debug!("Previous game process finished exiting before planning");
-            return;
-        }
+        timed_out = game_is_running();
     }
+    info!(
+        step = "wait_exiting_game",
+        waited_ms = started.elapsed().as_millis(),
+        timed_out,
+        "on-disk step done: waited for the previous game process to exit"
+    );
 }
 
 async fn wait_for_game_exit() -> bool {
@@ -217,22 +244,24 @@ async fn wait_for_game_exit() -> bool {
     false
 }
 
-fn game_is_running() -> bool {
-    bullet_platform::process::ProcessFinder::find_any_process(
-        &bullet_platform::game_version::GAME_EXES,
-    )
-    .ok()
-    .flatten()
-    .is_some()
-}
+static LISTING_FAILS: AtomicBool = AtomicBool::new(false);
 
-fn decoded_bin(entry: &crate::overlay_builder::OverlayEntry) -> Option<Vec<u8>> {
-    match bullet_wad::CompressionType::from_type_byte(entry.kind) {
-        Ok(bullet_wad::CompressionType::Raw) => Some(entry.data.clone()),
-        Ok(bullet_wad::CompressionType::Zstd) => {
-            bullet_wad::writer::decode_zstd_bounded(&entry.data, entry.uncompressed_size)
+fn game_is_running() -> bool {
+    match bullet_platform::process::ProcessFinder::find_any_process(
+        &bullet_platform::game_version::GAME_EXES,
+    ) {
+        Ok(found) => {
+            if LISTING_FAILS.swap(false, Ordering::Relaxed) {
+                info!("Process listing works again; the game process is checked normally");
+            }
+            found.is_some()
         }
-        _ => None,
+        Err(e) => {
+            if !LISTING_FAILS.swap(true, Ordering::Relaxed) {
+                warn!(error = %e, "Process listing failed; the game is treated as not running until it works again");
+            }
+            false
+        }
     }
 }
 
@@ -243,18 +272,23 @@ fn collect_overlay_entries(
     cancel: &AtomicBool,
 ) -> Result<Vec<wadalign::WadAlignInput>, InjectError> {
     let planned = crate::overlay_builder::plan_entries(game_dir, mods_dir, mods, cancel)?;
+    let mut clock = wadalign::stats::Clock::start();
     let decoded: Vec<(u64, Vec<u8>)> = planned
         .iter()
-        .filter_map(|e| decoded_bin(e).map(|data| (e.path_hash, data)))
+        .filter_map(|e| e.decoded().map(|data| (e.path_hash, data)))
         .collect();
+    let undecodable = planned.len() - decoded.len();
     let known_paths = crate::build::wadalign::borrow::scan_decoded(&decoded).paths;
     drop(decoded);
-    to_align_inputs(planned, &known_paths)
+    let inputs = to_align_inputs(planned, &known_paths, undecodable);
+    clock.lap(wadalign::stats::Step::Decode);
+    inputs
 }
 
 fn to_align_inputs(
     planned: Vec<crate::overlay_builder::OverlayEntry>,
     known_paths: &std::collections::HashMap<u64, String>,
+    undecodable: usize,
 ) -> Result<Vec<wadalign::WadAlignInput>, InjectError> {
     let mut entries = Vec::with_capacity(planned.len());
     let mut unnamed = 0usize;
@@ -290,85 +324,14 @@ fn to_align_inputs(
     }
     info!(
         changed = entries.len(),
-        unnamed, "Mod entries planned in memory; no overlay WAD is written for an on-disk patch"
+        unnamed,
+        undecodable,
+        "Mod entries planned in memory; no overlay WAD is written for an on-disk patch"
     );
     Ok(entries)
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::provider::{InjectionProvider, ProviderKind};
-
-    #[test]
-    fn on_disk_kind_roundtrip() {
-        assert_eq!(InjectionProvider::OnDisk.kind(), ProviderKind::OnDisk);
-        assert_eq!(
-            InjectionProvider::from_kind(ProviderKind::OnDisk).kind(),
-            ProviderKind::OnDisk
-        );
-    }
-
-    #[test]
-    fn on_disk_name() {
-        assert_eq!(InjectionProvider::OnDisk.name(), "on-disk");
-    }
-
-    #[test]
-    fn on_disk_capabilities() {
-        let caps = InjectionProvider::OnDisk.capabilities();
-        assert!(caps.builds_own_overlay);
-        assert!(caps.live_match_supported);
-    }
-
-    #[test]
-    fn no_mods_plans_no_entries_and_reads_no_overlay() {
-        let cancel = std::sync::atomic::AtomicBool::new(false);
-        let result = super::collect_overlay_entries(
-            std::path::Path::new("/nonexistent/game"),
-            std::path::Path::new("/nonexistent/mods"),
-            &[],
-            &cancel,
-        );
-        assert!(result.is_err(), "a game folder without WADs is an error");
-    }
-
-    fn planned(path_hash: u64, kind: u8) -> crate::overlay_builder::OverlayEntry {
-        crate::overlay_builder::OverlayEntry {
-            wad_relpath: std::path::PathBuf::from("Champions\\Vayne.wad.client"),
-            path_hash,
-            path: None,
-            data: vec![1, 2, 3, 4],
-            kind,
-            uncompressed_size: 4,
-            checksum: 0x1234,
-        }
-    }
-
-    #[test]
-    fn a_planned_entry_keeps_its_slot_facts_and_takes_the_path_its_hash_names() {
-        let named = "data/characters/vayne/skins/skin0.bin";
-        let hash = bullet_wad::hash::wad_path_hash(named);
-        let known = std::collections::HashMap::from([(hash, named.to_owned())]);
-
-        let out =
-            super::to_align_inputs(vec![planned(hash, 3), planned(7, 0)], &known).expect("convert");
-
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[0].path, named);
-        assert_eq!(out[0].path_hash, Some(hash));
-        assert_eq!(out[0].compression, bullet_wad::CompressionType::Zstd);
-        assert_eq!(out[0].uncompressed_size, 4);
-        assert_eq!(out[0].checksum, 0x1234);
-        assert_eq!(
-            out[0].wad_relpath.as_deref(),
-            Some(std::path::Path::new("Champions\\Vayne.wad.client"))
-        );
-        assert_eq!(out[1].path, "", "an entry no BIN names keeps no path");
-    }
-
-    #[test]
-    fn an_unknown_compression_type_is_an_error_not_a_silent_drop() {
-        let known = std::collections::HashMap::new();
-        assert!(super::to_align_inputs(vec![planned(9, 200)], &known).is_err());
-    }
-}
+mod tests;
+#[cfg(test)]
+mod warm_tests;

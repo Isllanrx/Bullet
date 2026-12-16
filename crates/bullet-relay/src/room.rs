@@ -1,5 +1,19 @@
 use super::*;
 
+pub fn extract_room_key(request: &str) -> Option<String> {
+    let first_line = request.lines().next()?;
+    let path = first_line.split_whitespace().nth(1)?;
+    let query = path.split_once('?')?;
+    for pair in query.1.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == "key" && is_valid_room_key(v) {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
 pub fn is_valid_room_key(key: &str) -> bool {
     key.len() == 32
         && key
@@ -66,7 +80,8 @@ impl Room {
         self.live_members() >= MAX_MEMBERS
     }
 
-    fn live_members(&self) -> usize {
+    #[must_use]
+    pub fn live_members(&self) -> usize {
         self.members
             .values()
             .filter(|m| !m.sender.is_closed())
@@ -104,8 +119,14 @@ impl Room {
                 }
                 Err(TrySendError::Closed(_)) => false,
             });
-        if skipped > 0 {
-            warn!(skipped, "Snapshot skipped for members with a full queue");
+        if skipped > 0
+            && let Some(count) = crate::limits::SNAPSHOT_SKIPS.admit(skipped as u64)
+        {
+            warn!(
+                count,
+                window_secs = crate::limits::WARN_EVERY_SECS,
+                "Snapshots skipped for members with a full queue"
+            );
         }
     }
 
@@ -125,6 +146,10 @@ impl Room {
 
     pub fn update_join(&mut self, session_id: usize, summoner_id: u64) -> usize {
         if !self.members.contains_key(&session_id) {
+            debug!(
+                session_id,
+                "Join ignored: the session is no longer in the room"
+            );
             return 0;
         }
         let before = self.members.len();
