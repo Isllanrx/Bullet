@@ -58,9 +58,6 @@ pub fn panel_links_for(
             auto_accept: bullet_platform::preferences::AUTO_ACCEPT.is_enabled(),
             injection: bullet_platform::preferences::INJECTION.is_enabled(),
             random_skin: bullet_platform::preferences::RANDOM_SKIN.is_enabled(),
-            light_loading: bullet_platform::preferences::LIGHT_LOADING.is_enabled(),
-            full_loading: bullet_platform::preferences::FULL_LOADING.is_enabled(),
-            full_loading_ssd: bullet_app::full_load::game_on_ssd(&game_dir),
             in_client_ui: bullet_platform::preferences::IN_CLIENT_UI.is_enabled(),
             autostart,
             reduce_motion: bullet_platform::preferences::REDUCE_MOTION.is_enabled(),
@@ -189,32 +186,6 @@ impl TrayActions {
                         "Random skin when none is chosen changed from the control panel"
                     ),
                     Err(e) => warn!(error = %e, "Could not change the random skin setting"),
-                }
-            }
-            bullet_platform::tray::TrayEvent::ToggleLightLoading
-                if bullet_platform::preferences::FULL_LOADING.is_enabled() =>
-            {
-                info!("Light loading stays off while full loading is on");
-            }
-            bullet_platform::tray::TrayEvent::ToggleLightLoading => {
-                match bullet_platform::preferences::LIGHT_LOADING.toggle() {
-                    Ok(enabled) => info!(
-                        enabled,
-                        "Light match loading changed from the control panel"
-                    ),
-                    Err(e) => warn!(error = %e, "Could not change the light match loading setting"),
-                }
-            }
-            bullet_platform::tray::TrayEvent::ToggleFullLoading => {
-                match bullet_platform::preferences::FULL_LOADING.toggle() {
-                    Ok(enabled) => {
-                        info!(enabled, "Full loading changed from the control panel");
-                        if enabled {
-                            bullet_app::full_load::turned_on();
-                            bullet_platform::panel::refresh_open_panel();
-                        }
-                    }
-                    Err(e) => warn!(error = %e, "Could not change the full loading setting"),
                 }
             }
             bullet_platform::tray::TrayEvent::ToggleInClientUi => {

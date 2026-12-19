@@ -9,7 +9,7 @@ pub mod write;
 
 pub use patch::WadAlignPatch;
 pub use stats::PatchStats;
-pub use write::{apply, restore, restore_from_disk, scan_unrestored};
+pub use write::{apply, restore, restore_from_disk, restore_remaining, scan_unrestored, staging};
 
 use stats::{entry_outcomes, report_unplaced};
 
@@ -306,11 +306,11 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
 
-    fn inp(path: &str, data: &[u8]) -> WadAlignInput {
+    fn make_inp(path: &str, path_hash: Option<u64>, data: &[u8]) -> WadAlignInput {
         WadAlignInput {
             path: path.into(),
             data: data.to_vec(),
-            path_hash: None,
+            path_hash,
             wad_relpath: None,
             compression: bullet_wad::wad::CompressionType::Zstd,
             uncompressed_size: data.len(),
@@ -318,16 +318,12 @@ mod tests {
         }
     }
 
+    fn inp(path: &str, data: &[u8]) -> WadAlignInput {
+        make_inp(path, None, data)
+    }
+
     fn inp_hash(hash: u64, data: &[u8]) -> WadAlignInput {
-        WadAlignInput {
-            path: String::new(),
-            data: data.to_vec(),
-            path_hash: Some(hash),
-            wad_relpath: None,
-            compression: bullet_wad::wad::CompressionType::Zstd,
-            uncompressed_size: data.len(),
-            checksum: 0,
-        }
+        make_inp("", Some(hash), data)
     }
 
     #[test]

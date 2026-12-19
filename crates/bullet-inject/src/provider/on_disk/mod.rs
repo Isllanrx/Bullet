@@ -1,3 +1,4 @@
+mod restore;
 pub mod warm;
 
 use std::sync::Arc;
@@ -8,7 +9,8 @@ use tracing::{debug, error, info, warn};
 use crate::{
     build::wadalign,
     error::InjectError,
-    injector::overlay_process::{OverlayProcess, PatcherSignal, ShutdownHook},
+    injector::overlay_process::{OverlayProcess, PatcherSignal},
+    ltf,
     pipeline::PipelineConfig,
 };
 
@@ -53,54 +55,90 @@ pub async fn spawn_on_disk(
     )?;
 
     let patch = Arc::new(patch);
-    apply_patch(game_dir.clone(), Arc::clone(&patch)).await?;
+    let mode = arm_patch(game_dir.clone(), Arc::clone(&patch)).await?;
     let _ = signal_tx.send(PatcherSignal::Armed); // ignore-ok: unbounded channel; receiver lives in OverlayProcess returned below
     let _ = signal_tx.send(PatcherSignal::Hooked); // ignore-ok: same
     info!(
         step = "armed",
         slots = patch.slot_count(),
+        staged = matches!(mode, restore::PatchMode::Staged),
         elapsed_ms = started.elapsed().as_millis(),
         "on-disk arming complete"
     );
-    let shutdown_hook: ShutdownHook = Box::new(move || {
-        Box::pin(async move {
-            let waited = std::time::Instant::now();
-            if game_is_running() {
-                info!("Game still running; waiting for it to exit before the patch is undone");
-                if !wait_for_game_exit().await {
-                    warn!(
-                        waited_ms = waited.elapsed().as_millis(),
-                        "The game outlived the wait; the patch stays and is undone before the next match"
-                    );
-                    return;
-                }
-            }
-            let waited_ms = waited.elapsed().as_millis();
+    Ok(restore::build_session(game_dir, patch, signal_rx, mode))
+}
+
+const SOURCES_NOT_READY: &str = "the game files this skin needs are not prepared yet, so the skin is refused. Bullet prepares the shared archives while it loads the game at start.";
+
+async fn arm_patch(
+    game_dir: std::path::PathBuf,
+    patch: Arc<wadalign::WadAlignPatch>,
+) -> Result<restore::PatchMode, InjectError> {
+    if patch.is_empty() {
+        return Ok(restore::PatchMode::Empty);
+    }
+    let prepared = {
+        let dir = game_dir.clone();
+        let patch_bg = Arc::clone(&patch);
+        tokio::task::spawn_blocking(move || wadalign::staging::prepare_sources(&dir, &patch_bg))
+            .await
+            .map_err(|e| InjectError::Process(format!("source preparation task panicked: {e}")))?
+    };
+    let pairs = match prepared {
+        Ok(pairs) => pairs,
+        Err(e) => {
+            error!(
+                step = "prepare_sources",
+                err = %e,
+                "Game files were not prepared"
+            );
+            Vec::new()
+        }
+    };
+    if pairs.is_empty() {
+        return Err(InjectError::Overlay(SOURCES_NOT_READY.to_owned()));
+    }
+
+    let wads = pairs.len();
+    let armed = {
+        let dir = game_dir.clone();
+        tokio::task::spawn_blocking(move || ltf::sources::prepare(&dir, &pairs))
+            .await
+            .map_err(|e| InjectError::Process(format!("source placement task panicked: {e}")))?
+    };
+    match armed {
+        Ok(armed_wads) => {
+            info!(
+                step = "prepare_sources",
+                wads = armed_wads,
+                "on-disk step done: the prepared game files are in place"
+            );
+            Ok(restore::PatchMode::Staged)
+        }
+        Err(e) => {
+            error!(
+                step = "prepare_sources",
+                wads,
+                err = %e,
+                "Game files were not prepared; the skin is refused instead of applied"
+            );
             let dir = game_dir.clone();
-            let result = tokio::task::spawn_blocking(move || wadalign::restore(&dir, &patch)).await;
-            let elapsed_ms = waited.elapsed().as_millis() - waited_ms;
-            let game_dir = game_dir.display();
-            match result {
-                Ok(Ok(n)) => info!(
-                    restored = n,
-                    waited_ms, elapsed_ms, "on-disk patch restored"
-                ),
-                Ok(Err(e)) => warn!(
-                    err = %e,
-                    %game_dir,
-                    waited_ms,
-                    elapsed_ms,
-                    "on-disk restore failed; WAD files may need manual recovery"
-                ),
-                Err(e) => warn!(err = %e, %game_dir, "on-disk restore task panicked"),
+            let patch_bg = Arc::clone(&patch);
+            if let Err(panic) = tokio::task::spawn_blocking(move || {
+                wadalign::staging::reset_sources(&dir, &patch_bg)
+            })
+            .await
+            {
+                warn!(
+                    err = %panic,
+                    "Cleanup task panicked; the files are prepared again before the next match"
+                );
             }
-        })
-    });
-    Ok(OverlayProcess::from_managed_session(
-        signal_rx,
-        None,
-        Some(shutdown_hook),
-    ))
+            Err(InjectError::Overlay(format!(
+                "the game files this skin needs could not be prepared ({e}); the skin is refused instead of applied"
+            )))
+        }
+    }
 }
 
 fn refuse_running_game(step: &'static str, reason: &str) -> Result<(), InjectError> {
@@ -117,6 +155,15 @@ fn refuse_running_game(step: &'static str, reason: &str) -> Result<(), InjectErr
 
 fn restore_previous_patch(game_dir: &std::path::Path) {
     let started = std::time::Instant::now();
+    if ltf::sources::is_prepared() {
+        let restored = ltf::sources::recover_pending();
+        warn!(
+            step = "restore_previous",
+            restored,
+            recovery = true,
+            "on-disk step done: files left prepared by an earlier match were put back"
+        );
+    }
     match wadalign::restore_from_disk(game_dir) {
         Ok(0) => debug!(
             step = "restore_previous",
@@ -181,34 +228,6 @@ async fn plan_patch(
     match &result {
         Ok(patch) => stats.log_planned(elapsed_ms, patch.slot_count(), patch.wads.len()),
         Err(e) => stats.log_failed(elapsed_ms, e),
-    }
-    result
-}
-
-async fn apply_patch(
-    game_dir: std::path::PathBuf,
-    patch: Arc<wadalign::WadAlignPatch>,
-) -> Result<usize, InjectError> {
-    let started = std::time::Instant::now();
-    let slots = patch.slot_count();
-    let result = tokio::task::spawn_blocking(move || wadalign::apply(&game_dir, &patch))
-        .await
-        .map_err(|e| InjectError::Process(format!("wadalign apply task panicked: {e}")))?;
-    match &result {
-        Ok(written) => info!(
-            step = "apply_patch",
-            elapsed_ms = started.elapsed().as_millis(),
-            slots,
-            written,
-            "on-disk step done: the game WAD files hold the patch"
-        ),
-        Err(e) => error!(
-            step = "apply_patch",
-            elapsed_ms = started.elapsed().as_millis(),
-            slots,
-            err = %e,
-            "on-disk step failed: the patch was not written"
-        ),
     }
     result
 }

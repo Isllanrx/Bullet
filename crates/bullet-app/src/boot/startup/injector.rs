@@ -39,6 +39,13 @@ pub fn injector_unusable(paths: &trigger::ResolvedPaths) -> bool {
                 warn_if_manager_outdated(text);
             }
             if chosen.kind == ProviderKind::OnDisk {
+                if bullet_inject::ltf::sources::is_prepared() {
+                    let restored = bullet_inject::ltf::sources::recover_pending();
+                    warn!(
+                        restored,
+                        "Files left prepared by a previous session were put back"
+                    );
+                }
                 let dirty = bullet_inject::wadalign::scan_unrestored(&paths.game_dir);
                 if !dirty.is_empty() {
                     warn!(

@@ -8,6 +8,30 @@ use crate::overlay_process::OverlayProcess;
 
 pub const IS_LINKED: bool = false;
 
+pub mod sources {
+    use std::path::{Path, PathBuf};
+    use std::time::SystemTime;
+
+    pub fn prepare(_game_dir: &Path, _pairs: &[(PathBuf, PathBuf)]) -> Result<usize, String> {
+        Err("Private module is not linked in this build".to_owned())
+    }
+
+    #[must_use]
+    pub fn is_prepared() -> bool {
+        false
+    }
+
+    pub fn recover_pending() -> usize {
+        0
+    }
+
+    pub fn forget_state() {}
+
+    pub async fn settle_when_ready(_game_dir: &Path, _game_started_at: SystemTime) -> bool {
+        false
+    }
+}
+
 pub const MIN_MANAGER_VERSION: (u16, u16, u16) = (1, 33, 0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]

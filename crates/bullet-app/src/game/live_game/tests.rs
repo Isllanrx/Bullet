@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex};
+
 use super::logs::newest_game_log;
 use super::*;
 
@@ -221,4 +223,56 @@ fn a_crashed_game_in_reconnect_ends_the_match_so_its_log_is_read() {
     for phase in [GamePhase::Lobby, GamePhase::EndOfGame, GamePhase::None] {
         assert!(!match_running(phase, || true), "{phase:?}");
     }
+}
+
+#[test]
+fn has_entered_game_requires_players_and_active_match_signal() {
+    let mut data = parse_all_game_data(&sample()).expect("shape");
+    assert!(has_entered_game(&data));
+
+    data.game_time = 0.0;
+    assert!(has_entered_game(&data), "GameStart event confirms entry");
+
+    data.events.clear();
+    assert!(
+        !has_entered_game(&data),
+        "zero time without GameStart must not confirm entry"
+    );
+
+    data.game_time = 0.1;
+    assert!(has_entered_game(&data), "positive game_time confirms entry");
+
+    data.players.clear();
+    assert!(
+        !has_entered_game(&data),
+        "empty roster must not confirm entry"
+    );
+}
+
+#[test]
+fn match_watch_signals_entered_game_once_per_match_and_clears_on_end() {
+    let live = LiveGame::default();
+    let mut rx = live.entered_game_rx();
+    assert_eq!(*rx.borrow_and_update(), 0);
+    assert!(!live.is_in_live_game());
+
+    let mut watch = MatchWatch {
+        last_event: -1,
+        ..MatchWatch::default()
+    };
+    let data = parse_all_game_data(&sample()).expect("shape");
+    let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+    watch.observe(&data, &live, t0, None);
+    assert!(live.is_in_live_game());
+    assert_eq!(*rx.borrow_and_update(), 1);
+
+    watch.observe(&data, &live, t0 + Duration::from_secs(5), None);
+    assert_eq!(
+        *rx.borrow(),
+        1,
+        "second poll in same match must not re-fire"
+    );
+
+    live.clear_entered_game();
+    assert!(!live.is_in_live_game());
 }
