@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use tracing::{debug, error, info, warn};
 use xxhash_rust::xxh3::xxh3_64;
 
-fn state_dir() -> Option<PathBuf> {
+pub(super) fn state_dir() -> Option<PathBuf> {
     std::env::var("LOCALAPPDATA")
         .ok()
         .map(|d| PathBuf::from(d).join("Bullet").join("state"))
@@ -34,7 +34,7 @@ struct AppliedWad {
     slots: Vec<AppliedSlot>,
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) {
+pub(super) fn write_atomic(path: &Path, bytes: &[u8]) {
     let tmp = path.with_extension("tmp");
     if std::fs::write(&tmp, bytes).is_ok() {
         if std::fs::rename(&tmp, path).is_err() {

@@ -12,9 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use bullet_platform::disk::DiskKind;
 use bullet_platform::tray::TrayController;
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
@@ -30,10 +29,8 @@ static GATE: OnceLock<watch::Sender<bool>> = OnceLock::new();
 const COVERAGE_LASTS: Duration = Duration::from_secs(20 * 60);
 
 static COVERED: OnceLock<Mutex<Coverage>> = OnceLock::new();
-static ON_SSD: Mutex<Option<(PathBuf, bool)>> = Mutex::new(None);
 static TRAY: Mutex<Option<TrayController>> = Mutex::new(None);
 static PENDING: Mutex<Vec<Notice>> = Mutex::new(Vec::new());
-static REQUESTED: Notify = Notify::const_new();
 
 fn gate() -> &'static watch::Sender<bool> {
     GATE.get_or_init(|| watch::channel(true).0)
@@ -122,31 +119,6 @@ pub fn covered(path: &Path, size: u64) -> bool {
         .covers(path, size, Instant::now())
 }
 
-fn cached_on_ssd(
-    slot: &Mutex<Option<(PathBuf, bool)>>,
-    game_dir: &Path,
-    probe: impl FnOnce(&Path) -> bool,
-) -> bool {
-    let mut cached = slot
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((dir, on_ssd)) = cached.as_ref()
-        && dir == game_dir
-    {
-        return *on_ssd;
-    }
-    let on_ssd = !game_dir.as_os_str().is_empty() && probe(game_dir);
-    *cached = Some((game_dir.to_path_buf(), on_ssd));
-    on_ssd
-}
-
-#[must_use]
-pub fn game_on_ssd(game_dir: &Path) -> bool {
-    cached_on_ssd(&ON_SSD, game_dir, |dir| {
-        bullet_platform::disk::disk_kind(dir) == DiskKind::SolidState
-    })
-}
-
 fn league_running() -> bool {
     league_seen(bullet_platform::process::ProcessFinder::find_any_process(
         &LEAGUE_PROCESSES,
@@ -217,65 +189,63 @@ pub fn record_play(state_dir: &Path, state: &bullet_core::state::AppState) {
     }
 }
 
-fn light_loading_off() {
-    let light = &bullet_platform::preferences::LIGHT_LOADING;
-    if !light.is_enabled() {
-        return;
-    }
-    match light.set_enabled(false) {
-        Ok(()) => info!("Light loading turned off because full loading is on"),
-        Err(e) => warn!(error = %e, "Could not turn light loading off while full loading is on"),
-    }
-}
-
-pub fn turned_on() {
-    light_loading_off();
-    REQUESTED.notify_one();
-}
+const LEAGUE_CLOSE_POLL: Duration = Duration::from_secs(2);
 
 pub fn start(
     supervisor: &mut bullet_core::supervisor::Supervisor,
     game_dir: &Path,
     state_dir: &Path,
 ) {
-    let at_boot = bullet_platform::preferences::FULL_LOADING.load().then(|| {
-        light_loading_off();
-        GateGuard::close()
-    });
+    let guard = GateGuard::close();
     let game_dir = game_dir.to_path_buf();
     let state_dir = state_dir.to_path_buf();
     supervisor.spawn_oneshot("full-load", move |token| async move {
-        if let Some(guard) = at_boot {
-            session::run(game_dir.clone(), state_dir.clone(), token.clone(), guard).await;
+        if wait_until_league_is_closed(&token).await {
+            session::run(game_dir.clone(), state_dir, token, guard).await;
+            warm_sources(&game_dir).await;
+        } else {
+            drop(guard);
         }
-        let enabled = || bullet_platform::preferences::FULL_LOADING.is_enabled();
-        serve_requests(&token, &REQUESTED, enabled, || {
-            let guard = GateGuard::close();
-            session::run(game_dir.clone(), state_dir.clone(), token.clone(), guard)
-        })
-        .await;
     });
 }
 
-async fn serve_requests<F, Fut>(
-    token: &CancellationToken,
-    requests: &Notify,
-    enabled: impl Fn() -> bool,
-    mut run: F,
-) where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = ()>,
-{
+async fn warm_sources(game_dir: &Path) {
+    let guard = GateGuard::close();
+    let dir = game_dir.to_path_buf();
+    let seeded = tokio::task::spawn_blocking(move || {
+        bullet_inject::wadalign::staging::warm_shared_sources(&dir)
+    })
+    .await;
+    drop(guard);
+    match seeded {
+        Ok(0) => {}
+        Ok(wads) => info!(wads, "The shared game archives are prepared"),
+        Err(e) => {
+            warn!(error = %e, "The file preparation task panicked; the next match refuses the skin")
+        }
+    }
+}
+
+async fn wait_until_league_is_closed(token: &CancellationToken) -> bool {
+    if !league_running() {
+        return true;
+    }
+    info!(
+        "League of Legends is already open; Bullet arms nothing and full loading waits for it to close"
+    );
+    deliver(Notice::LeagueOpen);
+    let waiting_since = Instant::now();
     loop {
         tokio::select! {
-            () = token.cancelled() => return,
-            () = requests.notified() => {}
+            () = token.cancelled() => return false,
+            () = tokio::time::sleep(LEAGUE_CLOSE_POLL) => {}
         }
-        if !enabled() {
-            debug!("Full loading was requested but is off again; nothing to do");
-            continue;
+        if !league_running() {
+            info!(
+                waited_ms = u64::try_from(waiting_since.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "League of Legends closed; full loading starts now"
+            );
+            return true;
         }
-        info!("Full loading starts now because it was turned on in the control panel");
-        run().await;
     }
 }

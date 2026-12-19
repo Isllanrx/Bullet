@@ -13,6 +13,7 @@ use tracing::{debug, error, info, warn};
 
 mod arm;
 mod lifecycle;
+mod live_restore;
 mod prepare;
 mod session;
 mod support;
@@ -29,7 +30,7 @@ use arming::{ArmedPatcher, Arming, next_armed};
 pub use paths::{ResolvedPaths, ToolsSource, required_tool_files, tools_ready};
 use prepare::paths;
 use session::resume_for_reconnect;
-use support::{match_ended, note_wanted, prefer_lazy_wad_checks};
+use support::{match_ended, note_wanted};
 
 static LAST_PROVIDER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 static LAST_MISSING_GAME_DIR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);

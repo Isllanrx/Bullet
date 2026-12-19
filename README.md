@@ -8,8 +8,9 @@
   Open-source League of Legends skin changer and custom mod manager (<code>.fantome</code> / <code>.modpkg</code>) for Windows and macOS, written in Rust.
 </p>
 
-> [!CAUTION]
-> **Bullet is currently not functional: Riot Vanguard closes the game with a file integrity violation, so do not use it.**
+> [!IMPORTANT]
+> **Bullet is functional.** Open Bullet first, wait for its loading to finish, and only then start League of
+> Legends. If the game is already open, Bullet arms nothing and waits for it to close.
 
 <p align="center">
   <a href="https://github.com/Isllanrx/Bullet/actions/workflows/ci.yml"><img src="https://github.com/Isllanrx/Bullet/actions/workflows/ci.yml/badge.svg" alt="CI"></a>

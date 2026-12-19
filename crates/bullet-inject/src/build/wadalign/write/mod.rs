@@ -1,4 +1,5 @@
 mod recovery;
+pub mod staging;
 
 pub use recovery::{restore_from_disk, scan_unrestored};
 
@@ -6,7 +7,7 @@ use super::patch::{SlotPatch, WadAlignPatch};
 use super::plan::Placement;
 use crate::error::InjectError;
 use bullet_wad::align::holds_patch;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -133,6 +134,18 @@ pub(super) fn original_times(file: &std::fs::File) -> Option<std::fs::FileTimes>
     Some(times)
 }
 
+pub(super) fn file_times_for_copy(file: &std::fs::File) -> Option<std::fs::FileTimes> {
+    let times = original_times(file)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTimesExt;
+        if let Ok(created) = file.metadata().and_then(|m| m.created()) {
+            return Some(times.set_created(created));
+        }
+    }
+    Some(times)
+}
+
 pub(super) fn restore_times(file: &std::fs::File, stamp: Option<std::fs::FileTimes>, wad: &Path) {
     let Some(times) = stamp else {
         warn!(wad = %wad.display(), "WAD timestamps could not be read, so the file keeps the time of this write");
@@ -193,6 +206,14 @@ pub fn apply(game_dir: &Path, patch: &WadAlignPatch) -> Result<usize, InjectErro
 }
 
 pub fn restore(game_dir: &Path, patch: &WadAlignPatch) -> Result<usize, InjectError> {
+    restore_remaining(game_dir, patch, &HashSet::new())
+}
+
+pub fn restore_remaining(
+    game_dir: &Path,
+    patch: &WadAlignPatch,
+    already_restored: &HashSet<PathBuf>,
+) -> Result<usize, InjectError> {
     let _serialized = hold_patch_lock();
     if LIVE_PATCH_KEY.load(Ordering::SeqCst) != patch.key {
         info!(
@@ -207,6 +228,9 @@ pub fn restore(game_dir: &Path, patch: &WadAlignPatch) -> Result<usize, InjectEr
     let mut stopped: Option<(PathBuf, u64)> = None;
     'wads: for (wad, slots) in write_order(patch).into_iter().rev() {
         let full = resolve(game_dir, wad);
+        if already_restored.contains(&full) {
+            continue;
+        }
         let mut file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -233,10 +257,20 @@ pub fn restore(game_dir: &Path, patch: &WadAlignPatch) -> Result<usize, InjectEr
             restored,
             "Slot no longer holds Bullet bytes; restore stopped here and the recovery state is kept"
         ),
-        None if restored > 0 => recovery::clear_recovery_state(),
+        None if restored > 0 || !already_restored.is_empty() => recovery::clear_recovery_state(),
         None => {}
     }
     Ok(restored)
+}
+
+#[cfg(test)]
+static TEST_PATCH_SEQUENCE: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub(super) fn one_patch_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    TEST_PATCH_SEQUENCE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]

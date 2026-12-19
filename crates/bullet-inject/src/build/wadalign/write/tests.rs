@@ -7,14 +7,6 @@ use bullet_wad::writer::Payload;
 use bullet_wad::{WadFile, WadWriter, WriterEntry};
 use std::sync::Arc;
 
-static PATCH_SEQUENCE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn one_patch_at_a_time() -> std::sync::MutexGuard<'static, ()> {
-    PATCH_SEQUENCE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 fn temp_wad(bytes: &[u8]) -> PathBuf {
     let name = format!(
         "bullet-wadalign-{}-{}.wad.client",

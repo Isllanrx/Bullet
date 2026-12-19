@@ -1,12 +1,15 @@
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::error::InjectError;
+use io::stop_child;
+pub(crate) use io::{HostOutput, read_host_output};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PatcherSignal {
@@ -21,6 +24,12 @@ pub(crate) type ShutdownHook = Box<
         + 'static,
 >;
 
+pub type LiveRestoreHook = Box<
+    dyn FnOnce() -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
+        + Send
+        + 'static,
+>;
+
 pub struct OverlayProcess {
     pub(crate) child: Option<Child>,
     pub(crate) _stdin: Option<ChildStdin>,
@@ -29,6 +38,8 @@ pub struct OverlayProcess {
     pub(crate) _stderr_reader: Option<tokio::task::JoinHandle<()>>,
     pub(crate) hooked: bool,
     pub(crate) shutdown_hook: Option<ShutdownHook>,
+    pub(crate) live_restore_hook: Option<LiveRestoreHook>,
+    pub(crate) live_restored: Option<Arc<AtomicBool>>,
     pub(crate) status_error_logged: bool,
 }
 
@@ -51,6 +62,8 @@ impl OverlayProcess {
             _stderr_reader: stderr_reader,
             hooked: false,
             shutdown_hook: None,
+            live_restore_hook: None,
+            live_restored: None,
             status_error_logged: false,
         }
     }
@@ -69,8 +82,46 @@ impl OverlayProcess {
             _stderr_reader: None,
             hooked: false,
             shutdown_hook,
+            live_restore_hook: None,
+            live_restored: None,
             status_error_logged: false,
         }
+    }
+
+    #[must_use]
+    pub fn from_managed_session_for_test(
+        signals: mpsc::UnboundedReceiver<PatcherSignal>,
+        hook: LiveRestoreHook,
+    ) -> Self {
+        Self::from_managed_session(signals, None, None)
+            .with_live_restore(hook, Arc::new(AtomicBool::new(false)))
+    }
+
+    #[must_use]
+    pub(crate) fn with_live_restore(
+        mut self,
+        hook: LiveRestoreHook,
+        live_restored: Arc<AtomicBool>,
+    ) -> Self {
+        self.live_restore_hook = Some(hook);
+        self.live_restored = Some(live_restored);
+        self
+    }
+
+    #[must_use]
+    pub fn supports_live_restore(&self) -> bool {
+        self.live_restore_hook.is_some()
+    }
+
+    pub fn take_live_restore(&mut self) -> Option<LiveRestoreHook> {
+        self.live_restore_hook.take()
+    }
+
+    #[must_use]
+    pub fn was_restored_live(&self) -> bool {
+        self.live_restored
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
     }
 
     pub async fn spawn_ltk_standalone_host(
@@ -146,6 +197,9 @@ impl OverlayProcess {
     }
 
     pub fn ready_for_next_game(&mut self) -> Result<(), i32> {
+        if self.was_restored_live() {
+            return Err(0);
+        }
         if let Some(code) = self.exited() {
             return Err(code);
         }
@@ -241,90 +295,8 @@ impl OverlayProcess {
     }
 }
 
-async fn stop_child(mut child: Child) -> (Option<u32>, Option<i32>, bool) {
-    let pid = child.id();
-    match tokio::time::timeout(Duration::from_millis(150), child.wait()).await {
-        Ok(Ok(status)) => (pid, status.code(), false),
-        first => {
-            if let Ok(Err(e)) = first {
-                debug!(pid = ?pid, error = %e, "Overlay process status unreadable on stdin close; terminating it");
-            }
-            match child.kill().await {
-                Ok(()) => match child.wait().await {
-                    Ok(status) => (pid, status.code(), true),
-                    Err(e) => {
-                        warn!(pid = ?pid, error = %e, "Overlay process killed; its exit status could not be read");
-                        (pid, None, true)
-                    }
-                },
-                Err(e) => {
-                    warn!(pid = ?pid, error = %e, "Failed to terminate overlay process");
-                    (pid, None, false)
-                }
-            }
-        }
-    }
-}
-
 pub(crate) fn elapsed_ms(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
-}
-
-pub(crate) struct HostOutput {
-    pub(crate) host: &'static str,
-    pub(crate) stream: &'static str,
-    pub(crate) spawned: Instant,
-    pub(crate) classify: fn(&str) -> Option<PatcherSignal>,
-}
-
-pub(crate) fn read_host_output<R>(
-    output: HostOutput,
-    source: R,
-    tx: mpsc::UnboundedSender<PatcherSignal>,
-) -> tokio::task::JoinHandle<()>
-where
-    R: AsyncRead + Unpin + Send + 'static,
-{
-    let HostOutput {
-        host,
-        stream,
-        spawned,
-        classify,
-    } = output;
-    tokio::spawn(async move {
-        let mut reader = BufReader::new(source);
-        let mut line = String::new();
-        let mut lines = 0u64;
-        let mut last_signal = None;
-        let failure = loop {
-            line.clear();
-            match reader.read_line(&mut line).await {
-                Ok(0) => break None,
-                Ok(_) => {}
-                Err(e) => break Some(e),
-            }
-            lines += 1;
-            let trimmed = line.trim();
-            let signal = classify(trimmed);
-            if signal != Some(PatcherSignal::Failed) {
-                debug!(host, stream, line = trimmed, "Patcher output");
-            }
-            let Some(signal) = signal else {
-                continue;
-            };
-            if signal != PatcherSignal::Failed && last_signal != Some(signal) {
-                info!(host, stream, signal = ?signal, since_spawn_ms = elapsed_ms(spawned), "Patcher state changed");
-            }
-            last_signal = Some(signal);
-            let _ = tx.send(signal); // ignore-ok: the receiver is gone once the overlay process is dropped
-        };
-        match failure {
-            None => info!(host, stream, lines, last_signal = ?last_signal, "Patcher output closed"),
-            Some(e) => {
-                warn!(host, stream, lines, last_signal = ?last_signal, error = %e, "Patcher output unreadable; reader stopped")
-            }
-        }
-    })
 }
 
 impl Drop for OverlayProcess {
@@ -352,6 +324,7 @@ impl Drop for OverlayProcess {
 }
 
 pub mod eol;
+mod io;
 pub(crate) mod ltk_host;
 pub(crate) mod native;
 

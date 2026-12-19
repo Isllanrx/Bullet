@@ -13,7 +13,6 @@ pub enum Outcome {
     Partial,
     Aborted,
     Skipped,
-    NotNeeded,
 }
 
 impl Outcome {
@@ -24,7 +23,6 @@ impl Outcome {
             Self::Partial => "partial",
             Self::Aborted => "aborted",
             Self::Skipped => "skipped",
-            Self::NotNeeded => "not_needed",
         }
     }
 }
@@ -35,7 +33,6 @@ pub enum Reason {
     Memory,
     LeagueOpened,
     LeagueOpen,
-    Ssd,
     GameDirUnknown,
     User,
     Shutdown,
@@ -52,7 +49,6 @@ impl Reason {
             Self::Memory => "memory",
             Self::LeagueOpened => "league_opened",
             Self::LeagueOpen => "league_open",
-            Self::Ssd => "ssd",
             Self::GameDirUnknown => "game_dir_unknown",
             Self::User => "user",
             Self::Shutdown => "shutdown",
@@ -81,9 +77,6 @@ pub enum Decision {
 pub fn decide(guard: &Guard) -> Decision {
     if !guard.game_dir_known {
         return Decision::Stop(Outcome::Skipped, Reason::GameDirUnknown);
-    }
-    if guard.disk == DiskKind::SolidState {
-        return Decision::Stop(Outcome::NotNeeded, Reason::Ssd);
     }
     if guard.league_running {
         return Decision::Stop(Outcome::Skipped, Reason::LeagueOpen);

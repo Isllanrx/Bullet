@@ -53,7 +53,7 @@ pub struct OverlayFingerprint {
     pub total_bytes: u64,
 }
 
-fn compute_header_checksum(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn compute_header_checksum(path: &Path) -> Option<(u64, u64)> {
     read_header_checksum(path)
         .inspect_err(|e| {
             if e.kind() != std::io::ErrorKind::NotFound {

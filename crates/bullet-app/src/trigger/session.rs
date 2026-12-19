@@ -40,6 +40,31 @@ pub(super) fn resume_for_reconnect(
     }
 }
 
+#[derive(Default)]
+pub(super) struct SessionFlags {
+    pub(super) injected: bool,
+    pub(super) tools_missing_reported: bool,
+    pub(super) injection_off_reported: bool,
+    pub(super) lcu_divergence_seen: Option<u32>,
+    pub(super) failed_arm: Option<ArmKey>,
+    pub(super) last_wanted: Option<WantedSkin>,
+}
+
+impl SessionFlags {
+    pub(super) fn reset(&mut self) {
+        self.injected = false;
+        self.tools_missing_reported = false;
+        self.injection_off_reported = false;
+        self.lcu_divergence_seen = None;
+        self.failed_arm = None;
+        self.last_wanted = None;
+    }
+
+    pub(super) fn any_active(&self) -> bool {
+        self.injected || self.tools_missing_reported || self.injection_off_reported
+    }
+}
+
 pub(super) struct MatchClock {
     started: std::time::Instant,
     arm_id: Option<u64>,

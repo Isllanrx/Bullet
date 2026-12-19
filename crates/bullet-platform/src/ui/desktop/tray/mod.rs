@@ -35,8 +35,6 @@ pub enum TrayEvent {
     ToggleInjection,
 
     ToggleRandomSkin,
-    ToggleLightLoading,
-    ToggleFullLoading,
     ToggleInClientUi,
 
     Quit,

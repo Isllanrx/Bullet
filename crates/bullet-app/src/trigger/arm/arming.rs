@@ -197,9 +197,6 @@ impl InjectionTrigger {
     )> {
         let mods = self.collect_mods(key, true).await?;
         let game_dir = self.effective_game_dir(None);
-        if bullet_platform::preferences::LIGHT_LOADING.is_enabled() {
-            prefer_lazy_wad_checks(&game_dir);
-        }
         let config = self.pipeline_config(game_dir);
         let provider = config.provider_kind;
         let pipeline = InjectionPipeline::new(config, Some(self.state_tx.clone()));

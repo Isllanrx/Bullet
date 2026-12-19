@@ -23,14 +23,11 @@ pub fn log_profile_resolution() {
 
 pub fn log_settings() {
     use bullet_platform::preferences::{
-        AUTO_ACCEPT, FULL_LOADING, IN_CLIENT_UI, INJECTION, LIGHT_LOADING, NOTIFICATIONS,
-        RANDOM_SKIN, load_reduce_motion,
+        AUTO_ACCEPT, IN_CLIENT_UI, INJECTION, NOTIFICATIONS, RANDOM_SKIN, load_reduce_motion,
     };
     info!(
         injection = INJECTION.load(),
         random_skin = RANDOM_SKIN.load(),
-        light_loading = LIGHT_LOADING.load(),
-        full_loading = FULL_LOADING.load(),
         in_client_ui = IN_CLIENT_UI.load(),
         reduce_motion = load_reduce_motion(),
         notifications = NOTIFICATIONS.load(),

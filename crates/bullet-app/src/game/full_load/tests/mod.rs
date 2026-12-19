@@ -1,6 +1,5 @@
 mod plan;
 mod reader;
-mod requests;
 
 use super::policy::*;
 use super::recent::RecentPlay;
@@ -107,14 +106,6 @@ fn the_guard_covers_every_row_of_the_decision_table() {
         ),
         (
             Guard {
-                disk: DiskKind::SolidState,
-                ..run
-            },
-            Outcome::NotNeeded,
-            Reason::Ssd,
-        ),
-        (
-            Guard {
                 league_running: true,
                 ..run
             },
@@ -154,7 +145,6 @@ fn only_user_visible_endings_raise_a_notice() {
         Some(Notice::Skipped)
     );
     for (outcome, reason) in [
-        (Outcome::NotNeeded, Reason::Ssd),
         (Outcome::Skipped, Reason::GameDirUnknown),
         (Outcome::Aborted, Reason::Shutdown),
         (Outcome::Done, Reason::None),
@@ -270,25 +260,19 @@ fn coverage_lasts_twenty_minutes_and_ends_with_the_match() {
 }
 
 #[test]
-fn the_ssd_answer_is_kept_per_game_folder() {
-    let slot = std::sync::Mutex::new(None);
-    let probes = std::cell::Cell::new(0);
-    let probe = |_: &std::path::Path| {
-        probes.set(probes.get() + 1);
-        true
+fn a_game_on_an_ssd_still_runs_the_full_loading() {
+    let run = Guard {
+        game_dir_known: true,
+        disk: DiskKind::SolidState,
+        league_running: false,
+        budget: MIN_BUDGET_BYTES,
     };
-    let first = std::path::Path::new("C:\\Games\\League");
-    let second = std::path::Path::new("D:\\Games\\League");
-    assert!(super::cached_on_ssd(&slot, first, probe));
-    assert!(super::cached_on_ssd(&slot, first, probe));
-    assert_eq!(probes.get(), 1, "the same folder is probed once");
-    assert!(super::cached_on_ssd(&slot, second, probe));
-    assert_eq!(probes.get(), 2, "a new folder is probed again");
-    assert!(!super::cached_on_ssd(
-        &slot,
-        std::path::Path::new(""),
-        probe
-    ));
+    assert_eq!(
+        decide(&run),
+        Decision::Run {
+            budget: MIN_BUDGET_BYTES
+        }
+    );
 }
 
 #[test]
