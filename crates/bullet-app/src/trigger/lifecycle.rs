@@ -3,16 +3,11 @@ use super::*;
 impl InjectionTrigger {
     pub async fn run(&self, token: CancellationToken) {
         let mut state_rx = self.state_rx.clone();
-        let mut injected_session = false;
+        let mut flags = session::SessionFlags::default();
         let mut active_overlay: Option<bullet_inject::overlay_process::OverlayProcess> = None;
         let mut armed: Option<ArmedPatcher> = None;
         let mut arming: Option<Arming<'_>> = None;
         let mut pending_arm: Option<ArmRequest> = None;
-        let mut lcu_divergence_seen: Option<u32> = None;
-        let mut failed_arm: Option<ArmKey> = None;
-        let mut last_wanted: Option<WantedSkin> = None;
-        let mut tools_missing_reported = false;
-        let mut injection_off_reported = false;
         let mut ltf_warmed = false;
         let prewarm_slot = support::MapPrewarmSlot::default();
         let mut last_repair_epoch = bullet_app::control_panel::repair_epoch();
@@ -20,6 +15,7 @@ impl InjectionTrigger {
         let mut leftover_games = LeftoverGames::default();
         let mut ahead = warm::Ahead::new();
         let mut current_match: Option<session::MatchClock> = None;
+        let mut live_restore = live_restore::LiveRestoreTracker::new();
         let mut helpers = bullet_core::supervisor::Supervisor::new(token.child_token());
         bullet_app::full_load::wait_open(&token).await;
 
@@ -32,21 +28,17 @@ impl InjectionTrigger {
 
         while !token.is_cancelled() {
             let arm_at = pending_arm.as_ref().map(|request| request.due);
+            let restore_at = live_restore.due();
 
             tokio::select! {
                 _ = token.cancelled() => break,
 
-                () = async {
-                    match arm_at {
-                        Some(due) => tokio::time::sleep_until(due).await,
-                        None => std::future::pending().await,
-                    }
-                } => {
+                () = live_restore::wait_until(arm_at) => {
                     if let Some(request) = pending_arm.take() {
 
                         if !tools_ready(&self.paths) {
-                            if !tools_missing_reported {
-                                tools_missing_reported = true;
+                            if !flags.tools_missing_reported {
+                                flags.tools_missing_reported = true;
                                 warn!(
                                     tools = %self.paths.tools_dir.display(),
                                     entry_id = ?request.key.entry_id,
@@ -81,6 +73,7 @@ impl InjectionTrigger {
                             previous.overlay.shutdown().await;
                         }
                         if let Some(running) = active_overlay.take() {
+                            live_restore.cancel();
                             info!(
                                 entry_id = ?request.key.entry_id,
                                 "A new pick arrived; stopping the patcher that served the previous one"
@@ -103,14 +96,15 @@ impl InjectionTrigger {
                             entry_id = ?finished.key.entry_id,
                             "The patcher could not be armed; this pick is not retried until the selection changes, and the game-start path will build against the running game"
                         );
-                        failed_arm = Some(finished.key);
+                        flags.failed_arm = Some(finished.key);
                     }
                     arming = None;
                     armed = result;
-                    lcu_divergence_seen = None;
+                    flags.lcu_divergence_seen = None;
                 }
 
                 done = ahead.next_done() => self.warm_finished(&mut ahead, done),
+                () = live_restore::wait_until(restore_at) => live_restore.fire(&mut active_overlay, &mut helpers),
 
                 res = state_rx.changed() => {
                     if res.is_err() {
@@ -154,17 +148,19 @@ impl InjectionTrigger {
 
                     if !bullet_platform::preferences::INJECTION.is_enabled() {
                         if let Some(overlay) = active_overlay.take() {
+                            live_restore.cancel();
                             info!(phase = ?state.phase, "Skin injection turned off; stopping the running patcher so a reconnect loads the game's own files");
                             overlay.shutdown().await;
                         }
                     }
 
                     if state.phase == GamePhase::Reconnect {
-                        failed_arm = None;
-                        if injected_session {
-                            injected_session = false;
+                        flags.failed_arm = None;
+                        if flags.injected {
+                            live_restore.cancel();
+                            flags.injected = false;
                             pending_arm = None;
-                            lcu_divergence_seen = None;
+                            flags.lcu_divergence_seen = None;
                             let wanted = wanted_skin_when(&state, bullet_platform::preferences::INJECTION.is_enabled());
                             let arm_id = session::match_arm_id(current_match.as_ref());
                             (armed, active_overlay) = resume_for_reconnect(active_overlay.take(), wanted, arm_id);
@@ -172,29 +168,22 @@ impl InjectionTrigger {
                         }
                     }
 
-                    if injected_session
+                    if flags.injected
                         && !state.phase.is_in_game()
-                        && !matches!(
-                            state.phase,
-                            GamePhase::WaitingForStats | GamePhase::PreEndOfGame
-                        )
+                        && !matches!(state.phase, GamePhase::WaitingForStats | GamePhase::PreEndOfGame)
                     {
+                        live_restore.cancel();
                         session::end_match(&mut current_match, state.phase, active_overlay.is_some());
                         leftover_games.record_running();
-                        injected_session = false;
-                        tools_missing_reported = false;
-                        injection_off_reported = false;
+                        flags.reset();
                         pending_arm = None;
-                        lcu_divergence_seen = None;
-                        failed_arm = None;
-                        last_wanted = None;
                         session::stop_patchers(active_overlay.take(), armed.take(), "match_ended").await;
                         set_injection_status(&self.state_tx, InjectionStatus::Idle);
                     }
 
                     let reconnecting = state.phase == GamePhase::Reconnect;
-                    if state.phase.is_in_game() && !reconnecting && !injected_session {
-                        injected_session = true;
+                    if state.phase.is_in_game() && !reconnecting && !flags.injected {
+                        flags.injected = true;
                         let last_second = pending_arm.take();
 
                         if !bullet_platform::preferences::INJECTION.is_enabled() {
@@ -233,8 +222,8 @@ impl InjectionTrigger {
                         }
 
                         if armed.is_none() && !tools_ready(&self.paths) {
-                            if !tools_missing_reported {
-                                tools_missing_reported = true;
+                            if !flags.tools_missing_reported {
+                                flags.tools_missing_reported = true;
                                 warn!(
                                     tools = %self.paths.tools_dir.display(),
                                     "Game started without the injection tools; nothing is injected this match"
@@ -248,21 +237,22 @@ impl InjectionTrigger {
                         active_overlay = self
                             .handle_game_start(&state, armed.take(), &exclude, &token)
                             .await;
+                        live_restore.arm_for_match(active_overlay.as_ref());
                         leftover_games.record_running();
-                    } else if (state.phase.is_champ_select() || arms_in_lobby(&state) || reconnecting) && !injected_session {
+                    } else if (state.phase.is_champ_select() || arms_in_lobby(&state) || reconnecting) && !flags.injected {
                         let injection_enabled = bullet_platform::preferences::INJECTION.is_enabled();
-                        if !injection_enabled && !injection_off_reported {
-                            injection_off_reported = true;
+                        if !injection_enabled && !flags.injection_off_reported {
+                            flags.injection_off_reported = true;
                             info!("Skin injection is turned off; this pick will not be injected");
                         }
                         let wanted = wanted_skin_when(&state, injection_enabled);
-                        note_wanted(&mut last_wanted, wanted, state.phase);
-                        if failed_arm.is_some_and(|failed| match wanted {
+                        note_wanted(&mut flags.last_wanted, wanted, state.phase);
+                        if flags.failed_arm.is_some_and(|failed| match wanted {
                             WantedSkin::Nothing => true,
                             WantedSkin::Skin(key) => key != failed,
                             WantedSkin::Unknown => false,
                         }) {
-                            failed_arm = None;
+                            flags.failed_arm = None;
                         }
 
                         if armed.as_ref().is_some_and(|a| should_disarm(wanted, a.key)) {
@@ -288,11 +278,11 @@ impl InjectionTrigger {
                         let divergence = armed.as_ref().filter(|a| !a.key.lobby).and_then(|a| {
                             let registered = a.lcu_skin?;
                             let live = state.selected_skin_id?;
-                            (live != registered && lcu_divergence_seen != Some(live))
+                            (live != registered && flags.lcu_divergence_seen != Some(live))
                                 .then_some((a.key, registered, live))
                         });
                         if let Some((key, registered, live)) = divergence {
-                            lcu_divergence_seen = Some(live);
+                            flags.lcu_divergence_seen = Some(live);
                             info!(
                                 registered,
                                 live,
@@ -316,7 +306,7 @@ impl InjectionTrigger {
                         let current = armed.as_ref().map(|a| a.key).or_else(|| arming.as_ref().map(|a| a.key));
                         match arm_decision(wanted, current) {
                             ArmDecision::Settled => pending_arm = None,
-                            ArmDecision::Schedule(request) if failed_arm == Some(request.key) => {
+                            ArmDecision::Schedule(request) if flags.failed_arm == Some(request.key) => {
                                 if pending_arm.take().is_some() {
                                     debug!(entry_id = ?request.key.entry_id, "Same pick already failed to arm; not scheduling it again");
                                 }
@@ -344,9 +334,7 @@ impl InjectionTrigger {
                             }
                         }
                     } else if state.phase.is_between_matches()
-                        && (injected_session
-                            || tools_missing_reported
-                            || injection_off_reported
+                        && (flags.any_active()
                             || armed.is_some()
                             || arming.is_some()
                             || active_overlay.is_some()
@@ -354,24 +342,20 @@ impl InjectionTrigger {
                     {
                         info!(
                             phase = ?state.phase,
-                            injected_session,
+                            injected_session = flags.injected,
                             armed = armed.is_some(),
                             building = arming.is_some(),
                             pending = pending_arm.is_some(),
                             running = active_overlay.is_some(),
                             "Injection session reset for the next match"
                         );
+                        live_restore.cancel();
                         session::end_match(&mut current_match, state.phase, active_overlay.is_some());
-                        if injected_session || active_overlay.is_some() {
+                        if flags.injected || active_overlay.is_some() {
                             leftover_games.record_running();
                         }
-                        injected_session = false;
-                        tools_missing_reported = false;
-                        injection_off_reported = false;
+                        flags.reset();
                         pending_arm = None;
-                        lcu_divergence_seen = None;
-                        failed_arm = None;
-                        last_wanted = None;
                         if let Some(abandoned) = arming.take() {
                             info!(
                                 entry_id = ?abandoned.key.entry_id,
@@ -382,13 +366,14 @@ impl InjectionTrigger {
                         session::stop_patchers(active_overlay.take(), armed.take(), "session_reset").await;
                         set_injection_status(&self.state_tx, InjectionStatus::Idle);
                     }
-                    let busy = injected_session || armed.is_some() || arming.is_some();
+                    let busy = flags.injected || armed.is_some() || arming.is_some();
                     let busy = busy || pending_arm.is_some() || active_overlay.is_some();
                     self.update_warm(&mut ahead, &state, busy);
                 }
             }
         }
 
+        live_restore.cancel();
         ahead.stop().await;
         helpers.shutdown().await;
         drop(arming);

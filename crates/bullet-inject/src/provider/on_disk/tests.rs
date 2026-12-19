@@ -72,3 +72,28 @@ fn an_unknown_compression_type_is_an_error_not_a_silent_drop() {
     let known = std::collections::HashMap::new();
     assert!(super::to_align_inputs(vec![planned(9, 200)], &known, 0).is_err());
 }
+
+#[tokio::test]
+async fn live_restored_overlay_forces_reconnect_to_rearm() {
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag_hook = std::sync::Arc::clone(&flag);
+    let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut overlay =
+        crate::injector::overlay_process::OverlayProcess::from_managed_session(rx, None, None)
+            .with_live_restore(
+                Box::new(move || {
+                    Box::pin(async move {
+                        flag_hook.store(true, std::sync::atomic::Ordering::SeqCst);
+                        true
+                    })
+                }),
+                flag,
+            );
+    assert!(overlay.supports_live_restore());
+    assert!(overlay.ready_for_next_game().is_ok());
+
+    let hook = overlay.take_live_restore().expect("hook");
+    assert!(hook().await);
+    assert!(overlay.was_restored_live());
+    assert_eq!(overlay.ready_for_next_game(), Err(0));
+}

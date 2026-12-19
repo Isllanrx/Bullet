@@ -151,7 +151,7 @@ pub struct HostSlot {
 
 pub type HostIndex = HashMap<String, Vec<HostSlot>>;
 
-const LENDER_WADS: [&str; 7] = [
+const SHARED_WADS: [&str; 7] = [
     "Global.wad.client",
     "UI.wad.client",
     "Bootstrap.windows.wad.client",
@@ -246,7 +246,7 @@ pub fn map_copy_slots<'a>(
 }
 
 fn lends_slots(name: &str) -> bool {
-    LENDER_WADS
+    SHARED_WADS
         .iter()
         .any(|wad| name == bullet_wad::hash::mount_name(wad))
 }
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn the_archives_that_lend_slots_match_the_game_index_keys() {
-        for wad in LENDER_WADS {
+        for wad in SHARED_WADS {
             assert!(lends_slots(&bullet_wad::hash::mount_name(wad)));
             assert!(!lends_slots(wad));
         }

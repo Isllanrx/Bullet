@@ -11,9 +11,6 @@ fn empty_snapshot(repair: PanelRepair) -> PanelSnapshot {
         auto_accept: false,
         injection: true,
         random_skin: false,
-        light_loading: false,
-        full_loading: false,
-        full_loading_ssd: false,
         in_client_ui: false,
         autostart: false,
         reduce_motion: false,
@@ -135,11 +132,6 @@ fn every_language_fills_every_label() {
             ("diagnostics", &labels.section_diagnostics),
             ("injection", &labels.injection),
             ("random", &labels.random_skin),
-            ("light", &labels.light_loading),
-            ("full", &labels.full_loading),
-            ("full hint", &labels.full_loading_hint),
-            ("full ssd", &labels.full_loading_ssd),
-            ("light off", &labels.light_loading_off),
             ("in client", &labels.in_client_ui),
             ("mode title", &labels.mode_title),
             ("mode window", &labels.mode_window),
@@ -166,49 +158,4 @@ fn every_language_fills_every_label() {
             assert!(!value.is_empty(), "{language:?} {name}");
         }
     }
-}
-
-#[test]
-fn full_loading_on_turns_the_light_loading_toggle_off_and_unclickable() {
-    i_slint_backend_testing::init_no_event_loop();
-    let window = ControlPanel::new().expect("panel");
-    window
-        .window()
-        .set_size(slint::LogicalSize::new(460.0, 1600.0));
-    let text = Language::Portuguese.text();
-    window.set_labels(labels(text));
-    window.set_tab(1);
-    let fired = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let sink = fired.clone();
-    window.on_action(move |action| sink.borrow_mut().push(action));
-
-    let mut both = empty_snapshot(PanelRepair::default());
-    both.light_loading = true;
-    both.full_loading = true;
-    render(&window, &both);
-    let light = ElementHandle::find_by_accessible_label(&window, text.menu_light_loading)
-        .next()
-        .expect("light loading toggle");
-    assert_eq!(light.accessible_checked(), Some(false));
-    assert_eq!(light.accessible_enabled(), Some(false));
-    assert_eq!(
-        light.accessible_description().as_deref(),
-        Some(text.panel_light_loading_off)
-    );
-    light.invoke_accessible_default_action();
-    assert!(fired.borrow().is_empty());
-
-    both.full_loading = false;
-    render(&window, &both);
-    let light = ElementHandle::find_by_accessible_label(&window, text.menu_light_loading)
-        .next()
-        .expect("light loading toggle with full loading off");
-    assert_eq!(light.accessible_checked(), Some(true));
-    assert_eq!(light.accessible_enabled(), Some(true));
-    assert_eq!(
-        light.accessible_description().as_deref(),
-        Some(text.panel_light_loading_hint)
-    );
-    light.invoke_accessible_default_action();
-    assert_eq!(fired.borrow().len(), 1);
 }

@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use bullet_core::phase::GamePhase;
@@ -10,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 const LIVE_URL: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
+const PRE_ENTRY_POLL_EVERY: Duration = Duration::from_secs(1);
 const POLL_EVERY: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const GAME_LOG_SETTLE: Duration = Duration::from_secs(8);
@@ -17,83 +17,10 @@ const MAX_GAME_LOG_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MATCH_SCREENSHOTS: usize = 12;
 const KEPT_AUTOMATIC_EXPORTS: usize = 5;
 const MAX_LOGGED_ERRORS: usize = 30;
-const SILENT_POLLS_BEFORE_WARNING: u32 = 6;
+const SILENT_POLLS_BEFORE_WARNING: u32 = 30;
 
 static LOOKUP_FAILURE_LOGGED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct LiveSnapshot {
-    pub observed_at: SystemTime,
-    pub game_time: f64,
-    pub champion: String,
-    pub skin_id: i64,
-    pub skin_name: String,
-}
-
-type MatchHook = Box<dyn Fn(bool) + Send + Sync>;
-
-#[derive(Clone, Default)]
-pub struct LiveGame {
-    snapshot: Arc<Mutex<Option<LiveSnapshot>>>,
-    on_match: Arc<Mutex<Option<MatchHook>>>,
-}
-
-impl std::fmt::Debug for LiveGame {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LiveGame")
-            .field("snapshot", &self.latest())
-            .finish_non_exhaustive()
-    }
-}
-
-impl LiveGame {
-    #[must_use]
-    pub fn latest(&self) -> Option<LiveSnapshot> {
-        match self.snapshot.lock() {
-            Ok(slot) => slot.clone(),
-            Err(e) => {
-                debug!(error = %e, "Live game snapshot lock poisoned; no snapshot");
-                None
-            }
-        }
-    }
-
-    pub fn on_match(&self, hook: MatchHook) {
-        match self.on_match.lock() {
-            Ok(mut slot) => *slot = Some(hook),
-            Err(e) => warn!(error = %e, "Match hook lock poisoned; the hook was not registered"),
-        }
-    }
-
-    fn match_changed(&self, playing: bool) {
-        match self.on_match.lock() {
-            Ok(slot) => {
-                if let Some(hook) = slot.as_ref() {
-                    hook(playing);
-                }
-            }
-            Err(e) => {
-                warn!(playing, error = %e, "Match hook lock poisoned; the hook was not called")
-            }
-        }
-    }
-
-    #[must_use]
-    pub fn game_time_at(&self, when: SystemTime) -> Option<f64> {
-        let snapshot = self.latest()?;
-        game_time_for(&[(snapshot.observed_at, snapshot.game_time)], when)
-    }
-
-    fn set(&self, snapshot: Option<LiveSnapshot>) {
-        match self.snapshot.lock() {
-            Ok(mut slot) => *slot = snapshot,
-            Err(e) => {
-                debug!(error = %e, "Live game snapshot lock poisoned; the snapshot was not stored")
-            }
-        }
-    }
-}
 
 #[derive(Default)]
 struct MatchWatch {
@@ -103,6 +30,7 @@ struct MatchWatch {
     last_event: i64,
     polls: u32,
     answered: u32,
+    entered_game: bool,
     roster_logged: bool,
     warned_event_ids: bool,
     warned_silence: bool,
@@ -120,6 +48,10 @@ impl MatchWatch {
     ) {
         self.answered += 1;
         self.timeline.push((now, data.game_time));
+        if !self.entered_game && has_entered_game(data) {
+            self.entered_game = true;
+            live.mark_entered_game(data);
+        }
         if !self.roster_logged {
             if data.players.is_empty() {
                 return self.finish(data, live, now, selected_skin_id);
@@ -282,6 +214,7 @@ pub async fn run(
                     "Match ended; live game data stopped"
                 );
                 live.match_changed(false);
+                live.clear_entered_game();
                 live.set(None);
                 let since = current.started.unwrap_or(SystemTime::UNIX_EPOCH);
                 let timeline = std::mem::take(&mut current.timeline);
@@ -329,6 +262,11 @@ pub async fn run(
                 }
             }
         }
+        let poll_interval = if watch.as_ref().is_some_and(|w| !w.entered_game) {
+            PRE_ENTRY_POLL_EVERY
+        } else {
+            POLL_EVERY
+        };
         tokio::select! {
             _ = token.cancelled() => break,
             changed = state_rx.changed() => {
@@ -336,7 +274,7 @@ pub async fn run(
                     break;
                 }
             }
-            () = tokio::time::sleep(POLL_EVERY), if watch.is_some() || phase == GamePhase::Reconnect => {}
+            () = tokio::time::sleep(poll_interval), if watch.is_some() || phase == GamePhase::Reconnect => {}
         }
     }
 }
@@ -369,12 +307,14 @@ fn game_alive() -> bool {
 }
 
 mod data;
+mod handle;
 mod logs;
 
 use data::describe;
 pub use data::{
     AllGameData, GameEvent, Player, format_game_time, game_time_for, parse_all_game_data,
 };
+pub use handle::{LiveGame, LiveSnapshot, has_entered_game};
 use logs::close_match;
 pub use logs::{GameLogFacts, game_logs_dir, match_screenshots, parse_game_log};
 
