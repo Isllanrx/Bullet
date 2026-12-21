@@ -62,6 +62,97 @@ crate = "i-slint-core-macros"
 allow = ["LicenseRef-Slint-Royalty-free-2.0"]
 crate = "i-slint-renderer-software"
 
+
+[[licenses.clarify]]
+crate = "bullet-app"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0x3465842c }]
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-MITNC-1.0"]
+crate = "bullet-app"
+
+[[licenses.clarify]]
+crate = "bullet-classic"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0x3465842c }]
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-MITNC-1.0"]
+crate = "bullet-classic"
+
+[[licenses.clarify]]
+crate = "bullet-core"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0x3465842c }]
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-MITNC-1.0"]
+crate = "bullet-core"
+
+[[licenses.clarify]]
+crate = "bullet-inject"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0x3465842c }]
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-MITNC-1.0"]
+crate = "bullet-inject"
+
+[[licenses.clarify]]
+crate = "bullet-lcu"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0x3465842c }]
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-MITNC-1.0"]
+crate = "bullet-lcu"
+
+[[licenses.clarify]]
+crate = "bullet-party"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0x3465842c }]
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-MITNC-1.0"]
+crate = "bullet-party"
+
+[[licenses.clarify]]
+crate = "bullet-platform"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0x3465842c }]
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-MITNC-1.0"]
+crate = "bullet-platform"
+
+[[licenses.clarify]]
+crate = "bullet-relay"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0x3465842c }]
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-MITNC-1.0"]
+crate = "bullet-relay"
+
+[[licenses.clarify]]
+crate = "bullet-wad"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0x3465842c }]
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-MITNC-1.0"]
+crate = "bullet-wad"
+
+[[licenses.clarify]]
+crate = "xtask"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../LICENSE", hash = 0x3465842c }]
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-MITNC-1.0"]
+crate = "xtask"
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
