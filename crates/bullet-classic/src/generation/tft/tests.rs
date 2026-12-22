@@ -4,10 +4,10 @@ use bullet_wad::writer::{WadWriter, optimal_raw};
 
 use super::*;
 
-struct TempDir(PathBuf);
+pub(super) struct TempDir(PathBuf);
 
 impl TempDir {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
             "bullet_tft_test_{tag}_{}_{}",
             std::process::id(),
@@ -19,7 +19,7 @@ impl TempDir {
         Self(dir)
     }
 
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -43,50 +43,36 @@ fn sample_prop(record_key: &str) -> Vec<u8> {
     serialize_prop_file(&file).expect("valid prop")
 }
 
-fn write_test_wad(path: &Path, entries: Vec<(&str, Vec<u8>)>) {
+pub(super) fn write_hashed_wad(path: &Path, entries: Vec<(u64, Vec<u8>)>) {
     let mut writer = WadWriter::default();
-    for (p, data) in entries {
-        writer.insert(wad_path_hash(p), optimal_raw(data).expect("encode"));
+    for (hash, data) in entries {
+        writer.insert(hash, optimal_raw(data).expect("encode"));
     }
     writer.write_to_file(path, &|| false).expect("write wad");
 }
 
+fn write_test_wad(path: &Path, entries: Vec<(&str, Vec<u8>)>) {
+    write_hashed_wad(
+        path,
+        entries
+            .into_iter()
+            .map(|(p, data)| (wad_path_hash(p), data))
+            .collect(),
+    );
+}
+
 #[test]
-fn builds_tft_mod_remapping_tactician_boom_portal_and_arena() {
-    let dir = TempDir::new("full");
+fn builds_tft_mod_remapping_the_tactician_bin() {
+    let dir = TempDir::new("tactician");
     let game_dir = dir.path().join("Game");
     let mods_dir = dir.path().join("mods");
 
     let target_tactician = "data/characters/petpenguknight/skins/skin12.bin";
-    let target_boom = "data/loadouts/tftdamageskins/boom_star.bin";
-    let target_portal = "data/loadouts/tftzoomskins/portal_void.bin";
-    let target_arena = "data/maps/shipping/map22/arena_celestial.materials.bin";
-
     write_test_wad(
         &game_dir.join("DATA/FINAL/Companions.wad.client"),
         vec![(
             target_tactician,
             sample_prop("characters/petpenguknight/skins/skin12"),
-        )],
-    );
-    write_test_wad(
-        &game_dir.join("DATA/FINAL/Global.wad.client"),
-        vec![
-            (
-                target_boom,
-                sample_prop("loadouts/tftdamageskins/boom_star"),
-            ),
-            (
-                target_portal,
-                sample_prop("loadouts/tftzoomskins/portal_void"),
-            ),
-        ],
-    );
-    write_test_wad(
-        &game_dir.join("DATA/FINAL/Maps/Shipping/Map22.wad.client"),
-        vec![(
-            target_arena,
-            sample_prop("maps/shipping/map22/arena_celestial.materials"),
         )],
     );
 
@@ -98,27 +84,7 @@ fn builds_tft_mod_remapping_tactician_boom_portal_and_arena() {
             target_path: target_tactician.into(),
             name: "Chibi Pengu".into(),
         }),
-        boom: Some(TftSwap {
-            donor_id: 1,
-            donor_path: "data/loadouts/tftdamageskins/base.bin".into(),
-            target_id: 99,
-            target_path: target_boom.into(),
-            name: "Star Boom".into(),
-        }),
-        portal: Some(TftSwap {
-            donor_id: 1,
-            donor_path: "data/loadouts/tftzoomskins/base.bin".into(),
-            target_id: 42,
-            target_path: target_portal.into(),
-            name: "Void Portal".into(),
-        }),
-        arena: Some(TftSwap {
-            donor_id: 1,
-            donor_path: "data/maps/shipping/map22/base.materials.bin".into(),
-            target_id: 77,
-            target_path: target_arena.into(),
-            name: "Celestial Arena".into(),
-        }),
+        ..TftLoadout::default()
     };
 
     let built = build_tft_mod(&game_dir, &mods_dir, &loadout).expect("build ok");
@@ -137,21 +103,6 @@ fn builds_tft_mod_remapping_tactician_boom_portal_and_arena() {
     assert_eq!(
         parsed.entries[0].key_hash,
         prop_key_hash("characters/pettftavatar/skins/skin1")
-    );
-    assert!(
-        mod_root
-            .join("WAD/Global.wad.client/data/loadouts/tftdamageskins/base.bin")
-            .is_file()
-    );
-    assert!(
-        mod_root
-            .join("WAD/Global.wad.client/data/loadouts/tftzoomskins/base.bin")
-            .is_file()
-    );
-    assert!(
-        mod_root
-            .join("WAD/Map22.wad.client/data/maps/shipping/map22/base.materials.bin")
-            .is_file()
     );
 }
 

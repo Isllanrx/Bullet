@@ -102,6 +102,9 @@ pub fn spawn_ltk_update_check(
     offer: crate::boot::update::UpdateOffer,
     ltk_notice: &bullet_app::ltk_update::LtkUpdateNotice,
 ) {
+    if !bullet_inject::provider::LTK_ENABLED {
+        return;
+    }
     let state_rx_ltk = offer.state_rx.clone();
     let check = bullet_app::ltk_update::LtkUpdateCheck {
         state_dir: offer.state_dir.clone(),

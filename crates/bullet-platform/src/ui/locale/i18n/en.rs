@@ -305,4 +305,6 @@ No: keep this version; you can update later from the download page.",
     full_loading_skipped_league_open: "League of Legends is open. Bullet arms nothing until you close it, and full loading continues as soon as it is closed.",
     full_loading_skipped_memory: "Full loading skipped: not enough free memory right now.",
     full_loading_cancelled_body: "Full loading skipped. Bullet carries on normally.",
+    loader_takeover_title: "Replace the client plugin loader?",
+    loader_takeover_body: "Another client plugin loader is registered and blocks Bullet's in-client interface.\n\nReplace it with Bullet? The previous loader comes back automatically when Bullet's in-client interface is turned off.",
 };

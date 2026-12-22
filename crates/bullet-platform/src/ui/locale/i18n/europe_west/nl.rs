@@ -285,4 +285,6 @@ pub(crate) static DUTCH: Text = Text {
     full_loading_skipped_league_open: "League of Legends is open. Bullet doet niets totdat je het sluit; het volledige laden gaat daarna verder.",
     full_loading_skipped_memory: "Volledig laden overgeslagen: er is nu niet genoeg vrij geheugen.",
     full_loading_cancelled_body: "Volledig laden overgeslagen. Bullet werkt gewoon verder.",
+    loader_takeover_title: "De pluginlader van de client vervangen?",
+    loader_takeover_body: "Er is een andere pluginlader voor de client geregistreerd die de interface van Bullet in de client blokkeert.\n\nVervangen door Bullet? De vorige lader komt automatisch terug wanneer de interface van Bullet in de client wordt uitgeschakeld.",
 };

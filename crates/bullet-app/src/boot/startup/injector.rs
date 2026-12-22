@@ -71,14 +71,15 @@ pub fn injector_unusable(paths: &trigger::ResolvedPaths) -> bool {
 
         let refusal = injector_refusal(&paths.native_host_exe, &paths.native_dll_path);
         if let Some(refusal) = &refusal {
-            let installed = std::env::current_exe()
-                .is_ok_and(|exe| bullet_app::self_update::is_installed_copy(&exe));
+            let tools_can_serve = bullet_inject::provider::LTK_ENABLED
+                && std::env::current_exe()
+                    .is_ok_and(|exe| bullet_app::self_update::is_installed_copy(&exe));
             let game_known = paths.game_dir.join("DATA").join("FINAL").is_dir();
-            if bullet_app::startup::waits_for_game_folder(refusal, installed, game_known) {
+            if bullet_app::startup::waits_for_game_folder(refusal, tools_can_serve, game_known) {
                 warn!(
                     tools = %paths.tools_dir.display(),
                     diagnostics = %selection.summary(),
-                    "No injection provider yet: this copy was not installed by the setup and the League folder is not known; Bullet starts and looks for the game again when a skin is prepared"
+                    "No injection provider yet: the League folder is not known; Bullet starts and looks for the game again when a skin is prepared"
                 );
                 return false;
             }
@@ -127,6 +128,9 @@ fn warn_if_manager_outdated(text: &bullet_platform::i18n::Text) {
     use bullet_platform::i18n::fill;
     use bullet_platform::version::{display_version, format_version};
 
+    if !bullet_inject::provider::LTK_ENABLED {
+        return;
+    }
     match check_manager_install() {
         ManagerInstallState::Ready { path, version } => {
             let ver = version.map_or_else(|| "unknown".into(), format_version);

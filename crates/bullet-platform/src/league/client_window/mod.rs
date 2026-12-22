@@ -1,8 +1,12 @@
+mod backdrop;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
 mod windows;
 
+pub use backdrop::{BackdropValues, WindowBackdrop, backdrop_values};
+#[cfg(windows)]
+pub use backdrop::{set_window_backdrop, set_window_dark_mode};
 #[cfg(target_os = "macos")]
 pub use macos::{client_window_state, overlay_placement};
 #[cfg(target_os = "macos")]

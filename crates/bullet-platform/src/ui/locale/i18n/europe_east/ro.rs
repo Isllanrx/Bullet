@@ -285,4 +285,6 @@ pub(crate) static ROMANIAN: Text = Text {
     full_loading_skipped_league_open: "League of Legends este deschis. Bullet nu face nimic pana nu il inchizi; incarcarea completa continua imediat dupa.",
     full_loading_skipped_memory: "Încărcare completă omisă: acum nu este destulă memorie liberă.",
     full_loading_cancelled_body: "Încărcare completă omisă. Bullet continuă normal.",
+    loader_takeover_title: "Înlocuiești încărcătorul de pluginuri al clientului?",
+    loader_takeover_body: "Un alt încărcător de pluginuri pentru client este înregistrat și blochează interfața Bullet din client.\n\nÎl înlocuiești cu Bullet? Încărcătorul anterior revine automat când interfața Bullet din client este dezactivată.",
 };

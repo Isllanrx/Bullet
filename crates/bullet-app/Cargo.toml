@@ -17,6 +17,9 @@ path = "src/lib.rs"
 name = "bullet"
 path = "src/main.rs"
 
+[features]
+ltk = ["bullet-inject/ltk"]
+
 [dependencies]
 bullet-core = { path = "../bullet-core" }
 bullet-platform = { path = "../bullet-platform" }

@@ -37,8 +37,12 @@ pub fn injector_refusal(host: &Path, dll: &Path) -> Option<InjectorRefusal> {
 }
 
 #[must_use]
-pub fn waits_for_game_folder(refusal: &InjectorRefusal, installed: bool, game_known: bool) -> bool {
-    matches!(refusal, InjectorRefusal::Missing) && !installed && !game_known
+pub fn waits_for_game_folder(
+    refusal: &InjectorRefusal,
+    tools_can_serve: bool,
+    game_known: bool,
+) -> bool {
+    matches!(refusal, InjectorRefusal::Missing) && !tools_can_serve && !game_known
 }
 
 #[cfg(test)]

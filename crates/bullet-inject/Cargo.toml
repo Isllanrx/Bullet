@@ -8,6 +8,9 @@ license-file.workspace = true
 publish = false
 description = "Injection pipeline: mod checks, native overlay builder, injector host, suspension guard"
 
+[features]
+ltk = []
+
 [dependencies]
 bullet-core = { path = "../bullet-core" }
 bullet-platform = { path = "../bullet-platform" }

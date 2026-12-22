@@ -285,4 +285,6 @@ pub(crate) static JAPANESE: Text = Text {
     full_loading_skipped_league_open: "League of Legends が起動しています。閉じるまで Bullet は何もしません。閉じるとフルロードが続行します。",
     full_loading_skipped_memory: "完全読み込みをスキップしました: 現在、空きメモリが足りません。",
     full_loading_cancelled_body: "完全読み込みをスキップしました。Bullet は通常どおり動作します。",
+    loader_takeover_title: "クライアントのプラグインローダーを置き換えますか？",
+    loader_takeover_body: "別のクライアント用プラグインローダーが登録されており、クライアント内の Bullet の画面を妨げています。\n\nBullet に置き換えますか？クライアント内の Bullet の画面をオフにすると、元のローダーは自動的に戻ります。",
 };

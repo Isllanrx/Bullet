@@ -12,7 +12,7 @@ impl InjectionTrigger {
 
         let (champion_id, live_skin_id) = self.reread_selection(state).await;
 
-        let (target, mods, party, lobby) = {
+        let (target, mods, party, lobby, queue) = {
             let state = self.state_rx.borrow();
             let (party, _) = party_skins(&state);
             (
@@ -20,7 +20,20 @@ impl InjectionTrigger {
                 state.mods.clone(),
                 bullet_core::party::party_fingerprint(&party),
                 state.lobby.clone(),
+                state.queue.clone(),
             )
+        };
+
+        let armed = match armed {
+            Some(armed) if armed.key.serves_tft(queue.as_ref()) => {
+                info!(
+                    tft = armed.key.tft,
+                    live_champion = ?champion_id,
+                    "Injecting the TFT cosmetics armed in the lobby"
+                );
+                return self.confirm_armed(armed, 0, started_at).await;
+            }
+            other => other,
         };
 
         let Some(champ_id) = champion_id else {

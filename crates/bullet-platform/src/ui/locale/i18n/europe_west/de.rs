@@ -285,4 +285,6 @@ pub(crate) static GERMAN: Text = Text {
     full_loading_skipped_league_open: "League of Legends ist geoeffnet. Bullet tut nichts, bis du es schliesst; das vollstaendige Laden wird danach fortgesetzt.",
     full_loading_skipped_memory: "Vollständiges Laden übersprungen: gerade nicht genug freier Arbeitsspeicher.",
     full_loading_cancelled_body: "Vollständiges Laden übersprungen. Bullet läuft normal weiter.",
+    loader_takeover_title: "Plugin-Loader des Clients ersetzen?",
+    loader_takeover_body: "Ein anderer Plugin-Loader für den Client ist registriert und blockiert die Oberfläche von Bullet im Client.\n\nDurch Bullet ersetzen? Der vorherige Loader kehrt automatisch zurück, wenn die Oberfläche von Bullet im Client ausgeschaltet wird.",
 };

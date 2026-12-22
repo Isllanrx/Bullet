@@ -285,4 +285,6 @@ pub(crate) static FRENCH: Text = Text {
     full_loading_skipped_league_open: "League of Legends est ouvert. Bullet n'agit pas tant que vous ne le fermez pas ; le chargement complet reprend des sa fermeture.",
     full_loading_skipped_memory: "Chargement complet ignoré : mémoire libre insuffisante pour le moment.",
     full_loading_cancelled_body: "Chargement complet ignoré. Bullet continue normalement.",
+    loader_takeover_title: "Remplacer le chargeur de plugins du client ?",
+    loader_takeover_body: "Un autre chargeur de plugins du client est enregistré et bloque l'interface de Bullet dans le client.\n\nLe remplacer par Bullet ? L'ancien chargeur revient automatiquement quand l'interface de Bullet dans le client est désactivée.",
 };

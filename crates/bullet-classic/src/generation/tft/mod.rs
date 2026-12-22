@@ -8,8 +8,47 @@ use tracing::{debug, info, warn};
 
 use crate::error::ClassicError;
 
+mod catalog;
+
+use catalog::{GLOBAL_WAD, GlobalCatalog, apply_catalog_swap};
+
 pub const TFT_MOD_FOLDER: &str = "bullet_tft_cosmetics";
 pub const DEFAULT_TACTICIAN_DONOR: &str = "data/characters/pettftavatar/skins/skin1.bin";
+const COMPANIONS_WAD: &str = "Companions.wad.client";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TftSkip {
+    InvalidPath,
+    SameEntry,
+    EntryMissing,
+    NoCatalogBin,
+    CatalogUnreadable,
+    DonorItemMissing,
+    TargetItemMissing,
+}
+
+impl TftSkip {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidPath => "invalid_path",
+            Self::SameEntry => "same_entry",
+            Self::EntryMissing => "entry_missing",
+            Self::NoCatalogBin => "no_catalog_bin",
+            Self::CatalogUnreadable => "catalog_unreadable",
+            Self::DonorItemMissing => "donor_item_missing",
+            Self::TargetItemMissing => "target_item_missing",
+        }
+    }
+}
+
+fn category_label(category: TftCategory) -> &'static str {
+    match category {
+        TftCategory::Tactician => "tactician",
+        TftCategory::Boom => "boom",
+        TftCategory::Portal => "portal",
+        TftCategory::Arena => "arena",
+    }
+}
 
 fn normalize_asset_path(raw: &str) -> Option<String> {
     let clean = raw
@@ -57,53 +96,20 @@ fn remap_prop_bytes(
     Ok(serialize_prop_file(&prop)?)
 }
 
-fn wad_path_for(game_dir: &Path, category: TftCategory) -> PathBuf {
+fn candidate_wads(game_dir: &Path) -> [PathBuf; 3] {
     let final_dir = game_dir.join("DATA").join("FINAL");
-    match category {
-        TftCategory::Tactician => final_dir.join("Companions.wad.client"),
-        TftCategory::Boom | TftCategory::Portal => final_dir.join("Global.wad.client"),
-        TftCategory::Arena => final_dir
-            .join("Maps")
-            .join("Shipping")
-            .join("Map22.wad.client"),
-    }
-}
-
-fn wad_name_for(category: TftCategory) -> &'static str {
-    match category {
-        TftCategory::Tactician => "Companions.wad.client",
-        TftCategory::Boom | TftCategory::Portal => "Global.wad.client",
-        TftCategory::Arena => "Map22.wad.client",
-    }
-}
-
-fn candidate_wads_for(game_dir: &Path, category: TftCategory) -> Vec<PathBuf> {
-    let final_dir = game_dir.join("DATA").join("FINAL");
-    let primary = wad_path_for(game_dir, category);
-    let mut out = vec![primary];
-    match category {
-        TftCategory::Tactician => {
-            out.push(final_dir.join("Global.wad.client"));
-            out.push(final_dir.join("TFTCommon.wad.client"));
-        }
-        TftCategory::Boom | TftCategory::Portal => {
-            out.push(final_dir.join("TFTCommon.wad.client"));
-            out.push(final_dir.join("Companions.wad.client"));
-        }
-        TftCategory::Arena => {
-            out.push(final_dir.join("TFTCommon.wad.client"));
-            out.push(final_dir.join("Global.wad.client"));
-        }
-    }
-    out
+    [
+        final_dir.join(COMPANIONS_WAD),
+        final_dir.join(GLOBAL_WAD),
+        final_dir.join("TFTCommon.wad.client"),
+    ]
 }
 
 fn read_target_bytes(
     game_dir: &Path,
-    category: TftCategory,
     target_hash: u64,
 ) -> Result<Option<(Vec<u8>, PathBuf)>, ClassicError> {
-    for wad_file_path in candidate_wads_for(game_dir, category) {
+    for wad_file_path in candidate_wads(game_dir) {
         if !wad_file_path.is_file() {
             continue;
         }
@@ -115,29 +121,29 @@ fn read_target_bytes(
     Ok(None)
 }
 
-fn apply_swap(
+fn apply_tactician_swap(
     game_dir: &Path,
     partial_dir: &Path,
-    category: TftCategory,
     swap: &TftSwap,
-) -> Result<Option<usize>, ClassicError> {
+) -> Result<Result<usize, TftSkip>, ClassicError> {
+    let category = TftCategory::Tactician;
     let Some(donor) = normalize_asset_path(&swap.donor_path) else {
         warn!(donor = %swap.donor_path, ?category, "Invalid TFT donor path; skipped");
-        return Ok(None);
+        return Ok(Err(TftSkip::InvalidPath));
     };
     let Some(target) = normalize_asset_path(&swap.target_path) else {
         warn!(target = %swap.target_path, ?category, "Invalid TFT target path; skipped");
-        return Ok(None);
+        return Ok(Err(TftSkip::InvalidPath));
     };
     if donor == target {
         debug!(target = %target, ?category, "TFT swap names the same entry twice; skipped");
-        return Ok(None);
+        return Ok(Err(TftSkip::SameEntry));
     }
 
     let hash = wad_path_hash(&target);
-    let Some((raw, wad)) = read_target_bytes(game_dir, category, hash)? else {
+    let Some((raw, wad)) = read_target_bytes(game_dir, hash)? else {
         warn!(target = %target, ?category, "TFT target entry missing in the game archives; skipped");
-        return Ok(None);
+        return Ok(Err(TftSkip::EntryMissing));
     };
     debug!(target = %target, ?category, wad = %wad.display(), "TFT target entry read");
 
@@ -147,16 +153,13 @@ fn apply_swap(
         raw
     };
 
-    let dst = partial_dir
-        .join("WAD")
-        .join(wad_name_for(category))
-        .join(&donor);
+    let dst = partial_dir.join("WAD").join(COMPANIONS_WAD).join(&donor);
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let bytes = output.len();
     std::fs::write(&dst, output)?;
-    Ok(Some(bytes))
+    Ok(Ok(bytes))
 }
 
 fn remove_dir_quiet(path: &Path) {
@@ -181,30 +184,38 @@ pub fn build_tft_mod(
     remove_dir_quiet(&partial);
     std::fs::create_dir_all(partial.join("META"))?;
 
-    let (mut applied, mut skipped, mut bytes) = (Vec::new(), 0usize, 0usize);
+    let (mut names, mut applied, mut skipped, mut bytes) =
+        (Vec::new(), Vec::new(), Vec::new(), 0usize);
     let pairs = [
         (TftCategory::Tactician, loadout.tactician.as_ref()),
         (TftCategory::Boom, loadout.boom.as_ref()),
         (TftCategory::Portal, loadout.portal.as_ref()),
         (TftCategory::Arena, loadout.arena.as_ref()),
     ];
+    let mut global = GlobalCatalog::new(game_dir);
 
     for (category, swap) in pairs
         .into_iter()
         .filter_map(|(category, swap)| Some((category, swap?)))
     {
-        match apply_swap(game_dir, &partial, category, swap)? {
-            Some(written) => {
-                applied.push(swap.name.clone());
+        let outcome = match category {
+            TftCategory::Tactician => apply_tactician_swap(game_dir, &partial, swap)?,
+            _ => apply_catalog_swap(&mut global, &partial, category, swap)?,
+        };
+        let label = category_label(category);
+        match outcome {
+            Ok(written) => {
+                names.push(swap.name.clone());
+                applied.push(format!("{label}: {}", swap.name));
                 bytes += written;
             }
-            None => skipped += 1,
+            Err(skip) => skipped.push(format!("{label}: {}", skip.as_str())),
         }
     }
 
     if applied.is_empty() {
         warn!(
-            skipped,
+            skipped = ?skipped,
             "No TFT cosmetic could be applied; the TFT mod is not built"
         );
         remove_dir_quiet(&partial);
@@ -214,7 +225,7 @@ pub fn build_tft_mod(
 
     let info = serde_json::json!({
         "Author": "Bullet",
-        "Description": applied.join(", "),
+        "Description": names.join(", "),
         "Name": "Bullet TFT Cosmetics",
         "Version": "1.0.0"
     });
@@ -226,7 +237,7 @@ pub fn build_tft_mod(
     std::fs::rename(&partial, &final_dir)?;
     info!(
         items = ?applied,
-        skipped,
+        skipped = ?skipped,
         bytes,
         elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         "TFT cosmetics mod built"
@@ -234,5 +245,7 @@ pub fn build_tft_mod(
     Ok(Some(TFT_MOD_FOLDER.to_owned()))
 }
 
+#[cfg(test)]
+mod catalog_tests;
 #[cfg(test)]
 mod tests;

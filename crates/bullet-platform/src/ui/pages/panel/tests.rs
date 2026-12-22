@@ -56,6 +56,7 @@ fn snapshot() -> PanelSnapshot {
         notifications: true,
         update_line: Some("Bullet 1.3 is available".into()),
         ltk_update_line: None,
+        ltk_enabled: true,
         checks: vec![
             PanelCheck {
                 label: "Injector".into(),

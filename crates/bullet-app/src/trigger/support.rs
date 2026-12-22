@@ -222,31 +222,33 @@ impl InjectionTrigger {
         ));
         let diagnostics = selection.summary();
 
-        let (provider_kind, native_host_exe, native_dll_path, native_target) =
-            match selection.chosen {
-                Some(desc) if desc.kind == ProviderKind::LtkStandalone => (
-                    ProviderKind::LtkStandalone,
-                    desc.host_exe,
-                    desc.dll_path,
-                    None,
-                ),
-                Some(desc) if desc.kind == ProviderKind::Native => (
-                    ProviderKind::Native,
-                    desc.host_exe,
-                    desc.dll_path,
-                    Some(bullet_inject::pipeline::NativeWindowTarget {
-                        window_title: "League of Legends (TM) Client".to_string(),
-                        image_name: "League of Legends.exe".to_string(),
-                    }),
-                ),
-                Some(desc) if desc.kind == ProviderKind::MacOs => {
-                    (ProviderKind::MacOs, None, None, None)
-                }
-                Some(desc) if desc.kind == ProviderKind::OnDisk => {
-                    (ProviderKind::OnDisk, None, None, None)
-                }
-                _ => (ProviderKind::Ltf, None, None, None),
-            };
+        let (provider_kind, native_host_exe, native_dll_path, native_target) = match selection
+            .chosen
+        {
+            Some(desc) if desc.kind == ProviderKind::LtkStandalone => (
+                ProviderKind::LtkStandalone,
+                desc.host_exe,
+                desc.dll_path,
+                None,
+            ),
+            Some(desc) if desc.kind == ProviderKind::Native => (
+                ProviderKind::Native,
+                desc.host_exe,
+                desc.dll_path,
+                Some(bullet_inject::pipeline::NativeWindowTarget {
+                    window_title: "League of Legends (TM) Client".to_string(),
+                    image_name: "League of Legends.exe".to_string(),
+                }),
+            ),
+            Some(desc) if desc.kind == ProviderKind::MacOs => {
+                (ProviderKind::MacOs, None, None, None)
+            }
+            Some(desc) if desc.kind == ProviderKind::OnDisk => {
+                (ProviderKind::OnDisk, None, None, None)
+            }
+            _ if !bullet_inject::provider::LTK_ENABLED => (ProviderKind::OnDisk, None, None, None),
+            _ => (ProviderKind::Ltf, None, None, None),
+        };
 
         let provider_key = format!(
             "{provider_kind:?}|{diagnostics}|{}",
@@ -365,7 +367,7 @@ impl InjectionTrigger {
                 slot.release_on_failure(fp);
                 Vec::new()
             });
-            if staged.is_empty() {
+            if staged.is_empty() || !bullet_inject::provider::LTK_ENABLED {
                 return;
             }
             if !bullet_inject::ltf::prewarm_custom_mods(&dirs, &prewarm_dir, &staged).await {

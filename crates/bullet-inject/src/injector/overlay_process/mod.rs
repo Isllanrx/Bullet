@@ -124,6 +124,7 @@ impl OverlayProcess {
             .is_some_and(|flag| flag.load(Ordering::SeqCst))
     }
 
+    #[cfg(feature = "ltk")]
     pub async fn spawn_ltk_standalone_host(
         host_exe: &Path,
         overlay_dir: &Path,
@@ -323,8 +324,10 @@ impl Drop for OverlayProcess {
     }
 }
 
+#[cfg(feature = "ltk")]
 pub mod eol;
 mod io;
+#[cfg(feature = "ltk")]
 pub(crate) mod ltk_host;
 pub(crate) mod native;
 

@@ -380,7 +380,7 @@ async fn run() -> Result<()> {
 
     info!("Shutting down supervised tasks");
     supervisor.shutdown().await;
-    bullet_inject::ltf::shutdown_bridge().await;
+    bullet_inject::provider::shutdown_ltk_bridge().await;
     let dropped = logging.dropped.dropped_lines();
     if dropped > 0 {
         warn!(

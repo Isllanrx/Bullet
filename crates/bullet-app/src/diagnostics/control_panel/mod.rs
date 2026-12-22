@@ -107,6 +107,7 @@ pub fn snapshot(facts: &Facts, text: &Text) -> PanelSnapshot {
                 installed,
             )
         }),
+        ltk_enabled: bullet_inject::provider::LTK_ENABLED,
         stats: facts.stats.clone(),
         repair: facts.repair.clone(),
         checks: vec![

@@ -117,8 +117,13 @@ pub fn message_box_warning(title: &str, text: &str) {
 
 #[must_use]
 pub fn message_box_question(title: &str, text: &str) -> bool {
+    message_box_question_shown(title, text).unwrap_or(false)
+}
+
+#[must_use]
+pub fn message_box_question_shown(title: &str, text: &str) -> Option<bool> {
     if let Ok(accepted) = crate::notice::ask_question(title, text) {
-        return accepted;
+        return Some(accepted);
     }
     use windows::Win32::UI::WindowsAndMessaging::{
         IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
@@ -132,7 +137,7 @@ pub fn message_box_question(title: &str, text: &str) -> bool {
             MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
         )
     };
-    note_if_not_shown(answer.0, title) && answer == IDYES
+    note_if_not_shown(answer.0, title).then_some(answer == IDYES)
 }
 
 pub fn run_elevated_wait(exe: &Path, args: &str) -> Result<bool, PlatformError> {
