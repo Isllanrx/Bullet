@@ -285,4 +285,6 @@ pub(crate) static INDONESIAN: Text = Text {
     full_loading_skipped_league_open: "League of Legends sedang terbuka. Bullet tidak melakukan apa pun sampai kamu menutupnya; pemuatan penuh lanjut begitu ditutup.",
     full_loading_skipped_memory: "Pemuatan penuh dilewati: memori kosong tidak cukup saat ini.",
     full_loading_cancelled_body: "Pemuatan penuh dilewati. Bullet tetap berjalan normal.",
+    loader_takeover_title: "Ganti pemuat plugin klien?",
+    loader_takeover_body: "Pemuat plugin klien lain terdaftar dan menghalangi antarmuka Bullet di dalam klien.\n\nGanti dengan Bullet? Pemuat sebelumnya kembali otomatis saat antarmuka Bullet di dalam klien dimatikan.",
 };

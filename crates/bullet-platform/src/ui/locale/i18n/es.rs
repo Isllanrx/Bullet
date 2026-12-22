@@ -306,4 +306,6 @@ No: sigues con esta versión; puedes actualizar después desde la página de des
     full_loading_skipped_league_open: "League of Legends esta abierto. Bullet no hara nada hasta que lo cierres; la carga completa continuara en cuanto se cierre.",
     full_loading_skipped_memory: "Carga completa omitida: ahora no hay suficiente memoria libre.",
     full_loading_cancelled_body: "Carga completa omitida. Bullet sigue con normalidad.",
+    loader_takeover_title: "¿Reemplazar el cargador de plugins del cliente?",
+    loader_takeover_body: "Otro cargador de plugins del cliente está registrado e impide la interfaz de Bullet dentro del cliente.\n\n¿Reemplazarlo por Bullet? El cargador anterior vuelve automáticamente cuando se desactive la interfaz de Bullet en el cliente.",
 };

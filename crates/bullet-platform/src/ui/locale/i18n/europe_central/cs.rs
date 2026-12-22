@@ -285,4 +285,6 @@ pub(crate) static CZECH: Text = Text {
     full_loading_skipped_league_open: "League of Legends je spusteny. Bullet nic nedela, dokud ho nezavres; plne nacitani bude pokracovat hned pote.",
     full_loading_skipped_memory: "Úplné načítání přeskočeno: teď není dost volné paměti.",
     full_loading_cancelled_body: "Úplné načítání přeskočeno. Bullet pokračuje normálně.",
+    loader_takeover_title: "Nahradit zavaděč pluginů klienta?",
+    loader_takeover_body: "Je zaregistrován jiný zavaděč pluginů klienta a blokuje rozhraní Bulletu uvnitř klienta.\n\nNahradit ho Bulletem? Předchozí zavaděč se automaticky vrátí, když rozhraní Bulletu v klientovi vypnete.",
 };

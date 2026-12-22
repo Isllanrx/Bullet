@@ -285,4 +285,6 @@ pub(crate) static HUNGARIAN: Text = Text {
     full_loading_skipped_league_open: "A League of Legends meg van nyitva. A Bullet semmit sem tesz, amig be nem zarod; a teljes betoltes utana folytatodik.",
     full_loading_skipped_memory: "Teljes betöltés kihagyva: most nincs elég szabad memória.",
     full_loading_cancelled_body: "Teljes betöltés kihagyva. A Bullet a szokásos módon folytatja.",
+    loader_takeover_title: "Lecseréled a kliens bővítménybetöltőjét?",
+    loader_takeover_body: "Egy másik kliens-bővítménybetöltő van regisztrálva, és blokkolja a Bullet kliensen belüli felületét.\n\nLecseréled a Bulletre? Az előző betöltő automatikusan visszaáll, amikor kikapcsolod a Bullet kliensen belüli felületét.",
 };

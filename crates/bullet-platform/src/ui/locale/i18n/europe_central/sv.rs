@@ -285,4 +285,6 @@ pub(crate) static SWEDISH: Text = Text {
     full_loading_skipped_league_open: "League of Legends ar oppet. Bullet gor ingenting forran du stanger det; den fullstandiga laddningen fortsatter sedan.",
     full_loading_skipped_memory: "Fullständig inläsning hoppades över: inte tillräckligt med ledigt minne just nu.",
     full_loading_cancelled_body: "Fullständig inläsning hoppades över. Bullet fortsätter som vanligt.",
+    loader_takeover_title: "Ersätta klientens pluginladdare?",
+    loader_takeover_body: "En annan pluginladdare för klienten är registrerad och blockerar Bullets gränssnitt i klienten.\n\nErsätta den med Bullet? Den tidigare laddaren kommer tillbaka automatiskt när Bullets gränssnitt i klienten stängs av.",
 };

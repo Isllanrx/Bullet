@@ -4,7 +4,7 @@ version.workspace = true
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 publish = false
 description = "Bullet — League of Legends skin changer, chroma selector, TFT cosmetic unlocker, and custom mod manager (.fantome / .modpkg) for Windows"
@@ -16,6 +16,9 @@ path = "src/lib.rs"
 [[bin]]
 name = "bullet"
 path = "src/main.rs"
+
+[features]
+ltk = ["bullet-inject/ltk"]
 
 [dependencies]
 bullet-core = { path = "../bullet-core" }

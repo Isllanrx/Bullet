@@ -285,4 +285,6 @@ pub(crate) static CHINESE_SIMPLIFIED: Text = Text {
     full_loading_skipped_league_open: "League of Legends 正在运行。在你关闭它之前 Bullet 不会执行任何操作；关闭后完整加载会立即继续。",
     full_loading_skipped_memory: "已跳过完整加载: 当前可用内存不足。",
     full_loading_cancelled_body: "已跳过完整加载。Bullet 照常运行。",
+    loader_takeover_title: "替换客户端插件加载器？",
+    loader_takeover_body: "已注册另一个客户端插件加载器，它会阻止 Bullet 在客户端内的界面。\n\n要用 Bullet 替换它吗？关闭 Bullet 的客户端界面时，原加载器会自动恢复。",
 };

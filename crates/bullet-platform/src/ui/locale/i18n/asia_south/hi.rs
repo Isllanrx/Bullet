@@ -285,4 +285,6 @@ pub(crate) static HINDI: Text = Text {
     full_loading_skipped_league_open: "League of Legends खुला है। जब तक आप इसे बंद नहीं करते, Bullet कुछ नहीं करेगा; बंद करते ही पूर्ण लोडिंग जारी रहेगी।",
     full_loading_skipped_memory: "पूर्ण लोडिंग छोड़ी गई: अभी पर्याप्त खाली मेमोरी नहीं है।",
     full_loading_cancelled_body: "पूर्ण लोडिंग छोड़ी गई। Bullet सामान्य रूप से चलता रहेगा।",
+    loader_takeover_title: "क्लाइंट प्लगइन लोडर बदलें?",
+    loader_takeover_body: "क्लाइंट का एक और प्लगइन लोडर पंजीकृत है और क्लाइंट के अंदर Bullet के इंटरफ़ेस को रोकता है।\n\nक्या इसे Bullet से बदलें? क्लाइंट के अंदर Bullet का इंटरफ़ेस बंद करने पर पिछला लोडर अपने आप वापस आ जाता है।",
 };

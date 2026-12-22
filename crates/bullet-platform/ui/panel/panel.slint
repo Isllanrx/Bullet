@@ -23,6 +23,7 @@ export component ControlPanel inherits Window {
     in property <bool> notifications;
     in property <string> update-line;
     in property <string> ltk-update-line;
+    in property <bool> ltk-enabled;
     in property <int> attention;
     in property <[PanelCheckRow]> checks;
     in property <int> stats-wins;
@@ -149,7 +150,7 @@ export component ControlPanel inherits Window {
                             line: root.update-line; action: root.labels.update-download;
                             activated => { root.action(PanelAction.open-release); }
                         }
-                        if root.ltk-update-line != "": Notice {
+                        if root.ltk-enabled && root.ltk-update-line != "": Notice {
                             line: root.ltk-update-line; action: root.labels.ltk-update-download;
                             activated => { root.action(PanelAction.open-ltk-release); }
                         }
@@ -173,7 +174,7 @@ export component ControlPanel inherits Window {
                             losses: root.stats-losses; winrate: root.stats-winrate; rows: root.stats-rows;
                             reset-clicked => { root.action(PanelAction.reset-stats); }
                         }
-                        if root.update-line == "" && root.ltk-update-line == "" && root.attention == 0: AllClearBanner {
+                        if root.update-line == "" && (!root.ltk-enabled || root.ltk-update-line == "") && root.attention == 0: AllClearBanner {
                             text: root.labels.all-clear;
                         }
                     }
@@ -286,7 +287,7 @@ export component ControlPanel inherits Window {
                                     enabled: !root.repair-client-busy; clicked => { root.action(PanelAction.repair-client); }
                                 }
                             }
-                            GoldButton { text: root.labels.pick-ltk; icon: "M 2 4.2 L 6.4 4.2 L 8 5.8 L 14 5.8 L 14 13 L 2 13 Z"; clicked => { root.action(PanelAction.pick-ltk-manager); } }
+                            if root.ltk-enabled: GoldButton { text: root.labels.pick-ltk; icon: "M 2 4.2 L 6.4 4.2 L 8 5.8 L 14 5.8 L 14 13 L 2 13 Z"; clicked => { root.action(PanelAction.pick-ltk-manager); } }
                             if root.repair-message != "": RepairBanner {
                                 state: root.repair-state; text: root.repair-message;
                                 copy-label: root.labels.copy-error; copied-label: root.labels.copied; logs-label: root.labels.open-logs;

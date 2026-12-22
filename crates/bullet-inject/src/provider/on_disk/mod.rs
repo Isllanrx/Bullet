@@ -38,6 +38,7 @@ pub async fn spawn_on_disk(
         "guard_before_planning",
         "the game is already running and holds its WAD files open; an on-disk patch is only written before the game starts",
     )?;
+    restore::wait_for_placement().await;
     restore_previous_patch(&game_dir);
 
     let (signal_tx, signal_rx) = mpsc::unbounded_channel::<PatcherSignal>();
@@ -55,7 +56,7 @@ pub async fn spawn_on_disk(
     )?;
 
     let patch = Arc::new(patch);
-    let mode = arm_patch(game_dir.clone(), Arc::clone(&patch)).await?;
+    let mode = restore::arm_patch(game_dir.clone(), Arc::clone(&patch)).await?;
     let _ = signal_tx.send(PatcherSignal::Armed); // ignore-ok: unbounded channel; receiver lives in OverlayProcess returned below
     let _ = signal_tx.send(PatcherSignal::Hooked); // ignore-ok: same
     info!(
@@ -66,79 +67,6 @@ pub async fn spawn_on_disk(
         "on-disk arming complete"
     );
     Ok(restore::build_session(game_dir, patch, signal_rx, mode))
-}
-
-const SOURCES_NOT_READY: &str = "the game files this skin needs are not prepared yet, so the skin is refused. Bullet prepares the shared archives while it loads the game at start.";
-
-async fn arm_patch(
-    game_dir: std::path::PathBuf,
-    patch: Arc<wadalign::WadAlignPatch>,
-) -> Result<restore::PatchMode, InjectError> {
-    if patch.is_empty() {
-        return Ok(restore::PatchMode::Empty);
-    }
-    let prepared = {
-        let dir = game_dir.clone();
-        let patch_bg = Arc::clone(&patch);
-        tokio::task::spawn_blocking(move || wadalign::staging::prepare_sources(&dir, &patch_bg))
-            .await
-            .map_err(|e| InjectError::Process(format!("source preparation task panicked: {e}")))?
-    };
-    let pairs = match prepared {
-        Ok(pairs) => pairs,
-        Err(e) => {
-            error!(
-                step = "prepare_sources",
-                err = %e,
-                "Game files were not prepared"
-            );
-            Vec::new()
-        }
-    };
-    if pairs.is_empty() {
-        return Err(InjectError::Overlay(SOURCES_NOT_READY.to_owned()));
-    }
-
-    let wads = pairs.len();
-    let armed = {
-        let dir = game_dir.clone();
-        tokio::task::spawn_blocking(move || ltf::sources::prepare(&dir, &pairs))
-            .await
-            .map_err(|e| InjectError::Process(format!("source placement task panicked: {e}")))?
-    };
-    match armed {
-        Ok(armed_wads) => {
-            info!(
-                step = "prepare_sources",
-                wads = armed_wads,
-                "on-disk step done: the prepared game files are in place"
-            );
-            Ok(restore::PatchMode::Staged)
-        }
-        Err(e) => {
-            error!(
-                step = "prepare_sources",
-                wads,
-                err = %e,
-                "Game files were not prepared; the skin is refused instead of applied"
-            );
-            let dir = game_dir.clone();
-            let patch_bg = Arc::clone(&patch);
-            if let Err(panic) = tokio::task::spawn_blocking(move || {
-                wadalign::staging::reset_sources(&dir, &patch_bg)
-            })
-            .await
-            {
-                warn!(
-                    err = %panic,
-                    "Cleanup task panicked; the files are prepared again before the next match"
-                );
-            }
-            Err(InjectError::Overlay(format!(
-                "the game files this skin needs could not be prepared ({e}); the skin is refused instead of applied"
-            )))
-        }
-    }
 }
 
 fn refuse_running_game(step: &'static str, reason: &str) -> Result<(), InjectError> {

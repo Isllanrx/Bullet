@@ -285,4 +285,6 @@ pub(crate) static ARABIC: Text = Text {
     full_loading_skipped_league_open: "League of Legends مفتوح. لن يقوم Bullet بأي شيء حتى تغلقه، ويستأنف التحميل الكامل فور إغلاقه.",
     full_loading_skipped_memory: "تم تخطي التحميل الكامل: لا توجد ذاكرة حرة كافية الآن.",
     full_loading_cancelled_body: "تم تخطي التحميل الكامل. يواصل Bullet العمل بشكل طبيعي.",
+    loader_takeover_title: "هل تريد استبدال محمّل إضافات العميل؟",
+    loader_takeover_body: "يوجد محمّل إضافات آخر مسجّل للعميل ويمنع واجهة Bullet داخل العميل.\n\nهل تريد استبداله بـ Bullet؟ يعود المحمّل السابق تلقائيًا عند إيقاف واجهة Bullet داخل العميل.",
 };

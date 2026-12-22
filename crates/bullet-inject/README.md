@@ -19,9 +19,14 @@ mods chosen ──▶ compatibility check ──▶ overlay build ──▶ inje
    when a file's size or modification time changes. For every archive a mod touches, the builder writes a copy
    that holds the mod's files and the original bytes of everything else. Entries that turn out identical to the
    game's are dropped, so the overlay stays small.
-3. **Injector armed.** Bullet drives the LTF bridge (`bullet_launcher.exe` and `bullet_bridge.dll`) during champion select,
-   connecting to the official Mod Manager via local TCP bridge.
-4. **Game starts.** The patcher redirects WAD reads so the game loads the overlay copies seamlessly.
+3. **Injector armed.** The on-disk provider plans the patch during champion select and writes it into the game
+   files before the game process exists (`provider/on_disk`). No external injector runs.
+4. **Game starts.** The game reads the patched files; after it exits the originals are put back.
+
+The LTK patcher providers (the LTF bridge driving the Mod Manager, and the standalone `ltk_patcher_host.exe` with
+`ltk_patcher_dll.dll`, its discovery and the DLL end-of-life check) are compiled only with the opt-in `ltk` Cargo
+feature. Release builds leave it off: those providers are never probed, selected or started, and nothing LTK-related
+is shown in the interface. `cargo xtask check` still runs clippy with `--features ltk` so the code keeps compiling.
 
 ## What is inside
 
@@ -41,6 +46,8 @@ mods chosen ──▶ compatibility check ──▶ overlay build ──▶ inje
 | `injector/overlay_process/native.rs` | Starts `bullet-br.exe`, passes the StarGate file path, and turns its stdout and stderr into signals and structured failures |
 | `pipeline/mod.rs` | Orchestrates build → arm → confirm |
 | `pipeline/overlay.rs` | Builds the overlay for a pipeline run and records it in the overlay cache, unless stray WADs from an earlier build could not be removed |
+| `provider/ltk/mod.rs` | LTK patcher providers, built only with the `ltk` feature: LTF bridge and standalone host probes, standalone pair discovery, binary validation and spawn |
+| `provider/ltk_off.rs` | Same interface without the `ltk` feature: those providers report that they are not in this build and never start |
 | `provider/on_disk/mod.rs` | The on-disk provider: restores a patch left by an earlier match, plans the patch from the game and the mods, writes it before the game starts and undoes it after the game exits |
 | `provider/on_disk/warm.rs` | Pick warm-up: plans the on-disk patch for a skin chosen before its arm without restoring, writing or journaling anything, so the compressed payloads are already in the fit cache when the real arm plans. One plan runs at a time (the real plan waits for a warm-up step in progress), and a patch of Bullet still on the game files skips it |
 | `injector/trust/mod.rs` | Runs Bullet's own engine (`bullet-br.exe`, `bullet-br.dll`) only when it carries the publisher the build pins in `BULLET_NATIVE_PUBLISHER` |

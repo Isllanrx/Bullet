@@ -285,4 +285,6 @@ pub(crate) static POLISH: Text = Text {
     full_loading_skipped_league_open: "League of Legends jest otwarty. Bullet nic nie robi, dopoki go nie zamkniesz; pelne ladowanie ruszy zaraz po zamknieciu.",
     full_loading_skipped_memory: "Pominięto pełne ładowanie: za mało wolnej pamięci w tej chwili.",
     full_loading_cancelled_body: "Pominięto pełne ładowanie. Bullet działa dalej normalnie.",
+    loader_takeover_title: "Zastąpić program ładujący wtyczki klienta?",
+    loader_takeover_body: "Zarejestrowany jest inny program ładujący wtyczki klienta, który blokuje interfejs Bulleta w kliencie.\n\nZastąpić go Bulletem? Poprzedni program ładujący wróci automatycznie po wyłączeniu interfejsu Bulleta w kliencie.",
 };

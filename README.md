@@ -18,7 +18,7 @@
   <a href="https://github.com/Isllanrx/Bullet/releases/latest"><img src="https://img.shields.io/github/downloads/Isllanrx/Bullet/total?label=downloads&color=brightgreen" alt="Downloads"></a>
   <a href="https://github.com/Isllanrx/Bullet/stargazers"><img src="https://img.shields.io/github/stars/Isllanrx/Bullet?style=flat&color=c8aa6e" alt="GitHub Stars"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64%20%C2%B7%20macOS-0078D4" alt="Platform">
-  <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
+  <a href="https://github.com/the-shop/mitnc/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
   <a href="https://discord.gg/e2dH2nUjd9"><img src="https://img.shields.io/badge/Discord-Installation%20Guide%20%26%20Community-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
@@ -126,4 +126,4 @@ cargo xtask installer
 
 ## License
 
-[MIT License](LICENSE) · [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+[MITNC-1.0 License](LICENSE) · [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)

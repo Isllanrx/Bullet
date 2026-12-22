@@ -4,9 +4,12 @@ version.workspace = true
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish = false
 description = "Injection pipeline: mod checks, native overlay builder, injector host, suspension guard"
+
+[features]
+ltk = []
 
 [dependencies]
 bullet-core = { path = "../bullet-core" }

@@ -285,4 +285,6 @@ pub(crate) static TURKISH: Text = Text {
     full_loading_skipped_league_open: "League of Legends acik. Bullet, siz kapatana kadar hicbir sey yapmaz; tam yukleme kapatilir kapatilmaz devam eder.",
     full_loading_skipped_memory: "Tam yükleme atlandı: şu anda yeterli boş bellek yok.",
     full_loading_cancelled_body: "Tam yükleme atlandı. Bullet normal şekilde devam ediyor.",
+    loader_takeover_title: "İstemci eklenti yükleyicisi değiştirilsin mi?",
+    loader_takeover_body: "İstemci için başka bir eklenti yükleyicisi kayıtlı ve Bullet'ın istemci içi arayüzünü engelliyor.\n\nBullet ile değiştirilsin mi? İstemci içi Bullet arayüzü kapatıldığında önceki yükleyici otomatik olarak geri gelir.",
 };

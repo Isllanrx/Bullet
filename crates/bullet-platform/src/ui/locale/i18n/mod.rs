@@ -303,6 +303,8 @@ pub struct Text {
     pub full_loading_skipped_league_open: &'static str,
     pub full_loading_skipped_memory: &'static str,
     pub full_loading_cancelled_body: &'static str,
+    pub loader_takeover_title: &'static str,
+    pub loader_takeover_body: &'static str,
 }
 
 #[must_use]
