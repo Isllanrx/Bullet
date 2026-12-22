@@ -149,15 +149,11 @@ pub fn required_tool_files(paths: &ResolvedPaths) -> Vec<PathBuf> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let standalone_host = paths
-            .tools_dir
-            .join(bullet_inject::provider::STANDALONE_HOST_EXE);
-        let standalone_dll = paths
-            .tools_dir
-            .join(bullet_inject::provider::STANDALONE_DLL_FILE);
         if paths.native_host_exe.is_file() && paths.native_dll_path.is_file() {
             vec![paths.native_host_exe.clone(), paths.native_dll_path.clone()]
-        } else if standalone_host.is_file() && standalone_dll.is_file() {
+        } else if let Some((standalone_host, standalone_dll)) =
+            bullet_inject::provider::standalone_pair_in(&paths.tools_dir)
+        {
             vec![standalone_host, standalone_dll]
         } else {
             vec![paths.native_host_exe.clone(), paths.native_dll_path.clone()]

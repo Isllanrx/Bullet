@@ -285,4 +285,6 @@ pub(crate) static GREEK: Text = Text {
     full_loading_skipped_league_open: "Το League of Legends είναι ανοιχτό. Το Bullet δεν κάνει τίποτα μέχρι να το κλείσεις και η πλήρης φόρτωση συνεχίζεται αμέσως μετά.",
     full_loading_skipped_memory: "Η πλήρης φόρτωση παραλείφθηκε: δεν υπάρχει αρκετή ελεύθερη μνήμη αυτή τη στιγμή.",
     full_loading_cancelled_body: "Η πλήρης φόρτωση παραλείφθηκε. Το Bullet συνεχίζει κανονικά.",
+    loader_takeover_title: "Αντικατάσταση του φορτωτή πρόσθετων του client;",
+    loader_takeover_body: "Ένας άλλος φορτωτής πρόσθετων του client είναι καταχωρισμένος και εμποδίζει τη διεπαφή του Bullet μέσα στο client.\n\nΑντικατάσταση με το Bullet; Ο προηγούμενος φορτωτής επιστρέφει αυτόματα όταν απενεργοποιηθεί η διεπαφή του Bullet στο client.",
 };

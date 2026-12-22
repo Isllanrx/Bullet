@@ -60,6 +60,7 @@ pub struct PanelSnapshot {
     pub notifications: bool,
     pub update_line: Option<String>,
     pub ltk_update_line: Option<String>,
+    pub ltk_enabled: bool,
     pub checks: Vec<PanelCheck>,
     pub stats: PanelStats,
     pub repair: PanelRepair,
@@ -214,6 +215,7 @@ pub(crate) fn render(window: &ControlPanel, state: &PanelSnapshot) {
         .set_reduced_motion(state.reduce_motion);
     window.set_update_line(state.update_line.as_deref().unwrap_or_default().into());
     window.set_ltk_update_line(state.ltk_update_line.as_deref().unwrap_or_default().into());
+    window.set_ltk_enabled(state.ltk_enabled);
     let failing = state.checks.iter().filter(|check| !check.ok).count();
     window.set_attention(i32::try_from(failing).unwrap_or(i32::MAX));
     let checks: Vec<PanelCheckRow> = state

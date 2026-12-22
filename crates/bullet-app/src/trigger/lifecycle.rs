@@ -115,7 +115,11 @@ impl InjectionTrigger {
                     elevated_guard.observe(&state);
                     self.update_wad_prefetch(&state, &mut ahead.prefetch);
 
-                    if !ltf_warmed && state.lcu_connected && tools_ready(&self.paths) {
+                    if bullet_inject::provider::LTK_ENABLED
+                        && !ltf_warmed
+                        && state.lcu_connected
+                        && tools_ready(&self.paths)
+                    {
                         ltf_warmed = true;
                         let game_dir = self.effective_game_dir(None);
                         if self.pipeline_config(game_dir).provider_kind

@@ -76,26 +76,31 @@ fn show(title: &str, text: &str, icon: &str) {
 
 #[must_use]
 pub fn message_box_question(title: &str, text: &str) -> bool {
+    message_box_question_shown(title, text).unwrap_or(false)
+}
+
+#[must_use]
+pub fn message_box_question_shown(title: &str, text: &str) -> Option<bool> {
     if let Ok(accepted) = crate::notice::ask_question(title, text) {
-        return accepted;
+        return Some(accepted);
     }
     match run_script(
         &["display dialog (item 1 of argv) with title (item 2 of argv) with icon note"],
         &[text, title],
     ) {
-        Ok(output) if output.status.success() => true,
-        Ok(output) if was_canceled(&output) => false,
+        Ok(output) if output.status.success() => Some(true),
+        Ok(output) if was_canceled(&output) => Some(false),
         Ok(output) => {
             warn!(
                 title,
                 error = %String::from_utf8_lossy(&output.stderr).trim(),
                 "macOS could not show a question"
             );
-            false
+            None
         }
         Err(e) => {
             warn!(title, error = %e, "macOS could not show a question");
-            false
+            None
         }
     }
 }

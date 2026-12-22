@@ -12,6 +12,8 @@ logic that decides **what** to inject and **when**.
    by the installer in the `tools` folder). Missing tools stop the start and ask the user to reinstall Bullet,
    except in a copy the setup did not install while the League folder is still unknown: that copy starts and
    looks for the game again when a skin is prepared.
+   The LTK patcher paths (Mod Manager bridge warm-up and pre-warm, Mod Manager version warning, LTK Manager update
+   check, bridge shutdown on exit) run only when built with `--features ltk`; release builds leave them off.
 4. **Game build.** It reads the installed game build. After a patch, cached overlays and locale data are thrown
    away.
 5. **Warm-up.** The index of the game's archives is built in the background, so champion select does not have
@@ -65,6 +67,7 @@ logic that decides **what** to inject and **when**.
 | `game/live_game/mod.rs` | During a match, reads the game's local live data API every five seconds (roster skins, skin changes, events) and, after the match, the game's own log (skins loaded, errors). A client left in `Reconnect` after the game process is gone counts as a finished match, so the log of a crashed game is read too; only reads, never touches the game |
 | `game/live_game/data.rs`, `game/live_game/logs.rs` | Parsing the live data API, and the game log, screenshots and diagnostics exports after a match |
 | `updates/update_check.rs` | Reads the latest published release from GitHub 15 s after launch and every six hours, and hands a newer one to the update question once; the control panel shows it too. Off with `BULLET_UPDATE_CHECK=0` |
+| `updates/ltk_update.rs` | Mod Manager (LTK) release check. It only runs with the opt-in `ltk` feature; release builds never start it, and the control panel hides the LTK Manager notice and the "Select LTK Manager" button |
 | `updates/self_update/mod.rs` | Verifies and stages an update: the release assets, the Ed25519 signature of `SHA256SUMS` against the embedded release key, the installer's SHA-256, staging under `state/update` |
 | `game/full_load/mod.rs` | Full loading (opt-in): runs at start and again when turned on in the control panel, turns light loading off while on, the gate that holds arming, the overlay, the background prewarm and the skin sync until the warm-up ends, the files it already read (the champion-select prefetch skips them), the recent map and champions it plans from, and its tray notices |
 | `game/full_load/session/mod.rs` | One warm-up: the guard (HDD only, League closed, enough free memory), the blocking window, the League process watch every 250 ms, Skip and shutdown, and the single `Full loading finished` log line |

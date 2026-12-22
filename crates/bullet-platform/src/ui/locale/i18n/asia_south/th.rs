@@ -285,4 +285,6 @@ pub(crate) static THAI: Text = Text {
     full_loading_skipped_league_open: "League of Legends เปิดอยู่ Bullet จะไม่ทำงานจนกว่าคุณจะปิด และการโหลดเต็มรูปแบบจะทำงานต่อทันทีที่ปิด",
     full_loading_skipped_memory: "ข้ามการโหลดแบบเต็ม: ตอนนี้หน่วยความจำว่างไม่พอ",
     full_loading_cancelled_body: "ข้ามการโหลดแบบเต็มแล้ว Bullet ทำงานตามปกติ",
+    loader_takeover_title: "แทนที่ตัวโหลดปลั๊กอินของไคลเอนต์หรือไม่?",
+    loader_takeover_body: "มีตัวโหลดปลั๊กอินของไคลเอนต์อีกตัวลงทะเบียนอยู่ และขัดขวางอินเทอร์เฟซของ Bullet ภายในไคลเอนต์\n\nแทนที่ด้วย Bullet หรือไม่? ตัวโหลดเดิมจะกลับมาโดยอัตโนมัติเมื่อปิดอินเทอร์เฟซของ Bullet ในไคลเอนต์",
 };

@@ -5,24 +5,34 @@ use tracing::{debug, info, warn};
 
 use crate::error::InjectError;
 use crate::overlay_process::OverlayProcess;
-use crate::overlay_process::eol::inspect_standalone_dll;
 use crate::pipeline::PipelineConfig;
 
 pub mod compat;
+#[cfg(feature = "ltk")]
+mod ltk;
+#[cfg(not(feature = "ltk"))]
+#[path = "ltk_off.rs"]
+mod ltk;
 pub mod on_disk;
 pub mod selector;
 
 pub use compat::{
-    BulletNativeProvider, InjectorProvider, LtfProvider, LtkStandaloneProvider, MockProvider,
-    OnDiskProvider, ProviderStatus,
+    BulletNativeProvider, InjectorProvider, MockProvider, OnDiskProvider, ProviderStatus,
 };
+#[cfg(feature = "ltk")]
+pub use ltk::{LtfProvider, LtkStandaloneProvider, STANDALONE_DLL_FILE, STANDALONE_HOST_EXE};
+pub use ltk::{discover_standalone_pair, standalone_pair_in};
 pub use selector::{
-    ProviderPolicy, ProviderSelection, ProviderSelectionContext, ProviderSelector,
-    discover_standalone_pair, policy_from_env,
+    ProviderPolicy, ProviderSelection, ProviderSelectionContext, ProviderSelector, policy_from_env,
 };
 
-pub const STANDALONE_HOST_EXE: &str = "ltk_patcher_host.exe";
-pub const STANDALONE_DLL_FILE: &str = "ltk_patcher_dll.dll";
+pub const LTK_ENABLED: bool = cfg!(feature = "ltk");
+
+pub async fn shutdown_ltk_bridge() {
+    if LTK_ENABLED {
+        crate::ltf::shutdown_bridge().await;
+    }
+}
 pub const LTF_LAUNCHER_EXE: &str = "bullet_launcher.exe";
 pub const LTF_BRIDGE_DLL: &str = "bullet_bridge.dll";
 pub const NATIVE_HOST_EXE: &str = "bullet-br.exe";
@@ -136,7 +146,7 @@ impl InjectionProvider {
         match self {
             Self::Ltf => ProviderCapabilities {
                 builds_own_overlay: false,
-                supports_prewarm: crate::ltf::IS_LINKED,
+                supports_prewarm: ltk::BRIDGE_PREWARM,
                 supports_in_client_ui: crate::ltf::IS_LINKED,
                 live_match_supported: true,
             },
@@ -194,25 +204,8 @@ impl InjectionProvider {
 
     pub fn validate_binaries(self, config: &PipelineConfig) -> Result<(), InjectError> {
         match self {
-            Self::Ltf => {
-                if !crate::ltf::IS_LINKED && !cfg!(target_os = "macos") {
-                    return Err(InjectError::Process(
-                        "Private LTK bridge module is not linked in this build".into(),
-                    ));
-                }
-                if crate::ltf::find_manager_manager().is_none() {
-                    return Err(InjectError::Process(
-                        "Mod Manager (ltk-manager.exe) is not installed on this system".into(),
-                    ));
-                }
-                Ok(())
-            }
-            Self::LtkStandalone => {
-                let (host_exe, dll_path) = require_host_and_dll(config, "LTK standalone")?;
-                verify_existing_files(&[("host", host_exe), ("DLL", dll_path)], "LTK standalone")?;
-                inspect_standalone_dll(dll_path, &config.overlay_config.game_dir)?;
-                Ok(())
-            }
+            Self::Ltf => ltk::validate_ltf(),
+            Self::LtkStandalone => ltk::validate_standalone(config),
             Self::Native => {
                 let (host_exe, dll_path) = require_host_and_dll(config, "Native")?;
                 verify_existing_files(&[("host", host_exe), ("DLL", dll_path)], "Native")?;
@@ -261,26 +254,8 @@ impl InjectionProvider {
         state_tx: Option<StateSender>,
     ) -> Result<OverlayProcess, InjectError> {
         match self {
-            Self::Ltf => {
-                let tools_dirs = bullet_platform::paths::tools_dir_candidates(
-                    &config.overlay_config.overlay_dir,
-                );
-                crate::ltf::spawn_ltf_patcher(
-                    &tools_dirs,
-                    &config.overlay_config.mods_dir,
-                    mods,
-                    state_tx,
-                )
-                .await
-            }
-            Self::LtkStandalone => {
-                let (host_exe, _) = require_host_and_dll(config, "LTK standalone")?;
-                OverlayProcess::spawn_ltk_standalone_host(
-                    host_exe,
-                    &config.overlay_config.overlay_dir,
-                )
-                .await
-            }
+            Self::Ltf => ltk::spawn_ltf(config, mods, state_tx).await,
+            Self::LtkStandalone => ltk::spawn_standalone(config).await,
             Self::Native => {
                 let (host_exe, dll_path) = require_host_and_dll(config, "Native")?;
                 let target = config.native_target.as_ref().ok_or_else(|| {

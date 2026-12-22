@@ -4,7 +4,6 @@ use bullet_core::state::InjectionStatus;
 use tracing::debug;
 
 use crate::error::InjectError;
-use crate::overlay_process::eol::inspect_standalone_dll;
 use crate::pipeline::{InjectionOutcome, PipelineConfig};
 use crate::provider::{InjectionProvider, ProviderKind};
 
@@ -82,116 +81,6 @@ impl InjectorProvider for BulletNativeProvider {
         let mut native_config = config.clone();
         native_config.provider_kind = ProviderKind::Native;
         crate::pipeline::InjectionPipeline::new(native_config, None)
-            .execute(mods, game_pid)
-            .await
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct LtkStandaloneProvider;
-
-impl LtkStandaloneProvider {
-    #[must_use]
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl InjectorProvider for LtkStandaloneProvider {
-    fn name(&self) -> &'static str {
-        InjectionProvider::LtkStandalone.name()
-    }
-
-    fn kind(&self) -> ProviderKind {
-        ProviderKind::LtkStandalone
-    }
-
-    fn check_compatibility(&self, host_path: &Path, dll_path: &Path) -> ProviderStatus {
-        if !host_path.is_file() {
-            return ProviderStatus::Unsupported {
-                reason: format!("LTK standalone host not found at {}", host_path.display()),
-            };
-        }
-        if !dll_path.is_file() {
-            return ProviderStatus::Unsupported {
-                reason: format!("LTK standalone DLL not found at {}", dll_path.display()),
-            };
-        }
-        match inspect_standalone_dll(dll_path, Path::new("")) {
-            Ok(_) => ProviderStatus::Ready,
-            Err(InjectError::HostRefused { code }) => ProviderStatus::Untrusted {
-                reason: format!("DLL refuses non-Manager hosts ({code})"),
-            },
-            Err(e) => ProviderStatus::Unsupported {
-                reason: e.to_string(),
-            },
-        }
-    }
-
-    async fn execute(
-        &self,
-        config: &PipelineConfig,
-        mods: &[String],
-        game_pid: u32,
-    ) -> Result<InjectionOutcome, InjectError> {
-        debug!(
-            provider = self.name(),
-            game_pid, "Executing LTK Standalone Provider"
-        );
-        let mut standalone_config = config.clone();
-        standalone_config.provider_kind = ProviderKind::LtkStandalone;
-        crate::pipeline::InjectionPipeline::new(standalone_config, None)
-            .execute(mods, game_pid)
-            .await
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct LtfProvider;
-
-impl LtfProvider {
-    #[must_use]
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl InjectorProvider for LtfProvider {
-    fn name(&self) -> &'static str {
-        InjectionProvider::Ltf.name()
-    }
-
-    fn kind(&self) -> ProviderKind {
-        ProviderKind::Ltf
-    }
-
-    fn check_compatibility(&self, _host_path: &Path, _dll_path: &Path) -> ProviderStatus {
-        if !crate::ltf::IS_LINKED && !cfg!(target_os = "macos") {
-            return ProviderStatus::Unsupported {
-                reason: "Private LTK bridge module is not linked in this build".into(),
-            };
-        }
-        if crate::ltf::find_manager_manager().is_none() {
-            return ProviderStatus::Unsupported {
-                reason: "Mod Manager is not installed on this system".into(),
-            };
-        }
-        ProviderStatus::Ready
-    }
-
-    async fn execute(
-        &self,
-        config: &PipelineConfig,
-        mods: &[String],
-        game_pid: u32,
-    ) -> Result<InjectionOutcome, InjectError> {
-        debug!(
-            provider = self.name(),
-            game_pid, "Executing LTF Bridge Provider"
-        );
-        let mut ltf_config = config.clone();
-        ltf_config.provider_kind = ProviderKind::Ltf;
-        crate::pipeline::InjectionPipeline::new(ltf_config, None)
             .execute(mods, game_pid)
             .await
     }

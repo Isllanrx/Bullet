@@ -306,4 +306,6 @@ Não: continua nesta versão; dá para atualizar depois pela página de download
     full_loading_skipped_league_open: "O League of Legends esta aberto. O Bullet nao faz nada ate voce fecha-lo; o carregamento completo segue assim que ele fechar.",
     full_loading_skipped_memory: "Carregamento completo pulado: memória livre insuficiente agora.",
     full_loading_cancelled_body: "Carregamento completo pulado. O Bullet segue normalmente.",
+    loader_takeover_title: "Substituir o carregador de plugins do cliente?",
+    loader_takeover_body: "Outro carregador de plugins do cliente está registrado e impede a interface do Bullet dentro do cliente.\n\nSubstituir pelo Bullet? O carregador anterior volta automaticamente quando a interface do Bullet no cliente for desligada.",
 };

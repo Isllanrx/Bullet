@@ -1,13 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use tracing::debug;
-
-use crate::error::InjectError;
 use crate::ltf::ManagerInstallState;
-use crate::overlay_process::eol::inspect_standalone_dll;
 use crate::provider::{
     InjectionProvider, LTF_BRIDGE_DLL, LTF_LAUNCHER_EXE, NATIVE_DLL_FILE, NATIVE_HOST_EXE,
-    ProviderDescriptor, ProviderHealth, ProviderKind, STANDALONE_DLL_FILE, STANDALONE_HOST_EXE,
+    ProviderDescriptor, ProviderHealth, ProviderKind, ltk,
 };
 
 pub const PROVIDER_ENV: &str = "BULLET_PROVIDER";
@@ -64,7 +60,7 @@ impl ProviderSelectionContext {
             policy: policy_from_env(),
             check_system_standalone: true,
             ltf_linked: crate::ltf::IS_LINKED,
-            manager_state: Some(crate::ltf::check_manager_install()),
+            manager_state: ltk::manager_state(),
         }
     }
 }
@@ -109,7 +105,7 @@ pub struct ProviderSelector;
 impl ProviderSelector {
     #[must_use]
     pub fn resolve(ctx: &ProviderSelectionContext) -> ProviderSelection {
-        let order: Vec<ProviderKind> = match ctx.policy {
+        let mut order: Vec<ProviderKind> = match ctx.policy {
             ProviderPolicy::Force(kind) => vec![kind],
             ProviderPolicy::PreferLtkStandalone => {
                 if cfg!(target_os = "macos") {
@@ -137,6 +133,9 @@ impl ProviderSelector {
                 }
             }
         };
+        if !super::LTK_ENABLED && !matches!(ctx.policy, ProviderPolicy::Force(_)) {
+            order.retain(|kind| !matches!(kind, ProviderKind::Ltf | ProviderKind::LtkStandalone));
+        }
 
         let mut diagnostics = Vec::with_capacity(order.len());
         let mut chosen = None;
@@ -162,8 +161,8 @@ impl ProviderSelector {
 
 fn probe_provider(kind: ProviderKind, ctx: &ProviderSelectionContext) -> ProviderHealth {
     match kind {
-        ProviderKind::Ltf => probe_ltf(ctx),
-        ProviderKind::LtkStandalone => probe_ltk_standalone(ctx),
+        ProviderKind::Ltf => ltk::probe_ltf(ctx),
+        ProviderKind::LtkStandalone => ltk::probe_ltk_standalone(ctx),
         ProviderKind::Native => probe_native(ctx),
         ProviderKind::MacOs => probe_macos(),
         ProviderKind::OnDisk => probe_on_disk(ctx),
@@ -175,91 +174,6 @@ fn probe_provider(kind: ProviderKind, ctx: &ProviderSelectionContext) -> Provide
             capabilities: InjectionProvider::Mock.capabilities(),
         }),
     }
-}
-
-fn probe_ltf(ctx: &ProviderSelectionContext) -> ProviderHealth {
-    if !ctx.ltf_linked && !cfg!(target_os = "macos") {
-        return ProviderHealth::Unavailable {
-            kind: ProviderKind::Ltf,
-            reason: "private LTK bridge module is not linked in this build".into(),
-        };
-    }
-    let Some((launcher, bridge)) = find_pair(&ctx.tools_dirs, LTF_LAUNCHER_EXE, LTF_BRIDGE_DLL)
-    else {
-        return ProviderHealth::Unavailable {
-            kind: ProviderKind::Ltf,
-            reason: format!("{LTF_LAUNCHER_EXE} and {LTF_BRIDGE_DLL} not found in tools folders"),
-        };
-    };
-    for file in [&launcher, &bridge] {
-        if let Err(e) = crate::trust::verify_native_file(file) {
-            return ProviderHealth::Unavailable {
-                kind: ProviderKind::Ltf,
-                reason: e.to_string(),
-            };
-        }
-    }
-    let descriptor = ProviderDescriptor {
-        kind: ProviderKind::Ltf,
-        name: InjectionProvider::Ltf.name(),
-        host_exe: Some(launcher),
-        dll_path: Some(bridge),
-        capabilities: InjectionProvider::Ltf.capabilities(),
-    };
-    match &ctx.manager_state {
-        Some(ManagerInstallState::Ready { .. }) => ProviderHealth::Ready(descriptor),
-        Some(ManagerInstallState::Outdated { found, .. }) => ProviderHealth::Degraded {
-            descriptor,
-            warning: format!(
-                "Mod Manager {}.{}.{} is outdated",
-                found.0, found.1, found.2
-            ),
-        },
-        Some(ManagerInstallState::Missing) | None => ProviderHealth::Unavailable {
-            kind: ProviderKind::Ltf,
-            reason: "Mod Manager (ltk-manager.exe) is not installed".into(),
-        },
-    }
-}
-
-fn probe_ltk_standalone(ctx: &ProviderSelectionContext) -> ProviderHealth {
-    let pair = if ctx.check_system_standalone {
-        discover_standalone_pair(&ctx.tools_dirs)
-    } else {
-        find_pair(&ctx.tools_dirs, STANDALONE_HOST_EXE, STANDALONE_DLL_FILE)
-    };
-    let Some((host, dll)) = pair else {
-        return ProviderHealth::Unavailable {
-            kind: ProviderKind::LtkStandalone,
-            reason: format!("{STANDALONE_HOST_EXE} and {STANDALONE_DLL_FILE} not found"),
-        };
-    };
-    if let Err(e) = inspect_standalone_dll(&dll, &ctx.game_dir) {
-        debug!(host = %host.display(), dll = %dll.display(), error = %e, "LTK standalone pair rejected");
-        let reason = match e {
-            InjectError::HostRefused { code } => {
-                format!("standalone DLL refuses non-Manager hosts ({code})")
-            }
-            InjectError::DllEolExpired {
-                dll_limit,
-                game_timestamp,
-            } => format!(
-                "standalone DLL expired (limit 0x{dll_limit:08x} < game 0x{game_timestamp:08x})"
-            ),
-            other => other.to_string(),
-        };
-        return ProviderHealth::Unavailable {
-            kind: ProviderKind::LtkStandalone,
-            reason,
-        };
-    }
-    ProviderHealth::Ready(ProviderDescriptor {
-        kind: ProviderKind::LtkStandalone,
-        name: InjectionProvider::LtkStandalone.name(),
-        host_exe: Some(host),
-        dll_path: Some(dll),
-        capabilities: InjectionProvider::LtkStandalone.capabilities(),
-    })
 }
 
 fn probe_native(ctx: &ProviderSelectionContext) -> ProviderHealth {
@@ -323,52 +237,11 @@ fn probe_on_disk(ctx: &ProviderSelectionContext) -> ProviderHealth {
     })
 }
 
-#[must_use]
-pub fn discover_standalone_pair(tools_dirs: &[PathBuf]) -> Option<(PathBuf, PathBuf)> {
-    if let Some(pair) = find_pair(tools_dirs, STANDALONE_HOST_EXE, STANDALONE_DLL_FILE) {
-        debug!(host = %pair.0.display(), "LTK standalone pair found in the tools folders");
-        return Some(pair);
-    }
-
-    let mut extra_dirs = Vec::new();
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        let patcher_root = PathBuf::from(appdata)
-            .join("dev.leaguetoolkit.manager")
-            .join("patcher");
-        extra_dirs.push(patcher_root.clone());
-        let listed = std::fs::read_dir(&patcher_root).inspect_err(|e| {
-            debug!(dir = %patcher_root.display(), error = %e, "Mod Manager patcher folder not listed");
-        });
-        if let Ok(entries) = listed {
-            let mut subdirs: Vec<(std::time::SystemTime, PathBuf)> = entries
-                .filter_map(Result::ok)
-                .filter(|e| e.file_type().is_ok_and(|ft| ft.is_dir()))
-                .map(|e| {
-                    let mtime = e
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-                    (mtime, e.path())
-                })
-                .collect();
-            subdirs.sort_by_key(|a| std::cmp::Reverse(a.0));
-            extra_dirs.extend(subdirs.into_iter().map(|(_, p)| p));
-        }
-    }
-    if let Ok(pf) = std::env::var("PROGRAMFILES") {
-        extra_dirs.push(PathBuf::from(pf).join("LTK Manager"));
-    }
-
-    let found = find_pair(&extra_dirs, STANDALONE_HOST_EXE, STANDALONE_DLL_FILE);
-    debug!(
-        searched = tools_dirs.len() + extra_dirs.len(),
-        picked = ?found.as_ref().map(|(host, _)| host),
-        "LTK standalone discovery finished"
-    );
-    found
-}
-
-fn find_pair(dirs: &[PathBuf], host_name: &str, dll_name: &str) -> Option<(PathBuf, PathBuf)> {
+pub(super) fn find_pair(
+    dirs: &[PathBuf],
+    host_name: &str,
+    dll_name: &str,
+) -> Option<(PathBuf, PathBuf)> {
     for dir in dirs {
         let host = dir.join(host_name);
         let dll = dir.join(dll_name);
@@ -383,9 +256,9 @@ fn find_pair(dirs: &[PathBuf], host_name: &str, dll_name: &str) -> Option<(PathB
 pub fn dir_has_any_valid_pair(dir: &Path) -> bool {
     [
         (LTF_LAUNCHER_EXE, LTF_BRIDGE_DLL),
-        (STANDALONE_HOST_EXE, STANDALONE_DLL_FILE),
         (NATIVE_HOST_EXE, NATIVE_DLL_FILE),
     ]
     .iter()
     .any(|(host, dll)| dir.join(host).is_file() && dir.join(dll).is_file())
+        || ltk::standalone_pair_in(dir).is_some()
 }

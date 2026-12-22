@@ -285,4 +285,6 @@ pub(crate) static CHINESE_TRADITIONAL: Text = Text {
     full_loading_skipped_league_open: "League of Legends 正在執行。在你關閉它之前 Bullet 不會執行任何動作；關閉後完整載入會立即繼續。",
     full_loading_skipped_memory: "已略過完整載入: 目前可用記憶體不足。",
     full_loading_cancelled_body: "已略過完整載入。Bullet 照常運作。",
+    loader_takeover_title: "要取代用戶端外掛載入器嗎？",
+    loader_takeover_body: "已註冊另一個用戶端外掛載入器，它會阻擋 Bullet 在用戶端內的介面。\n\n要以 Bullet 取代它嗎？關閉 Bullet 的用戶端介面時，原本的載入器會自動恢復。",
 };

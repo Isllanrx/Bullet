@@ -24,6 +24,10 @@ impl ArmKey {
         self.champ_id == champ_id || self.second.is_some_and(|(second, _)| second == champ_id)
     }
 
+    pub(crate) fn serves_tft(&self, queue: Option<&bullet_core::state::QueueInfo>) -> bool {
+        self.tft != 0 && queue.is_some_and(bullet_core::state::QueueInfo::is_tft)
+    }
+
     pub(crate) fn entry_for(&self, champ_id: u32) -> Option<u32> {
         if champ_id == self.champ_id {
             self.entry_id

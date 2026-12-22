@@ -199,6 +199,37 @@ fn a_tft_lobby_arms_tft_loadout_without_champ_select() {
     assert_ne!(key.tft, 0);
     assert_eq!(key.champ_id, 0);
     assert_eq!(key.entry_id, None);
+    assert!(key.serves_tft(state.queue.as_ref()));
+}
+
+#[test]
+fn a_tft_arm_serves_only_a_tft_match_and_only_with_cosmetics() {
+    use bullet_core::state::QueueInfo;
+
+    let tft_queue = QueueInfo {
+        queue_id: 1090,
+        map_id: 22,
+        game_mode: "TFT".into(),
+    };
+    let rift_queue = QueueInfo {
+        queue_id: 420,
+        map_id: 11,
+        game_mode: "CLASSIC".into(),
+    };
+    let key = ArmKey {
+        champ_id: 0,
+        entry_id: None,
+        mods: 0,
+        classic_slot: None,
+        party: 0,
+        second: None,
+        lobby: true,
+        tft: 7,
+    };
+    assert!(key.serves_tft(Some(&tft_queue)));
+    assert!(!key.serves_tft(Some(&rift_queue)));
+    assert!(!key.serves_tft(None));
+    assert!(!ArmKey { tft: 0, ..key }.serves_tft(Some(&tft_queue)));
 }
 
 #[test]

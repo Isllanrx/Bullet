@@ -285,4 +285,6 @@ pub(crate) static KOREAN: Text = Text {
     full_loading_skipped_league_open: "League of Legends가 실행 중입니다. 닫을 때까지 Bullet은 아무것도 하지 않으며, 닫는 즉시 전체 로딩이 계속됩니다.",
     full_loading_skipped_memory: "전체 로딩 건너뜀: 지금은 여유 메모리가 부족합니다.",
     full_loading_cancelled_body: "전체 로딩을 건너뛰었습니다. Bullet은 평소대로 동작합니다.",
+    loader_takeover_title: "클라이언트 플러그인 로더를 교체할까요?",
+    loader_takeover_body: "다른 클라이언트 플러그인 로더가 등록되어 있어 클라이언트 안의 Bullet 화면을 막고 있습니다.\n\nBullet으로 교체할까요? 클라이언트 안의 Bullet 화면을 끄면 이전 로더가 자동으로 돌아옵니다.",
 };

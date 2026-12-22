@@ -17,6 +17,7 @@ fn empty_snapshot(repair: PanelRepair) -> PanelSnapshot {
         notifications: true,
         update_line: None,
         ltk_update_line: None,
+        ltk_enabled: true,
         checks: Vec::new(),
         stats: PanelStats::default(),
         repair,
@@ -94,6 +95,27 @@ fn repair_buttons_show_loading_state_disable_clicks_and_render_result_banner() {
         .expect("ltk update action button")
         .invoke_accessible_default_action();
     assert_eq!(fired.borrow().last(), Some(&PanelAction::OpenLtkRelease));
+
+    render(
+        &window,
+        &PanelSnapshot {
+            ltk_update_line: Some("LTK Manager 1.34 disponível".into()),
+            ltk_enabled: false,
+            ..empty_snapshot(PanelRepair::default())
+        },
+    );
+    assert!(
+        ElementHandle::find_by_accessible_label(&window, text.ltk_update_download)
+            .next()
+            .is_none()
+    );
+    window.set_tab(3);
+    assert!(
+        ElementHandle::find_by_accessible_label(&window, text.panel_pick_ltk)
+            .next()
+            .is_none()
+    );
+    window.set_tab(0);
 
     let picked_lang = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
     let sink_lang = picked_lang.clone();

@@ -285,4 +285,6 @@ pub(crate) static VIETNAMESE: Text = Text {
     full_loading_skipped_league_open: "League of Legends dang mo. Bullet khong lam gi cho den khi ban dong no; qua trinh tai day du se tiep tuc ngay sau do.",
     full_loading_skipped_memory: "Đã bỏ qua tải đầy đủ: hiện không đủ bộ nhớ trống.",
     full_loading_cancelled_body: "Đã bỏ qua tải đầy đủ. Bullet vẫn hoạt động bình thường.",
+    loader_takeover_title: "Thay trình tải plugin của client?",
+    loader_takeover_body: "Một trình tải plugin khác của client đã được đăng ký và chặn giao diện của Bullet bên trong client.\n\nThay bằng Bullet? Trình tải trước đó sẽ tự động trở lại khi tắt giao diện của Bullet trong client.",
 };

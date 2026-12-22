@@ -275,10 +275,26 @@ begin
   end;
 end;
 
+procedure RemoveUxShim;
+var
+  Launcher: String;
+  ResultCode: Integer;
+begin
+  Launcher := ExpandConstant('{app}\tools\bullet_launcher.exe');
+  if not FileExists(Launcher) then
+    Log('Bullet: client hook removal skipped; launcher not found: ' + Launcher)
+  else if Exec(Launcher, '--quiet --remove-ux-shim', ExpandConstant('{app}\tools'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Log(Format('Bullet: client hook removal finished with exit code %d', [ResultCode]))
+  else
+    Log('Bullet: client hook removal could not run: ' + SysErrorMessage(ResultCode));
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir, Listing: String;
 begin
+  if CurUninstallStep = usUninstall then
+    RemoveUxShim;
   if CurUninstallStep = usPostUninstall then
   begin
     DataDir := ExpandConstant('{localappdata}\Bullet');
