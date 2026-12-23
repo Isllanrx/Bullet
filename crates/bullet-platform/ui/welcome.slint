@@ -84,7 +84,7 @@ export component WelcomeWindow inherits Window {
                     alignment: start;
                     padding-bottom: 3px;
                     Rectangle {
-                        border-radius: 12px;
+                        border-radius: 3px;
                         border-width: 1px;
                         border-color: Theme.cyan.with-alpha(0.25);
                         background: Theme.cyan.with-alpha(0.08);
@@ -243,7 +243,7 @@ export component NoticeDialog inherits Window {
         }
         Surface {
             vertical-stretch: 1;
-            border-color: root.kind == 1 ? #6b2b32 : root.kind == 2 ? Theme.gold-dim : Theme.surface-line;
+            border-color: root.kind == 1 ? #721629 : root.kind == 2 ? Theme.gold-dim : Theme.surface-line;
             VerticalLayout {
                 padding-top: 14px;
                 padding-bottom: 14px;
@@ -254,7 +254,7 @@ export component NoticeDialog inherits Window {
                 if root.badge != "": HorizontalLayout {
                     alignment: start;
                     Rectangle {
-                        border-radius: 10px;
+                        border-radius: 3px;
                         border-width: 1px;
                         border-color: root.kind == 1 ? Theme.danger.with-alpha(0.45) : root.kind == 2 ? Theme.gold.with-alpha(0.4) : Theme.cyan.with-alpha(0.3);
                         background: root.kind == 1 ? Theme.danger.with-alpha(0.12) : root.kind == 2 ? Theme.gold.with-alpha(0.1) : Theme.cyan.with-alpha(0.08);

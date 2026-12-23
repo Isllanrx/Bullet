@@ -102,12 +102,12 @@ export component ControlPanel inherits Window {
         HorizontalLayout {
             vertical-stretch: 0; padding-left: 20px; padding-right: 20px;
             track := Rectangle {
-                height: 44px; border-radius: 12px; border-width: 1px;
-                border-color: Theme.surface-line; background: #09101b;
+                height: 44px; border-radius: 3px; border-width: 1px;
+                border-color: Theme.surface-line; background: #060e17;
                 Rectangle {
-                    y: 4px; height: parent.height - 8px; border-radius: 9px; border-width: 1px;
+                    y: 4px; height: parent.height - 8px; border-radius: 2px; border-width: 1px;
                     border-color: Theme.gold-dim;
-                    background: @linear-gradient(180deg, #273750 0%, #192538 100%);
+                    background: @linear-gradient(180deg, #2b2e33 0%, #191e24 100%);
                     x: root.tab == 0 ? home.x : root.tab == 1 ? skins.x : root.tab == 2 ? party.x : support.x;
                     width: root.tab == 0 ? home.width : root.tab == 1 ? skins.width : root.tab == 2 ? party.width : support.width;
                     animate x, width { duration: Theme.dur-slow; easing: ease-out-quart; }

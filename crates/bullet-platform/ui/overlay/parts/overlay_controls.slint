@@ -9,10 +9,10 @@ export component Tab inherits Rectangle {
     callback clicked();
     height: 30px;
     horizontal-stretch: 1;
-    border-radius: 8px;
+    border-radius: 2px;
     border-width: keys.has-focus ? 2px : 1px;
     border-color: keys.has-focus ? Theme.gold-bright : root.active ? Theme.gold-dim : transparent;
-    background: touch.pressed ? #223045 : root.active ? @linear-gradient(180deg, #2a3850 0%, #1c2839 100%) : touch.has-hover ? #ffffff08 : transparent;
+    background: touch.pressed ? #24272c : root.active ? @linear-gradient(180deg, #2d2f34 0%, #1b2126 100%) : touch.has-hover ? #ffffff08 : transparent;
     animate background, border-color { duration: Theme.dur-base; easing: ease-out-quart; }
     HorizontalLayout {
         alignment: center;
@@ -74,17 +74,17 @@ export component Tab inherits Rectangle {
 }
 
 export component Track inherits Rectangle {
-    border-radius: 10px;
+    border-radius: 3px;
     border-width: 1px;
     border-color: Theme.surface-line;
-    background: #0a111c;
+    background: #070f17;
 }
 
 export component ModEntry inherits Rectangle {
     in property <ModLine> line;
     callback clicked();
     min-height: 36px;
-    border-radius: 8px;
+    border-radius: 2px;
     border-width: mod-keys.has-focus ? 2px : 1px;
     border-color: mod-keys.has-focus ? Theme.gold-bright : root.line.selected ? Theme.gold : touch.has-hover ? Theme.gold-dim : Theme.control-line;
     background: touch.pressed ? Theme.card-fill-selected : root.line.selected ? Theme.card-fill-selected : touch.has-hover ? Theme.card-fill-hover : Theme.card-fill;
@@ -156,7 +156,7 @@ export component HeaderButton inherits Rectangle {
     in property <string> icon;
     callback clicked();
     width: 28px;
-    border-radius: 8px;
+    border-radius: 2px;
     border-width: hb-keys.has-focus ? 2px : 0px;
     border-color: Theme.gold-bright;
     background: touch.pressed ? Theme.gold.with-alpha(0.28) : touch.has-hover ? Theme.gold.with-alpha(0.18) : transparent;
@@ -196,10 +196,10 @@ export component PinButton inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked();
     width: 30px;
-    border-radius: 8px;
+    border-radius: 2px;
     border-width: pb-keys.has-focus ? 2px : 1px;
     border-color: pb-keys.has-focus ? Theme.gold-bright : root.active ? Theme.gold : touch.has-hover && root.enabled ? Theme.gold-dim : Theme.control-line;
-    background: root.active ? Theme.gold.with-alpha(0.18) : #0a111c;
+    background: root.active ? Theme.gold.with-alpha(0.18) : #070f17;
     opacity: root.enabled ? 1 : 0.45;
     animate border-color { duration: Theme.dur-fast; }
     Path {
@@ -244,10 +244,10 @@ export component Dice inherits Rectangle {
     callback clicked();
     width: 38px;
     height: 38px;
-    border-radius: 10px;
+    border-radius: 3px;
     border-width: dice-keys.has-focus ? 2px : 1px;
     border-color: dice-keys.has-focus ? Theme.gold-bright : touch.has-hover ? Theme.gold-dim : Theme.surface-line;
-    background: touch.pressed ? Theme.card : #0a111c;
+    background: touch.pressed ? Theme.card : #070f17;
     animate border-color { duration: Theme.dur-fast; }
     Path {
         x: (parent.width - self.width) / 2;
@@ -290,10 +290,10 @@ export component FilterPill inherits Rectangle {
     callback clicked();
     height: 24px;
     horizontal-stretch: 1;
-    border-radius: 6px;
+    border-radius: 2px;
     border-width: fp-keys.has-focus ? 2px : 1px;
     border-color: fp-keys.has-focus ? Theme.gold-bright : root.active ? Theme.gold : touch.has-hover ? Theme.gold-dim : Theme.surface-line;
-    background: touch.pressed ? #262115 : root.active ? #241e12 : touch.has-hover ? #151f2f : #0a111c;
+    background: touch.pressed ? #262115 : root.active ? #241e12 : touch.has-hover ? #131a20 : #070f17;
     animate border-color, background { duration: Theme.dur-fast; }
     Text {
         text: root.text;
