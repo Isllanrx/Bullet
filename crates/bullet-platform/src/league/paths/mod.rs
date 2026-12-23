@@ -233,7 +233,10 @@ pub fn discover_game_dir_with_source() -> Option<(PathBuf, &'static str)> {
     {
         match crate::process::ProcessFinder::find_process_path(exe) {
             Ok(Some(path)) => match path.parent().and_then(normalize_game_dir) {
-                Some(valid) => return found(valid, exe, &notes),
+                Some(valid) => {
+                    super::game_choice::remember_seen_game_dir(&valid);
+                    return found(valid, exe, &notes);
+                }
                 None => notes.push(format!(
                     "{exe} runs from {}, which is not a game install",
                     path.display()
@@ -254,6 +257,9 @@ pub fn discover_game_dir_with_source() -> Option<(PathBuf, &'static str)> {
     }
     if let Some(dir) = super::game_choice::chosen_game_dir().filter(|d| is_valid_game_dir(d)) {
         return found(dir, "user_choice", &notes);
+    }
+    if let Some(dir) = super::game_choice::seen_game_dir().filter(|d| is_valid_game_dir(d)) {
+        return found(dir, "last_seen", &notes);
     }
     remember_miss(&notes.join("; "));
     None

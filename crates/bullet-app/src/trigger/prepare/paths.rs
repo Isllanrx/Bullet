@@ -78,7 +78,8 @@ impl ResolvedPaths {
                 warn!(
                     "League install not found yet (client closed and no install registered by the \
                      Riot Client; the discovery reasons are logged at debug, BULLET_LOG=debug); \
-                     it will be looked up again when a skin is prepared"
+                     the game files are not prepared in this run. Start League once so Bullet learns \
+                     the folder, then start Bullet before League"
                 );
                 PathBuf::new()
             }
