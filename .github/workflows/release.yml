@@ -51,9 +51,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          if git tag --points-at "$SHA" | grep -Eq '^v[0-9]+\.[0-9]+'; then
+          if [[ "$EVENT" != workflow_dispatch ]] && git tag --points-at "$SHA" | grep -Eq '^v[0-9]+\.[0-9]+'; then
             echo "$SHA is already released"
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
