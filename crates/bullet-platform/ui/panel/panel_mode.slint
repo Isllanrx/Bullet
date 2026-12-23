@@ -9,10 +9,10 @@ component ModeOption inherits Rectangle {
     property <bool> focused: keys.has-focus;
     horizontal-stretch: 1;
     min-height: 54px;
-    border-radius: 10px;
+    border-radius: 3px;
     border-width: root.focused ? 2px : 1px;
     border-color: root.focused ? Theme.gold-bright : root.selected ? Theme.gold : root.hot ? Theme.control-line : Theme.surface-line;
-    background: touch.pressed ? #243045 : root.selected ? @linear-gradient(180deg, #2a2417 0%, #172233 100%) : root.hot ? #192436 : #0e1623;
+    background: touch.pressed ? #24282d : root.selected ? @linear-gradient(180deg, #2a2417 0%, #161c22 100%) : root.hot ? #181e24 : #0c131b;
     drop-shadow-blur: root.selected ? 10px : 0px;
     drop-shadow-color: Theme.gold.with-alpha(0.22);
     animate border-color, background, drop-shadow-blur { duration: Theme.dur-base; }
@@ -73,7 +73,7 @@ export component ModeCard inherits Surface {
     in property <string> client-label;
     in property <bool> in-client;
     callback toggled();
-    border-radius: 14px;
+    border-radius: 3px;
     VerticalLayout {
         padding: 14px;
         spacing: 10px;
@@ -121,10 +121,10 @@ export component RepairBanner inherits Rectangle {
     property <bool> copied-ok;
     property <float> phase: mod(animation-tick() / 1100ms, 1.0);
     changed text => { root.copied-ok = false; }
-    border-radius: 10px;
+    border-radius: 3px;
     border-width: 1px;
-    border-color: root.state == 3 ? #7c3037 : root.state == 2 ? #1b5a55 : Theme.gold-dim;
-    background: root.state == 3 ? #241419 : root.state == 2 ? #0d2126 : #1a1811;
+    border-color: root.state == 3 ? #721629 : root.state == 2 ? #03505e : Theme.gold-dim;
+    background: root.state == 3 ? #1d0d18 : root.state == 2 ? #022127 : #1a1811;
     VerticalLayout {
         padding-top: 10px;
         padding-bottom: 10px;
@@ -175,10 +175,10 @@ export component RepairBanner inherits Rectangle {
             Rectangle {
                 height: 24px;
                 min-width: 72px;
-                border-radius: 6px;
+                border-radius: 2px;
                 border-width: 1px;
-                border-color: cp-touch.has-hover ? Theme.gold : #7c3037;
-                background: cp-touch.pressed ? #3b1e24 : #1b1014;
+                border-color: cp-touch.has-hover ? Theme.gold : #721629;
+                background: cp-touch.pressed ? #300f1c : #1d0d18;
                 HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
@@ -201,10 +201,10 @@ export component RepairBanner inherits Rectangle {
             if root.logs-label != "": Rectangle {
                 height: 24px;
                 min-width: 54px;
-                border-radius: 6px;
+                border-radius: 2px;
                 border-width: 1px;
                 border-color: lg-touch.has-hover ? Theme.gold : Theme.surface-line;
-                background: lg-touch.pressed ? #223045 : #111926;
+                background: lg-touch.pressed ? #24272c : #0e151d;
                 HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
@@ -228,14 +228,14 @@ export component RepairBanner inherits Rectangle {
         if root.state == 1: Rectangle {
             height: 4px;
             border-radius: 2px;
-            background: #243043;
+            background: #24282d;
             clip: true;
             Rectangle {
                 width: Theme.reduced-motion ? parent.width : parent.width * 0.36;
                 height: parent.height;
                 border-radius: 2px;
                 x: Theme.reduced-motion ? 0px : (parent.width + self.width) * root.phase - self.width;
-                background: @linear-gradient(90deg, #8a6a30 0%, #e0c48a 50%, #18d4c4 100%);
+                background: @linear-gradient(90deg, #785a28 0%, #c8aa6e 50%, #0ac8b9 100%);
             }
         }
     }
@@ -252,10 +252,10 @@ export component LanguagePill inherits Rectangle {
     min-width: 56px;
     max-width: 88px;
     horizontal-stretch: 0;
-    border-radius: 8px;
+    border-radius: 2px;
     border-width: root.focused ? 2px : 1px;
     border-color: root.focused ? Theme.gold-bright : root.open ? Theme.gold : root.hot ? Theme.control-line : Theme.surface-line;
-    background: root.open ? #272216 : root.hot ? #1b2638 : #101927;
+    background: root.open ? #272216 : root.hot ? #1a1f25 : #0e151c;
     animate border-color, background { duration: 150ms; }
     HorizontalLayout {
         padding-left: 9px;
@@ -306,10 +306,10 @@ component LangChip inherits Rectangle {
     property <bool> focused: keys.has-focus;
     horizontal-stretch: 1;
     height: 28px;
-    border-radius: 7px;
+    border-radius: 2px;
     border-width: root.focused ? 2px : 1px;
     border-color: root.focused ? Theme.gold-bright : root.active ? Theme.gold : root.hot ? Theme.control-line : Theme.surface-line;
-    background: root.active ? @linear-gradient(180deg, #2d2517 0%, #1c283a 100%) : root.hot ? #1b273a : #0d1522;
+    background: root.active ? @linear-gradient(180deg, #2d2517 0%, #1b2126 100%) : root.hot ? #1a2025 : #0b121a;
     animate border-color, background { duration: 120ms; }
     Text {
         text: root.code;
@@ -344,7 +344,7 @@ export component LanguagePicker inherits Surface {
     in property <string> heading;
     in property <string> active-code;
     callback selected(string);
-    border-radius: 12px;
+    border-radius: 3px;
     border-color: Theme.gold-dim;
     VerticalLayout {
         padding: 12px;

@@ -18,7 +18,7 @@ component InlineButton inherits Rectangle {
     callback clicked();
     property <bool> focused: keys.has-focus;
     width: max(64px, label.preferred-width + 24px);
-    border-radius: 6px;
+    border-radius: 2px;
     border-width: root.focused ? 2px : 1px;
     border-color: root.focused ? Theme.gold-bright : touch.has-hover ? Theme.gold-bright : Theme.button-line;
     background: touch.pressed ? Theme.gold-dim : touch.has-hover ? Theme.gold : Theme.gold.with-alpha(0.12);
@@ -95,10 +95,10 @@ export component PartyInvite inherits Window {
                 Rectangle {
                     width: 40px;
                     height: 40px;
-                    border-radius: 10px;
+                    border-radius: 3px;
                     border-width: 1px;
                     border-color: Theme.gold-dim;
-                    background: @linear-gradient(180deg, #1c2738 0%, #0d1622 100%);
+                    background: @linear-gradient(180deg, #1b2026 0%, #0b131a 100%);
                     PeopleGlyph {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
@@ -216,10 +216,10 @@ export component PartyDialog inherits Window {
                 Rectangle {
                     width: 40px;
                     height: 40px;
-                    border-radius: 10px;
+                    border-radius: 3px;
                     border-width: 1px;
                     border-color: Theme.gold-dim;
-                    background: @linear-gradient(180deg, #1c2738 0%, #0d1622 100%);
+                    background: @linear-gradient(180deg, #1b2026 0%, #0b131a 100%);
                     PeopleGlyph {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;

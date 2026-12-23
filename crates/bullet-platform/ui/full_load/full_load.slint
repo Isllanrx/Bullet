@@ -24,7 +24,7 @@ component LoadTrack inherits Rectangle {
         height: parent.height - 2px;
         width: (parent.width - 2px) * max(0.0, min(1.0, root.progress));
         border-radius: 3px;
-        background: @linear-gradient(90deg, #8a6a30 0%, #d2b26e 100%);
+        background: @linear-gradient(90deg, #785a28 0%, #c8aa6e 100%);
     }
     if root.moving && !Theme.reduced-motion: Rectangle {
         y: 1px;
@@ -32,7 +32,7 @@ component LoadTrack inherits Rectangle {
         width: 56px;
         x: 1px + (parent.width - 2px - self.width) * root.phase;
         border-radius: 3px;
-        background: @linear-gradient(90deg, #f5ecd800 0%, #f5ecd8aa 50%, #f5ecd800 100%);
+        background: @linear-gradient(90deg, #f0e6d200 0%, #f0e6d2aa 50%, #f0e6d200 100%);
     }
     accessible-role: progress-indicator;
     accessible-label: root.label;

@@ -17,7 +17,7 @@ export component StatsCard inherits Rectangle {
     property <int> total: root.wins + root.losses;
     property <bool> positive: root.winrate >= 50;
 
-    border-radius: 12px;
+    border-radius: 3px;
     background: Theme.surface;
     border-width: 1px;
     border-color: Theme.surface-line;
@@ -59,10 +59,10 @@ export component StatsCard inherits Rectangle {
                 Rectangle {
                     width: 24px;
                     height: 24px;
-                    border-radius: 6px;
+                    border-radius: 2px;
                     border-width: 1px;
                     border-color: reset-touch.has-hover ? Theme.gold : Theme.surface-line;
-                    background: reset-touch.pressed ? #243045 : reset-touch.has-hover ? #192436 : #0e1623;
+                    background: reset-touch.pressed ? #24282d : reset-touch.has-hover ? #181e24 : #0c131b;
                     Glyph {
                         x: 5px;
                         y: 5px;
@@ -130,7 +130,7 @@ export component StatsCard inherits Rectangle {
             Rectangle {
                 height: 6px;
                 border-radius: 3px;
-                background: #3b1e24;
+                background: #300f1c;
                 clip: true;
 
                 Rectangle {
