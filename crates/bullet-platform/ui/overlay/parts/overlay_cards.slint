@@ -112,7 +112,7 @@ export component Card inherits Rectangle {
         Rectangle {
             width: 56px;
             height: 56px;
-            border-radius: 8px;
+            border-radius: 2px;
             border-width: 1px;
             border-color: root.selected ? Theme.gold : Theme.line;
             background: @linear-gradient(160deg, Theme.card-hover 0%, Theme.bg-0 100%);
@@ -148,7 +148,7 @@ export component Card inherits Rectangle {
             if root.tagged: HorizontalLayout {
                 alignment: start;
                 Rectangle {
-                    border-radius: 8px;
+                    border-radius: 2px;
                     border-width: 1px;
                     border-color: Theme.gold-dim;
                     background: Theme.gold.with-alpha(0.08);

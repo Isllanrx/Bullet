@@ -18,7 +18,7 @@ export component ChromaPreview inherits Rectangle {
     height: 178px;
     x: max(6px, min(root.preview-anchor-x - self.width / 2, root.area-width - self.width - 6px));
     y: root.preview-visible ? self.rest : self.rest + 3px;
-    border-radius: 6px;
+    border-radius: 2px;
     border-width: 1px;
     border-color: Theme.gold-dim;
     background: Theme.card-fill;
@@ -45,7 +45,7 @@ export component ChromaPreview inherits Rectangle {
                 height: 4px;
                 width: Theme.reduced-motion ? parent.width : parent.width * 0.42;
                 x: Theme.reduced-motion ? 0px : (parent.width + self.width) * root.phase - self.width;
-                background: @linear-gradient(90deg, #8a6a30 0%, #e0c48a 50%, #18d4c4 100%);
+                background: @linear-gradient(90deg, #785a28 0%, #c8aa6e 50%, #0ac8b9 100%);
             }
         }
         Text {
