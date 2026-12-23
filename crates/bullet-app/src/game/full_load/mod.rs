@@ -224,6 +224,21 @@ async fn warm_sources(game_dir: &Path) {
             warn!(error = %e, "The file preparation task panicked; the next match refuses the skin")
         }
     }
+    let dir = game_dir.to_path_buf();
+    let learned = tokio::task::spawn_blocking(move || {
+        bullet_inject::wadalign::staging::learn_shared_sources(&dir)
+    })
+    .await;
+    match learned {
+        Ok(0) => {}
+        Ok(wads) => info!(
+            wads,
+            "The original game archives were read ahead of the next arm"
+        ),
+        Err(e) => {
+            warn!(error = %e, "The read-ahead of the original game archives panicked; the next arm reads them itself")
+        }
+    }
 }
 
 async fn wait_until_league_is_closed(token: &CancellationToken) -> bool {

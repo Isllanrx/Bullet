@@ -13,7 +13,7 @@ mod index;
 #[cfg(test)]
 mod tests;
 
-pub use copy::{stage_paths, warm_shared_sources};
+pub use copy::{learn_shared_sources, stage_paths, warm_shared_sources};
 pub use index::staging_root;
 
 use copy::stage_now;

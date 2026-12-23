@@ -204,7 +204,7 @@ fn already_staged(game_dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-pub fn warm_shared_sources(game_dir: &Path) -> usize {
+fn shared_sources(game_dir: &Path) -> Vec<PathBuf> {
     let mut wads: Vec<PathBuf> = Vec::new();
     for name in SHARED_WADS {
         if let Some(found) = find_wad(game_dir, name) {
@@ -216,10 +216,19 @@ pub fn warm_shared_sources(game_dir: &Path) -> usize {
             wads.push(wad);
         }
     }
+    wads
+}
+
+pub fn warm_shared_sources(game_dir: &Path) -> usize {
+    let wads = shared_sources(game_dir);
     if wads.is_empty() {
         return 0;
     }
     stage_paths(game_dir, &wads)
+}
+
+pub fn learn_shared_sources(game_dir: &Path) -> usize {
+    crate::ltf::sources::learn(&shared_sources(game_dir))
 }
 
 fn find_wad(game_dir: &Path, name: &str) -> Option<PathBuf> {
