@@ -240,3 +240,22 @@ fn link_counts_failed_attempts_and_resets_them_on_connect() {
     assert_eq!(loudness, Loudness::Warn);
     assert_eq!((link.connects, link.down_attempts), (1, 0));
 }
+
+#[test]
+fn a_reconnect_keeps_the_announcement_sequence_ahead_of_what_the_room_has_seen() {
+    let mut link = Link::default();
+    let mut room = MemberTracker::default();
+    link.begin_attempt();
+    link.connected();
+    for _ in 0..3 {
+        assert!(room.accept_seq(7, link.next_seq()).is_ok());
+    }
+    link.ended();
+    link.begin_attempt();
+    link.connected();
+    assert_eq!(
+        room.accept_seq(7, link.next_seq()),
+        Ok(()),
+        "the pick announced after a reconnect is not a replay"
+    );
+}

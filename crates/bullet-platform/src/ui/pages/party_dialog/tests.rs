@@ -178,3 +178,23 @@ fn the_lobby_invite_answers_join_or_later_once_in_every_language() {
         assert_eq!(answers.try_recv().ok(), Some(false));
     }
 }
+
+#[test]
+fn the_open_lobby_invite_is_accepted_or_dismissed_from_outside_its_window() {
+    i_slint_backend_testing::init_no_event_loop();
+    let text = Language::English.text();
+    let (invite, answers) = open_invite_for_test(text);
+    OPEN_INVITE.set(Some(invite.as_weak()));
+    settle_open_invite(true);
+    assert_eq!(answers.try_recv().ok(), Some(true));
+
+    let (invite, answers) = open_invite_for_test(text);
+    OPEN_INVITE.set(Some(invite.as_weak()));
+    settle_open_invite(false);
+    assert_eq!(answers.try_recv().ok(), Some(false));
+    settle_open_invite(true);
+    assert!(
+        answers.try_recv().is_err(),
+        "a settled invite is not answered again"
+    );
+}

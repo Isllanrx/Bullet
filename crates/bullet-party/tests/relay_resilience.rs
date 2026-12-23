@@ -129,3 +129,33 @@ async fn a_lost_member_list_is_made_up_by_the_next_one() {
 
     shut_down(party).await;
 }
+
+#[tokio::test]
+async fn a_member_whose_connection_is_replaced_is_still_heard_by_the_one_who_stayed() {
+    let party = party_of_two().await;
+    wait_until("first contact", || {
+        sees(&party.a.1, "puuid-b", 238_001) && sees(&party.b.1, "puuid-a", 103_015)
+    })
+    .await;
+    for (ours, theirs) in [(103_016, 238_002), (103_017, 238_003)] {
+        repick(&party.a.0, 103, ours);
+        repick(&party.b.0, 238, theirs);
+        wait_until("both repicks seen", || {
+            sees(&party.a.1, "puuid-b", theirs) && sees(&party.b.1, "puuid-a", ours)
+        })
+        .await;
+    }
+
+    party.room.lock().expect("room lock").lines[0].cancel();
+
+    wait_until("the dropped member came back", || {
+        party.room.lock().expect("room lock").connections >= 3
+    })
+    .await;
+    wait_until("both still see each other's last pick", || {
+        sees(&party.a.1, "puuid-b", 238_003) && sees(&party.b.1, "puuid-a", 103_017)
+    })
+    .await;
+
+    shut_down(party).await;
+}
