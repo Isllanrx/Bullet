@@ -27,6 +27,10 @@ pub mod sources {
 
     pub fn forget_state() {}
 
+    pub fn learn(_wads: &[PathBuf]) -> usize {
+        0
+    }
+
     pub async fn settle_when_ready(_game_dir: &Path, _game_started_at: SystemTime) -> bool {
         false
     }
