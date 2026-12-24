@@ -42,6 +42,7 @@ macro_rules! prep_event {
     }};
 }
 
+pub(super) mod compat;
 pub(super) mod extract;
 pub(super) mod mods;
 pub(super) mod paths;

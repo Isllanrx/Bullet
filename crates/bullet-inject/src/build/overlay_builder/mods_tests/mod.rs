@@ -2,7 +2,10 @@ use super::tests::{TempDir, game, make_mod, read, write_wad};
 use super::*;
 use bullet_wad::hash::content_checksum;
 
-fn prop(links: &[&str], objects: Vec<(u32, Vec<bullet_wad::prop::tree::Field>)>) -> Vec<u8> {
+pub(super) fn prop(
+    links: &[&str],
+    objects: Vec<(u32, Vec<bullet_wad::prop::tree::Field>)>,
+) -> Vec<u8> {
     let entries = objects
         .into_iter()
         .enumerate()
@@ -20,7 +23,7 @@ fn prop(links: &[&str], objects: Vec<(u32, Vec<bullet_wad::prop::tree::Field>)>)
     .expect("prop")
 }
 
-fn path_field(name: u32, kind: u8, path: &str) -> bullet_wad::prop::tree::Field {
+pub(super) fn path_field(name: u32, kind: u8, path: &str) -> bullet_wad::prop::tree::Field {
     use bullet_wad::prop::tree::{FIELD_FILE, Field, Value};
     let bytes = if kind == FIELD_FILE {
         wad_path_hash(path).to_le_bytes().to_vec()

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use bullet_inject::mod_compat::{Repairer, check, game_hash_set, mod_hashes, mod_wads};
+use bullet_inject::mod_compat::{Repairer, game_hash_set, mod_hashes, mod_wads};
 use bullet_inject::overlay_builder::get_or_index_game;
 use bullet_platform::fs::{atomic_write, get_disk_free_space, safe_extract_zip};
 use bullet_platform::game_version::game_exe;
@@ -113,6 +113,8 @@ pub struct RepairReport {
     pub repaired: Vec<PathBuf>,
     pub incompatible: Vec<PathBuf>,
     pub ran: bool,
+    pub interrupted: bool,
+    pub scan_running: bool,
     pub totals: Option<ScanSummary>,
 }
 
@@ -121,7 +123,6 @@ struct Context<'a> {
     state: &'a Path,
     originals: PathBuf,
     work: PathBuf,
-    hashes: &'a std::collections::HashSet<u64>,
 }
 
 fn repair_one(
@@ -175,17 +176,16 @@ fn repair_one(
             Ok(found) => formats.extend(found),
             Err(e) => debug!(mod_path = %path.display(), error = %e, "Asset formats not checked"),
         }
-        let repair = repairer.repair(wad, &own).map_err(|e| e.to_string())?;
+        let checked = repairer
+            .check_and_repair(wad, &own)
+            .map_err(|e| e.to_string())?;
+        let repair = checked.repair.map_err(|e| e.to_string())?;
         if !repair.relinks.is_empty() {
             relinked += repair.relinks.len();
             debug!(mod_path = %path.display(), wad = %wad.display(), relinks = ?repair.relinks, "Custom mod references relinked");
             changed.extend(repair.files);
         }
-        dangling.extend(
-            check(wad, cx.hashes, &own)
-                .map_err(|e| e.to_string())?
-                .dangling,
-        );
+        dangling.extend(checked.compat.dangling);
     }
 
     if !formats.is_empty() {
@@ -257,7 +257,8 @@ pub fn repair_custom_mods(
 ) -> RepairReport {
     let mut report = RepairReport::default();
     let Some(_guard) = ScanGuard::try_enter(state_dir) else {
-        debug!("Custom mods are being restored; the startup check is skipped this time");
+        debug!("Custom mods are already being checked or restored; this check is skipped");
+        report.scan_running = true;
         return report;
     };
     let Some(exe_stamp) = stamp(&game_exe(game_dir)) else {
@@ -298,7 +299,6 @@ pub fn repair_custom_mods(
 
     let started = std::time::Instant::now();
     let mut seen = Vec::new();
-    let mut interrupted = false;
     let mut unstamped = 0usize;
     let mut first_unstamped: Option<String> = None;
     let mut repairer = Repairer::new(&game, &hashes);
@@ -308,11 +308,10 @@ pub fn repair_custom_mods(
             state: state_dir,
             originals: state_dir.join(ORIGINALS_DIR),
             work: state_dir.join(WORK_DIR),
-            hashes: &hashes,
         };
         for (path, package) in mods {
             if cancelled() {
-                interrupted = true;
+                report.interrupted = true;
                 break;
             }
             let key = path.display().to_string();
@@ -352,7 +351,7 @@ pub fn repair_custom_mods(
             let _ = std::fs::remove_dir_all(&cx.work); // ignore-ok: scratch extraction, recreated on the next run
         }
     }
-    if !interrupted {
+    if !report.interrupted {
         verdicts.mods.retain(|k, _| seen.contains(k));
         verdicts.kept_original.retain(|k, _| seen.contains(k));
     }
@@ -369,7 +368,7 @@ pub fn repair_custom_mods(
     report.totals = Some(totals(&verdicts));
     info!(
         kept_original = report.kept_original,
-        interrupted,
+        interrupted = report.interrupted,
         checked = report.checked,
         unchanged = report.unchanged_since_last_run,
         repaired = report.repaired.len(),
@@ -381,12 +380,14 @@ pub fn repair_custom_mods(
 }
 
 mod files;
+mod imports;
 mod restore;
 
 use files::{
     Package, child_ci, collect_mods, copy_to_originals, copy_tree, files_in, load_verdicts,
     package_stamp, save_verdicts, stamp, zip_tree,
 };
+pub use imports::{ImportChecks, note_import};
 pub use restore::{RestoreOutcome, restore_originals};
 
 #[cfg(test)]
