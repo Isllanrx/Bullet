@@ -117,12 +117,22 @@ fn run_modal(content: PartyContent) -> Result<Option<String>, PlatformError> {
     Ok(answer)
 }
 
-pub fn dismiss_lobby_invite() -> Result<(), PlatformError> {
-    runtime::run_on_ui(|| {
-        if let Some(invite) = OPEN_INVITE.take().and_then(|weak| weak.upgrade()) {
+fn settle_open_invite(accept: bool) {
+    if let Some(invite) = OPEN_INVITE.take().and_then(|weak| weak.upgrade()) {
+        if accept {
+            invite.invoke_join();
+        } else {
             invite.invoke_later();
         }
-    })
+    }
+}
+
+pub fn dismiss_lobby_invite() -> Result<(), PlatformError> {
+    runtime::run_on_ui(|| settle_open_invite(false))
+}
+
+pub fn accept_lobby_invite() -> Result<(), PlatformError> {
+    runtime::run_on_ui(|| settle_open_invite(true))
 }
 
 #[derive(Clone)]

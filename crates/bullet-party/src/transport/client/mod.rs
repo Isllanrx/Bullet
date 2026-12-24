@@ -256,7 +256,6 @@ impl PartyClient {
 
         let mut state_rx = self.state_rx.clone();
         let mut announced: Option<Option<Announcement>> = None;
-        let mut next_seq: u64 = 1;
         let mut tracker = MemberTracker::default();
         let mut last_members: Option<String> = None;
         let mut sharing = state_rx.borrow().party_share;
@@ -274,8 +273,7 @@ impl PartyClient {
             if changed_pick {
                 let skin = match current.as_mut() {
                     Some(a) => {
-                        a.seq = next_seq;
-                        next_seq = next_seq.saturating_add(1);
+                        a.seq = link.next_seq();
                         Some(a.seal(cipher)?)
                     }
                     None => None,

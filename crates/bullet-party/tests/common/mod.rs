@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Default)]
 pub struct Room {
     members: Vec<(usize, UnboundedSender<String>, serde_json::Value)>,
+    pub lines: Vec<CancellationToken>,
     pub seen_skins: Vec<serde_json::Value>,
     pub muted: bool,
     pub connections: usize,
@@ -53,16 +54,19 @@ pub async fn fake_relay(listener: TcpListener, room: Arc<Mutex<Room>>) {
             };
             let (mut write, mut read) = ws.split();
             let (tx, mut rx) = unbounded_channel::<String>();
+            let line = CancellationToken::new();
             let kick = {
                 let mut guard = room.lock().expect("room lock");
                 guard.connections += 1;
                 guard.members.push((id, tx.clone(), serde_json::json!({})));
+                guard.lines.push(line.clone());
                 let _ = tx.send(snapshot(&guard)); // ignore-ok: test relay
                 guard.kick.clone()
             };
             loop {
                 tokio::select! {
                     () = kick.cancelled() => break,
+                    () = line.cancelled() => break,
                     out = rx.recv() => {
                         let Some(out) = out else { break };
                         if write.send(Message::Text(out.into())).await.is_err() {
@@ -81,6 +85,10 @@ pub async fn fake_relay(listener: TcpListener, room: Arc<Mutex<Room>>) {
                         let mut guard = room.lock().expect("room lock");
                         match msg["type"].as_str() {
                             Some("join") => {
+                                let joining = msg["summoner_id"].clone();
+                                guard
+                                    .members
+                                    .retain(|m| m.0 == id || m.2.get("summoner_id") != Some(&joining));
                                 if let Some(entry) = guard.members.iter_mut().find(|m| m.0 == id) {
                                     entry.2 = serde_json::json!({
                                         "summoner_id": msg["summoner_id"],
@@ -102,6 +110,9 @@ pub async fn fake_relay(listener: TcpListener, room: Arc<Mutex<Room>>) {
                 }
             }
             let mut guard = room.lock().expect("room lock");
+            if line.is_cancelled() {
+                return;
+            }
             guard.members.retain(|m| m.0 != id);
             broadcast(&guard);
         });

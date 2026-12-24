@@ -29,7 +29,7 @@ known list of places that could have caused it.
 | `domain/mods/scan.rs` | Scans the custom mod folders into the catalog: folders, archives and their descriptions |
 | `domain/skins/library.rs` | The skin library on disk and how an entry is found for a champion and skin |
 | `domain/play/overlay.rs` | Messages exchanged between Bullet and its selection window |
-| `domain/play/party.rs` | Checks the skins announced by party members against the real team roster, and decides which lobby party (if any) Bullet should share a room with (`LobbyParty`, `lobby_room`, `may_ask_to_share`) |
+| `domain/play/party/` | Checks the skins announced by party members against the real team roster, and decides which lobby party (if any) Bullet should share a room with (`LobbyParty`, `lobby_room`, `may_ask_to_share`) |
 | `env.rs` | The only list of `BULLET_*` environment variables Bullet reads |
 | `error.rs` | Error types shared across crates |
 
@@ -49,12 +49,13 @@ known list of places that could have caused it.
 
 ## Party verification
 
-`domain/play/party.rs` decides whether a teammate's announced skin can be trusted. An announcement is only accepted when
+`domain/play/party/` decides whether a teammate's announced skin can be trusted. An announcement is only accepted when
 the player's champion matches the one the League client reports for that player's slot. A party member cannot
 make you load a skin for a champion they are not playing. The announcement's player id is not authenticated beyond
 the room key, so anyone holding the key can claim to be a teammate and choose that teammate's skin; when two room
 members claim the same player, both are refused. The worst a key holder can do is pick the cosmetic skin shown for
-a teammate's real champion.
+a teammate's real champion. A teammate playing the local player's own champion is refused too, so the skin
+the player chose is never replaced.
 
 ## Testing
 
