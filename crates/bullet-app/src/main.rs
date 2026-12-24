@@ -162,6 +162,7 @@ async fn run() -> Result<()> {
     let (custom_mods_tx, custom_mods_rx) =
         tokio::sync::oneshot::channel::<bullet_app::mod_repair::ScanSummary>();
     boot::library::spawn_prewarm(
+        &mut supervisor,
         &paths,
         &state_dir_path,
         &state_rx,

@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 
+use bullet_inject::mod_compat::check;
 use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::serialize_prop_links;
 use bullet_wad::writer::{WadWriter, optimal_raw};
