@@ -1,6 +1,8 @@
 mod codec;
 mod key;
 #[cfg(test)]
+mod room_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::{Path, PathBuf};
@@ -113,11 +115,13 @@ fn warn_not_removed(errors: Vec<String>) {
 
 fn make_room(dir: &Path, incoming: u64, cap: u64, free: Option<u64>) -> bool {
     let needed = incoming.saturating_add(FREE_MARGIN_BYTES);
+    let fits = |total: u64, free: u64| total.saturating_add(incoming) <= cap && free >= needed;
     let mut free = free.unwrap_or(u64::MAX);
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return free >= needed;
+        return fits(0, free);
     };
     let mut errors = Vec::new();
+    let mut stuck = 0u64;
     let current = format!("{:08x}-", key::epoch());
     let mut plans: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
@@ -131,7 +135,10 @@ fn make_room(dir: &Path, incoming: u64, cap: u64, free: Option<u64>) -> bool {
             let len = entry.metadata().map_or(0, |meta| meta.len());
             match remove(&path) {
                 Ok(()) => free = free.saturating_add(len),
-                Err(e) => errors.push(e),
+                Err(e) => {
+                    stuck = stuck.saturating_add(len);
+                    errors.push(e);
+                }
             }
         } else if extension == EXTENSION
             && let Ok(meta) = entry.metadata()
@@ -141,9 +148,9 @@ fn make_room(dir: &Path, incoming: u64, cap: u64, free: Option<u64>) -> bool {
         }
     }
     plans.sort();
-    let mut total: u64 = plans.iter().map(|(_, len, _)| len).sum();
+    let mut total = stuck + plans.iter().map(|(_, len, _)| len).sum::<u64>();
     for (_, len, path) in plans {
-        if total.saturating_add(incoming) <= cap && free >= needed {
+        if fits(total, free) {
             break;
         }
         match remove(&path) {
@@ -155,7 +162,7 @@ fn make_room(dir: &Path, incoming: u64, cap: u64, free: Option<u64>) -> bool {
         }
     }
     warn_not_removed(errors);
-    free >= needed
+    fits(total, free)
 }
 
 fn not_kept(reason: &'static str, size: u64) -> Kept {
@@ -193,7 +200,7 @@ pub fn store(dir: &Path, key: PlanKey, patch: &WadAlignPatch) -> Kept {
     if patch.is_empty() {
         return Kept::Skipped("empty");
     }
-    let size = patch.byte_count();
+    let size = codec::encoded_len(patch);
     if size > CAP_BYTES / 2 {
         return not_kept("too_large", size);
     }

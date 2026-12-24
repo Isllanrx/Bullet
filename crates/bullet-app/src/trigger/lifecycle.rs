@@ -140,7 +140,7 @@ impl InjectionTrigger {
                     if current_repair_epoch != last_repair_epoch {
                         last_repair_epoch = current_repair_epoch;
                         prewarm_slot.invalidate();
-                        ahead.forget_warmed();
+                        ahead.plan_again();
                     }
                     if state.lcu_connected
                         && state.phase.is_between_matches()
@@ -380,7 +380,8 @@ impl InjectionTrigger {
                     }
                     let busy = flags.injected || armed.is_some() || arming.is_some();
                     let busy = busy || pending_arm.is_some() || active_overlay.is_some();
-                    self.update_warm(&mut ahead, &state, busy);
+                    let pending = pending_arm.as_ref().map(ArmRequest::key);
+                    self.update_warm(&mut ahead, &state, busy, pending);
                 }
             }
         }

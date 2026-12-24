@@ -89,32 +89,44 @@ pub fn prepare_sources(
     patch: &WadAlignPatch,
     stop: &dyn Fn() -> bool,
 ) -> Result<Vec<(PathBuf, PathBuf)>, InjectError> {
-    let Some(root) = staging_root(game_dir) else {
-        return Ok(Vec::new());
-    };
+    match staging_root(game_dir) {
+        Some(root) => prepare_under(&root, game_dir, patch, stop),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn prepare_under(
+    root: &Path,
+    game_dir: &Path,
+    patch: &WadAlignPatch,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<(PathBuf, PathBuf)>, InjectError> {
     let started = Instant::now();
+    let stopped = |copied: usize| {
+        info!(
+            copied,
+            elapsed_ms = started.elapsed().as_millis(),
+            "Preparing the game files stopped: the arm was abandoned or the game started; the copies made so far are kept"
+        );
+        Ok(Vec::new())
+    };
     let _serial = serial();
     let wait_ms = started.elapsed().as_millis();
-    let mut index = load_index(&root);
+    let mut index = load_index(root);
     let mut planned: Vec<(String, PathBuf, PathBuf, &Vec<SlotPatch>)> = Vec::new();
     let mut repaired = 0usize;
     let mut copied = 0usize;
     for (wad, slots) in write_order(patch) {
         let full = resolve(game_dir, wad);
         let key = rel_key(game_dir, wad);
-        let cached = source_path(&root, &key);
-        if repair_entry(&root, &mut index, &key, &full, &cached, false) {
+        let cached = source_path(root, &key);
+        if repair_entry(root, &mut index, &key, &full, &cached, false) {
             repaired += 1;
         }
         if !entry_matches(&index, &key, &full, &cached) {
-            if !stage_now(&root, &mut index, &key, &full, &cached, stop) {
+            if !stage_now(root, &mut index, &key, &full, &cached, stop) {
                 if stop() {
-                    info!(
-                        copied,
-                        elapsed_ms = started.elapsed().as_millis(),
-                        "Preparing the game files stopped: the arm was abandoned or the game started; the copies made so far are kept"
-                    );
-                    return Ok(Vec::new());
+                    return stopped(copied);
                 }
                 debug!(
                     wad = %full.display(),
@@ -126,12 +138,15 @@ pub fn prepare_sources(
         }
         planned.push((key, full, cached, slots));
     }
+    if stop() {
+        return stopped(copied);
+    }
     let check_ms = started.elapsed().as_millis();
 
     for (key, _, _, slots) in &planned {
         mark_patched(&mut index, key, slots);
     }
-    if !save_index(&root, &index, true) {
+    if !save_index(root, &index, true) {
         return Ok(Vec::new());
     }
     let mut pairs: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(planned.len());

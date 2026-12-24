@@ -34,12 +34,17 @@ impl Found {
     }
 }
 
-fn game_wads(root: &Path) -> Vec<PathBuf> {
+fn game_wads(root: &Path) -> (Vec<PathBuf>, Vec<String>) {
     let mut out = Vec::new();
+    let mut failed = Vec::new();
     let mut pending = vec![root.join("DATA").join("FINAL")];
     while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let path = entry.path();
+        let entries = std::fs::read_dir(&dir).and_then(Iterator::collect::<Result<Vec<_>, _>>);
+        let entries = entries.unwrap_or_else(|e| {
+            failed.push(format!("{}: {e}", dir.display()));
+            Vec::new()
+        });
+        for path in entries.iter().map(std::fs::DirEntry::path) {
             if path.is_dir() {
                 pending.push(path);
             } else if path.to_string_lossy().ends_with(".wad.client") {
@@ -48,7 +53,7 @@ fn game_wads(root: &Path) -> Vec<PathBuf> {
         }
     }
     out.sort();
-    out
+    (out, failed)
 }
 
 fn read_through(path: &Path) -> std::io::Result<()> {
@@ -130,7 +135,7 @@ fn group_of(name: &str) -> String {
 
 pub(crate) fn run_wadalign_donors(args: &[String]) {
     let (game_dir, out, _) = parse_root(args);
-    let wads = game_wads(&game_dir);
+    let (wads, unlisted) = game_wads(&game_dir);
     let lender_path = wads
         .iter()
         .find(|p| {
@@ -142,7 +147,7 @@ pub(crate) fn run_wadalign_donors(args: &[String]) {
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
     let started = Instant::now();
     let found = Mutex::new(Found::default());
-    let failed = Mutex::new(Vec::new());
+    let failed = Mutex::new(unlisted);
     std::thread::scope(|scope| {
         let (ready, scanned) = sync_channel::<(usize, WadFile)>(2);
         let (wads, failed) = (&wads, &failed);
@@ -181,6 +186,13 @@ pub(crate) fn run_wadalign_donors(args: &[String]) {
         found.unreadable
     );
     report(&wads, &lender, &found, out.as_deref());
+    if !failed.is_empty() {
+        eprintln!(
+            "[FAIL] {} archives or folders were not read; the report is incomplete",
+            failed.len()
+        );
+        std::process::exit(1);
+    }
 }
 
 fn report(wads: &[PathBuf], lender: &WadFile, found: &Found, out: Option<&Path>) {

@@ -53,7 +53,7 @@ impl From<InjectError> for Refusal {
 enum Placement {
     Armed(usize),
     NotReady,
-    Unwritten,
+    Unwritten(bool),
     Abandoned,
     Refused(String),
 }
@@ -156,9 +156,9 @@ pub(super) async fn arm_patch(
         Placement::NotReady | Placement::Abandoned => {
             Err(InjectError::Overlay(SOURCES_NOT_READY.to_owned()).into())
         }
-        Placement::Unwritten => Err(Refusal {
+        Placement::Unwritten(plan_at_fault) => Err(Refusal {
             error: InjectError::Overlay(SOURCES_NOT_READY.to_owned()),
-            plan_at_fault: true,
+            plan_at_fault,
         }),
         Placement::Refused(e) => Err(InjectError::Overlay(format!(
             "the game files this skin needs could not be prepared ({e}); the skin is refused instead of applied"
@@ -208,7 +208,7 @@ fn place(
         Ok(pairs) => pairs,
         Err(e) => {
             error!(step = "prepare_sources", err = %e, "Game files were not prepared");
-            return Placement::Unwritten;
+            return Placement::Unwritten(super::plan::does_not_fit(&e));
         }
     };
     if pairs.is_empty() {
