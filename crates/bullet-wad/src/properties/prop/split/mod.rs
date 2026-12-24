@@ -15,7 +15,8 @@ fn cut_points(sizes: &[usize], parts: usize) -> Vec<usize> {
     let mut k = 1usize;
     for (index, size) in sizes.iter().enumerate() {
         let balanced = run.saturating_mul(parts) >= total.saturating_mul(k);
-        if k < parts && balanced && cuts.last().is_some_and(|last| index > *last) {
+        let room = sizes.len() - index >= parts - k;
+        if k < parts && balanced && room && cuts.last().is_some_and(|last| index > *last) {
             cuts.push(index);
             k += 1;
         }

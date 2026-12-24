@@ -66,6 +66,30 @@ fn cuts_are_balanced_by_cumulative_size() {
 }
 
 #[test]
+fn a_heavy_object_anywhere_never_cuts_past_the_last_object() {
+    for (count, heavy, weight) in (2..=7usize)
+        .flat_map(|count| (0..count).map(move |heavy| (count, heavy)))
+        .flat_map(|(count, heavy)| [40usize, 150, 400, 4_000].map(|weight| (count, heavy, weight)))
+    {
+        let objects: Vec<PropEntry> = (0..count)
+            .map(|i| object(i as u32 + 1, if i == heavy { weight } else { 4 }))
+            .collect();
+        let data = bin(objects.clone(), Vec::new());
+        for parts in 2..=count {
+            let split = split_prop(&data, parts).expect("split");
+            assert_eq!(split.len(), parts, "{count} objects, {weight} B at {heavy}");
+            let mut seen = Vec::new();
+            for piece in &split {
+                let entries = parse_prop_file(piece).expect("parse").entries;
+                assert!(!entries.is_empty(), "no part is left empty");
+                seen.extend(entries);
+            }
+            assert_eq!(seen, objects);
+        }
+    }
+}
+
+#[test]
 fn fewer_objects_than_parts_is_a_typed_error() {
     let data = bin(vec![object(1, 10), object(2, 10)], Vec::new());
     assert!(split_prop(&data, 3).is_err());

@@ -1,4 +1,4 @@
-use super::borrow::CandidatePool;
+use super::borrow::{BorrowSlot, CandidatePool};
 use super::host_index::{HostIndex, HostSlot};
 use super::plan::{ModEntry, Placement, pad_to_slot};
 use crate::error::InjectError;
@@ -10,6 +10,7 @@ const MAX_PARTS: usize = 4;
 const PAD_RESERVE: usize = 21;
 const FRAME_RESERVE: usize = 64;
 const FRAME_LEVEL: i32 = 3;
+const RESERVE_GROWTH: usize = 32;
 
 #[derive(Debug)]
 pub struct Skin0Placement {
@@ -121,6 +122,37 @@ fn host_parts(
         links.push(link);
     }
     Some((placements, links))
+}
+
+fn with_growth(len: usize) -> usize {
+    len + len / RESERVE_GROWTH
+}
+
+pub fn reserve(pool: &mut CandidatePool, skin0: &ModEntry) -> Vec<BorrowSlot> {
+    let Some(payload) = skin0.payload() else {
+        return Vec::new();
+    };
+    for n_parts in 1..=MAX_PARTS {
+        let Ok(parts) = split_prop(&payload, n_parts) else {
+            break;
+        };
+        let snapshot = pool.clone();
+        let taken: Option<Vec<BorrowSlot>> = parts
+            .iter()
+            .map(|part| {
+                let frame = zstd::bulk::compress(part, FRAME_LEVEL).ok()?;
+                pool.take_fitting(
+                    with_growth(part.len()) + PAD_RESERVE,
+                    with_growth(frame.len()) + FRAME_RESERVE,
+                )
+            })
+            .collect();
+        match taken {
+            Some(slots) => return slots,
+            None => *pool = snapshot,
+        }
+    }
+    Vec::new()
 }
 
 fn own_slot<'a>(hosts: &'a HostIndex, entry: &ModEntry) -> Option<&'a HostSlot> {
