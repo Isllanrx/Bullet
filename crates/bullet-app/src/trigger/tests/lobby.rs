@@ -76,48 +76,136 @@ fn a_lobby_left_over_in_champion_select_never_replaces_the_locked_champion() {
     );
 }
 
-#[test]
-fn the_champion_select_of_a_lobby_pick_mode_keeps_the_patcher_armed_in_the_lobby() {
-    use bullet_core::phase::GamePhase;
-    let lobby = swiftplay_state(GamePhase::ReadyCheck, vec![target(238, 238_012)]);
-    let WantedSkin::Skin(armed) = wanted_skin(&lobby) else {
-        panic!("the lobby skin must be armed");
+fn armed_then_wanted(
+    lobby: &bullet_core::state::AppState,
+    select: &bullet_core::state::AppState,
+) -> (ArmKey, ArmKey) {
+    let WantedSkin::Skin(armed) = wanted_skin(lobby) else {
+        panic!("the lobby pick must be armed");
     };
-
-    let mut select = swiftplay_state(GamePhase::ChampSelect, vec![target(238, 238_012)]);
-    select.overlay_target = Some(target(238, 238_012));
-    let wanted = wanted_skin(&select);
-    assert_eq!(wanted, WantedSkin::Skin(armed));
-    assert!(!should_disarm(wanted, armed));
-    assert!(matches!(
-        arm_decision(wanted, Some(armed)),
-        ArmDecision::Settled
-    ));
-
-    select.overlay_target = Some(target(238, 238_013));
-    let WantedSkin::Skin(changed) = wanted_skin(&select) else {
-        panic!("a skin changed in champion select must be armed");
+    let WantedSkin::Skin(wanted) = wanted_skin(select) else {
+        panic!("the champion select pick must be wanted");
     };
-    assert_eq!((changed.entry_id, changed.lobby), (Some(238_013), false));
-    assert!(should_disarm(WantedSkin::Skin(changed), armed));
+    (armed, wanted)
+}
+
+fn session_gave(state: &mut bullet_core::state::AppState, champion_id: u32) {
+    state.local_puuid = Some("me".into());
+    state.team = vec![bullet_core::party::TeamMember {
+        puuid: "me".into(),
+        champion_id,
+    }];
 }
 
 #[test]
-fn the_match_giving_the_second_lobby_champion_keeps_the_patcher_armed_for_both() {
+fn the_patcher_armed_in_the_lobby_waits_for_the_session_and_then_serves_the_same_pick() {
     use bullet_core::phase::GamePhase;
-    let picks = vec![target(238, 238_012), target(103, 103_015)];
-    let lobby = swiftplay_state(GamePhase::ReadyCheck, picks.clone());
-    let WantedSkin::Skin(armed) = wanted_skin(&lobby) else {
-        panic!("both lobby skins must be armed");
-    };
-
-    let mut select = swiftplay_state(GamePhase::ChampSelect, picks);
-    select.champion_id = Some(103);
+    let lobby = swiftplay_state(GamePhase::ReadyCheck, vec![target(238, 238_012)]);
+    let mut select = swiftplay_state(GamePhase::ChampSelect, vec![target(238, 238_012)]);
     select.overlay_target = Some(target(238, 238_012));
-    assert_eq!(wanted_skin(&select), WantedSkin::Skin(armed));
+    let (armed, wanted) = armed_then_wanted(&lobby, &select);
+    assert!(armed.lobby && !wanted.lobby);
+    assert!(should_disarm(WantedSkin::Skin(wanted), armed));
+    assert_eq!(
+        lobby_arm_in_champ_select(&lobby, armed, wanted),
+        LobbyArm::Unrelated
+    );
+    assert_eq!(
+        lobby_arm_in_champ_select(&select, armed, wanted),
+        LobbyArm::Waiting
+    );
 
-    select.overlay_target = Some(target(103, 103_000));
-    assert!(should_disarm(wanted_skin(&select), armed));
+    session_gave(&mut select, 103);
+    assert_eq!(
+        lobby_arm_in_champ_select(&select, armed, wanted),
+        LobbyArm::Waiting
+    );
+    session_gave(&mut select, 238);
+    assert_eq!(
+        lobby_arm_in_champ_select(&select, armed, wanted),
+        LobbyArm::Confirmed
+    );
+
+    let mut changed = swiftplay_state(GamePhase::ChampSelect, vec![target(238, 238_013)]);
+    changed.overlay_target = Some(target(238, 238_013));
+    session_gave(&mut changed, 238);
+    let (_, other) = armed_then_wanted(&lobby, &changed);
+    assert_eq!(
+        lobby_arm_in_champ_select(&changed, armed, other),
+        LobbyArm::Unrelated
+    );
+
+    let mut elsewhere = swiftplay_state(GamePhase::ChampSelect, vec![target(238, 238_012)]);
+    elsewhere.champion_id = Some(84);
+    elsewhere.overlay_target = Some(target(84, 84_009));
+    session_gave(&mut elsewhere, 84);
+    let (_, locked) = armed_then_wanted(&lobby, &elsewhere);
+    assert_eq!(
+        lobby_arm_in_champ_select(&elsewhere, armed, locked),
+        LobbyArm::Unrelated
+    );
+}
+
+#[test]
+fn the_lobby_patcher_is_not_kept_for_a_champion_whose_lobby_skin_is_not_the_wanted_one() {
+    use bullet_core::phase::GamePhase;
+    let picks = || vec![target(238, 238_012), target(103, 103_015)];
+    let lobby = swiftplay_state(GamePhase::ReadyCheck, picks());
+    let WantedSkin::Skin(armed) = wanted_skin(&lobby) else {
+        panic!("the lobby picks must be armed");
+    };
+    let mut select = swiftplay_state(GamePhase::ChampSelect, picks());
+    session_gave(&mut select, 103);
+    let base_of_second = ArmKey {
+        champ_id: 103,
+        entry_id: None,
+        second: None,
+        lobby: false,
+        ..armed
+    };
+    assert_eq!(
+        lobby_arm_in_champ_select(&select, armed, base_of_second),
+        LobbyArm::Unrelated
+    );
+    let second = ArmKey {
+        entry_id: Some(103_015),
+        ..base_of_second
+    };
+    assert_eq!(
+        lobby_arm_in_champ_select(&select, armed, second),
+        LobbyArm::Confirmed
+    );
+}
+
+#[test]
+fn a_custom_skin_armed_in_the_lobby_serves_the_champion_select_and_keeps_its_own_key() {
+    use bullet_core::phase::GamePhase;
+    let with_mod = |phase| {
+        let mut state = swiftplay_state(phase, Vec::new());
+        state.mods.skin.insert(238, "bullet:skin/zed-custom".into());
+        state
+    };
+    let lobby = with_mod(GamePhase::Matchmaking);
+    let mut select = with_mod(GamePhase::ChampSelect);
+    session_gave(&mut select, 238);
+    let (armed, wanted) = armed_then_wanted(&lobby, &select);
+    assert_eq!((wanted.entry_id, wanted.lobby), (None, false));
+    assert_eq!(
+        lobby_arm_in_champ_select(&select, armed, wanted),
+        LobbyArm::Confirmed
+    );
+
+    let mut another_mod = with_mod(GamePhase::ChampSelect);
+    another_mod
+        .mods
+        .skin
+        .insert(238, "bullet:skin/zed-other".into());
+    session_gave(&mut another_mod, 238);
+    let (_, changed) = armed_then_wanted(&lobby, &another_mod);
+    assert_eq!(
+        lobby_arm_in_champ_select(&another_mod, armed, changed),
+        LobbyArm::Unrelated
+    );
 }
 
 #[test]

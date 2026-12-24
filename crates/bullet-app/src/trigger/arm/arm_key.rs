@@ -198,6 +198,40 @@ pub(crate) fn lobby_overlay_serves(
             && lobby.is_some_and(|lobby| lobby.champions().contains(&champ_id)))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LobbyArm {
+    Unrelated,
+    Waiting,
+    Confirmed,
+}
+
+pub(crate) fn lobby_arm_in_champ_select(
+    state: &bullet_core::state::AppState,
+    armed: ArmKey,
+    wanted: ArmKey,
+) -> LobbyArm {
+    let serves = state.phase.is_champ_select()
+        && armed.lobby
+        && armed.tft == 0
+        && !wanted.lobby
+        && !is_classic(wanted.champ_id)
+        && lobby_arm_key(state) == Some(armed)
+        && lobby_overlay_serves(&armed, state.lobby.as_ref(), &state.mods, wanted.champ_id)
+        && armed.entry_for(wanted.champ_id) == wanted.entry_id;
+    if !serves {
+        return LobbyArm::Unrelated;
+    }
+    let local = state.local_puuid.as_deref();
+    let confirmed = state.team.iter().any(|member| {
+        local == Some(member.puuid.as_str()) && member.champion_id == wanted.champ_id
+    });
+    if confirmed {
+        LobbyArm::Confirmed
+    } else {
+        LobbyArm::Waiting
+    }
+}
+
 pub(crate) fn party_skins(
     state: &bullet_core::state::AppState,
 ) -> bullet_core::party::VerifiedParty {
@@ -243,10 +277,6 @@ pub(crate) fn wanted_skin(state: &bullet_core::state::AppState) -> WantedSkin {
         .map(bullet_core::overlay::OverlayTarget::package_entry_id)
         .filter(|entry_id| !bullet_core::selection::is_base_skin(*entry_id, champ_id));
 
-    if let Some(key) = lobby_key_serving(state, champ_id, entry_id) {
-        return WantedSkin::Skin(key);
-    }
-
     let (party, _) = party_skins(state);
     match build_key(
         champ_id,
@@ -258,22 +288,6 @@ pub(crate) fn wanted_skin(state: &bullet_core::state::AppState) -> WantedSkin {
         Some(key) => WantedSkin::Skin(key),
         None => WantedSkin::Nothing,
     }
-}
-
-fn lobby_key_serving(
-    state: &bullet_core::state::AppState,
-    champ_id: u32,
-    entry_id: Option<u32>,
-) -> Option<ArmKey> {
-    if !state.phase.is_champ_select() || is_classic(champ_id) {
-        return None;
-    }
-    let picked_here = state
-        .overlay_target
-        .as_ref()
-        .is_some_and(|target| target.matches_champion(champ_id));
-    lobby_arm_key(state)
-        .filter(|key| key.covers(champ_id) && (!picked_here || key.entry_for(champ_id) == entry_id))
 }
 
 pub(crate) fn wanted_skin_when(
