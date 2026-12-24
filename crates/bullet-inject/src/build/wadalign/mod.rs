@@ -1,4 +1,5 @@
 pub mod borrow;
+mod carriers;
 pub mod content;
 pub mod host_index;
 pub mod kept;
@@ -264,7 +265,7 @@ pub fn plan_and_borrow(
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }
-    let pass = borrow::run_in(Some(game_dir), &hosts, &mut mod_entries, first, cancel)?;
+    let pass = carriers::run(game_dir, &hosts, &mut mod_entries, first, cancel)?;
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }

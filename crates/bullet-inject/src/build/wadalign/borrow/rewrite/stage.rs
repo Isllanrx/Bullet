@@ -8,6 +8,7 @@ use crate::build::wadalign::stats;
 use bullet_wad::hash::{content_checksum, wad_path_hash};
 use bullet_wad::prop::{is_prop, parse_prop_file};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 pub(super) fn collect_bin_references<'a>(
@@ -42,7 +43,16 @@ pub(super) fn collect_bin_references<'a>(
 }
 
 pub(super) fn entries_touch_tft(entries: &[ModEntry]) -> bool {
-    entries.iter().any(|entry| {
+    let of_champions: HashSet<u64> = entries
+        .iter()
+        .filter(|entry| {
+            let folder = entry.game_wad.as_deref().and_then(Path::parent);
+            folder.is_some_and(|folder| folder.ends_with("Champions"))
+        })
+        .map(|entry| entry.hash)
+        .collect();
+    let mut others = entries.iter().filter(|e| !of_champions.contains(&e.hash));
+    others.any(|entry| {
         let lower_path = entry.path.to_ascii_lowercase();
         if lower_path.contains("/pettft")
             || lower_path.contains("/tft")
@@ -280,5 +290,28 @@ mod tests {
             .expect("hosted skin43");
         let parsed = parse_prop_file(&skin_chunk).expect("parse hosted skin43");
         assert_eq!(parsed.links, vec![anim_donor.to_owned()]);
+    }
+
+    #[test]
+    fn a_file_a_champion_archive_holds_is_not_a_tft_file() {
+        let glow = "assets/shared/particles/tft/tft11_kayn_base_e_trail.tex";
+        let own = "assets/characters/ahri/skins/base/particles/tft_ahri_base_swirl.tex";
+        let held_by = |archive: &str, path: &str| ModEntry {
+            game_wad: Some(PathBuf::from(archive)),
+            ..make_bin(path, Vec::new())
+        };
+        let champion = |path| held_by("Champions/Ahri.wad.client", path);
+        let global = |path| held_by("Global.wad.client", path);
+
+        assert!(!entries_touch_tft(&[champion(own)]));
+        assert!(!entries_touch_tft(&[global(glow), champion(glow)]));
+        assert!(entries_touch_tft(&[global(glow)]));
+        assert!(entries_touch_tft(&[
+            champion(own),
+            held_by(
+                "TFTSet13.wad.client",
+                "assets/characters/tft13_ahri/body.tex"
+            )
+        ]));
     }
 }

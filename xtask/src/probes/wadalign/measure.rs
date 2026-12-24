@@ -10,10 +10,11 @@ use bullet_wad::CompressionType;
 
 use super::{decoded_bin, integrity};
 
-const STEPS: [Step; 11] = [
+const STEPS: [Step; 12] = [
     Step::Decode,
     Step::HostIndex,
     Step::Own,
+    Step::Carriers,
     Step::Refs,
     Step::Pool,
     Step::Borrow,
@@ -216,7 +217,7 @@ fn timed_build(
         .map(|step| format!("{step:?}={}", s.step_ms(*step)))
         .collect();
     let timing = format!(
-        "total={}ms steps_ms={steps:?} guard_reads={} payload_decodes={} payload_decode={}ms slot_tries={} slot_rejects={} overflow={} donors={} banks={} borrowed={} skipped={} no_fitting_slot={} pool_full={} static_left={} loot={}/{} map_misfits={:?} too_large={} compress={}ms solve={}ms verify={}ms zstd={} ldm={} mem_hits={} disk_hits={} misses={} warm_hits={} top_own=[{}]",
+        "total={}ms steps_ms={steps:?} guard_reads={} payload_decodes={} payload_decode={}ms slot_tries={} slot_rejects={} overflow={} carrier_bins={} carrier_reads={} carrier_reduced={} carrier_lost={:?} donors={} banks={} borrowed={} skipped={} no_fitting_slot={} pool_full={} static_left={} loot={}/{} map_misfits={:?} too_large={} compress={}ms solve={}ms verify={}ms zstd={} ldm={} mem_hits={} disk_hits={} misses={} warm_hits={} top_own=[{}]",
         started.elapsed().as_millis(),
         s.guard_reads,
         s.payload_decodes,
@@ -224,6 +225,10 @@ fn timed_build(
         s.slot_tries,
         s.slot_rejects,
         s.overflow,
+        s.carrier_bins,
+        s.carrier_reads,
+        s.carrier_reduced,
+        s.carrier_lost,
         s.donors,
         s.banks,
         s.borrowed,
