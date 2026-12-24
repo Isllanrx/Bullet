@@ -110,7 +110,7 @@ impl StandardChampion {
         }
     }
 
-    pub(super) fn bone_names(&self, bin: &[u8]) -> Result<Vec<String>, ClassicError> {
+    pub(crate) fn bone_names(&self, bin: &[u8]) -> Result<Vec<String>, ClassicError> {
         let path = mesh_text(bin, "skeleton")?
             .ok_or_else(|| ClassicError::Bin("the skin names no skeleton".into()))?;
         Ok(crate::skeleton::parse(&self.game_file(&path)?)?

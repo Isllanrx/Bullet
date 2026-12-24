@@ -54,7 +54,7 @@ impl StandardChampion {
             "skin": skin,
             "base_skin": base_skin,
             "form": form,
-            "form_cycle": 2,
+            "form_cycle": 3,
             "game_wad": self.wad_stamp,
             "generator": reuse::generator_stamp(),
             "options": format!("{:?}", self.options),
