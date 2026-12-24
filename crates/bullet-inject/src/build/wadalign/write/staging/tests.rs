@@ -138,7 +138,7 @@ fn a_game_folder_without_a_volume_root_offers_no_source_so_the_skin_is_refused()
     };
     assert!(staging_root(game_dir).is_none());
     assert!(
-        prepare_sources(game_dir, &patch)
+        prepare_sources(game_dir, &patch, &|| false)
             .expect("prepare")
             .is_empty()
     );

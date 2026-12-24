@@ -87,6 +87,7 @@ fn clear_slots_in_source(cached: &Path, slots: &[SlotPatch]) -> bool {
 pub fn prepare_sources(
     game_dir: &Path,
     patch: &WadAlignPatch,
+    stop: &dyn Fn() -> bool,
 ) -> Result<Vec<(PathBuf, PathBuf)>, InjectError> {
     let Some(root) = staging_root(game_dir) else {
         return Ok(Vec::new());
@@ -106,7 +107,15 @@ pub fn prepare_sources(
             repaired += 1;
         }
         if !entry_matches(&index, &key, &full, &cached) {
-            if !stage_now(&root, &mut index, &key, &full, &cached) {
+            if !stage_now(&root, &mut index, &key, &full, &cached, stop) {
+                if stop() {
+                    info!(
+                        copied,
+                        elapsed_ms = started.elapsed().as_millis(),
+                        "Preparing the game files stopped: the arm was abandoned or the game started; the copies made so far are kept"
+                    );
+                    return Ok(Vec::new());
+                }
                 debug!(
                     wad = %full.display(),
                     "This game file is not prepared and is too large to prepare now"

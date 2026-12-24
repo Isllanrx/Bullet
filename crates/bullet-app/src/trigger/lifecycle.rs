@@ -80,7 +80,7 @@ impl InjectionTrigger {
                             );
                             running.shutdown().await;
                         }
-                        ahead.stop().await;
+                        ahead.stop(Some(request.key())).await;
                         let exclude = leftover_games.leftovers();
                         arming = Some(Arming {
                             key: request.key(),
@@ -140,6 +140,7 @@ impl InjectionTrigger {
                     if current_repair_epoch != last_repair_epoch {
                         last_repair_epoch = current_repair_epoch;
                         prewarm_slot.invalidate();
+                        ahead.forget_warmed();
                     }
                     if state.lcu_connected
                         && state.phase.is_between_matches()
@@ -206,7 +207,7 @@ impl InjectionTrigger {
                         }
 
                         if arming.is_none() {
-                            ahead.stop().await;
+                            ahead.stop(last_second.as_ref().map(ArmRequest::key)).await;
                             let exclude = leftover_games.leftovers();
                             arming = self
                                 .arm_last_second_pick(last_second, &mut armed, exclude)
@@ -385,7 +386,7 @@ impl InjectionTrigger {
         }
 
         live_restore.cancel();
-        ahead.stop().await;
+        ahead.stop(None).await;
         helpers.shutdown().await;
         drop(arming);
         session::stop_patchers(active_overlay.take(), armed.take(), "supervisor_stopped").await;

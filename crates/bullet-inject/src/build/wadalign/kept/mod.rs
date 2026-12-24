@@ -22,6 +22,7 @@ const FREE_MARGIN_BYTES: u64 = 2 << 30;
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 static SERIAL: Mutex<()> = Mutex::new(());
 static WRITE_WARNED: AtomicBool = AtomicBool::new(false);
+static SKIP_WARNED: AtomicBool = AtomicBool::new(false);
 
 pub fn keep_plans_in(dir: &Path) {
     let _ = FOLDER.set(dir.to_path_buf()); // ignore-ok: the first caller names the folder; later calls name the same one
@@ -84,7 +85,7 @@ pub fn load(dir: &Path, key: PlanKey, game_dir: &Path) -> Option<WadAlignPatch> 
                 reason = %reason,
                 "A kept plan could not be used; it is removed and the patch is planned again"
             );
-            remove(&path);
+            warn_not_removed(remove(&path).err().into_iter().collect());
             None
         }
     }
@@ -92,21 +93,31 @@ pub fn load(dir: &Path, key: PlanKey, game_dir: &Path) -> Option<WadAlignPatch> 
 
 pub fn forget(dir: &Path, key: PlanKey) {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    remove(&file_of(dir, key));
+    warn_not_removed(remove(&file_of(dir, key)).err().into_iter().collect());
 }
 
-fn remove(path: &Path) {
-    if let Err(e) = std::fs::remove_file(path)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        warn!(plan = %path.display(), error = %e, "A kept plan could not be removed");
+fn remove(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{}: {e}", path.display()))
+        }
+        _ => Ok(()),
     }
 }
 
-fn make_room(dir: &Path, incoming: u64, cap: u64) {
+fn warn_not_removed(errors: Vec<String>) {
+    if let Some(first) = errors.first() {
+        warn!(count = errors.len(), first_error = %first, "Kept plans could not be removed");
+    }
+}
+
+fn make_room(dir: &Path, incoming: u64, cap: u64, free: Option<u64>) -> bool {
+    let needed = incoming.saturating_add(FREE_MARGIN_BYTES);
+    let mut free = free.unwrap_or(u64::MAX);
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+        return free >= needed;
     };
+    let mut errors = Vec::new();
     let current = format!("{:08x}-", key::epoch());
     let mut plans: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
@@ -117,7 +128,11 @@ fn make_room(dir: &Path, incoming: u64, cap: u64) {
             .and_then(|e| e.to_str())
             .unwrap_or_default();
         if extension == PARTIAL || (extension == EXTENSION && !name.starts_with(&current)) {
-            remove(&path);
+            let len = entry.metadata().map_or(0, |meta| meta.len());
+            match remove(&path) {
+                Ok(()) => free = free.saturating_add(len),
+                Err(e) => errors.push(e),
+            }
         } else if extension == EXTENSION
             && let Ok(meta) = entry.metadata()
         {
@@ -128,47 +143,48 @@ fn make_room(dir: &Path, incoming: u64, cap: u64) {
     plans.sort();
     let mut total: u64 = plans.iter().map(|(_, len, _)| len).sum();
     for (_, len, path) in plans {
-        if total.saturating_add(incoming) <= cap {
+        if total.saturating_add(incoming) <= cap && free >= needed {
             break;
         }
-        remove(&path);
-        total = total.saturating_sub(len);
+        match remove(&path) {
+            Ok(()) => {
+                total = total.saturating_sub(len);
+                free = free.saturating_add(len);
+            }
+            Err(e) => errors.push(e),
+        }
     }
+    warn_not_removed(errors);
+    free >= needed
 }
 
-fn write(
-    path: &Path,
-    key: PlanKey,
-    patch: &WadAlignPatch,
-    stop: &dyn Fn() -> bool,
-) -> std::io::Result<Option<u64>> {
+fn not_kept(reason: &'static str, size: u64) -> Kept {
+    if !SKIP_WARNED.swap(true, Ordering::Relaxed) {
+        warn!(
+            reason,
+            bytes = size,
+            "A plan was not kept; every arm plans these mods again, later ones are not logged"
+        );
+    }
+    Kept::Skipped(reason)
+}
+
+fn write(path: &Path, key: PlanKey, patch: &WadAlignPatch) -> std::io::Result<u64> {
     let partial = path.with_extension(PARTIAL);
     let written = std::fs::File::create(&partial)
-        .and_then(|file| codec::write_plan(file, key.hash, patch, stop))
-        .and_then(|whole| {
-            if !whole {
-                return Ok(None);
-            }
+        .and_then(|file| codec::write_plan(file, key.hash, patch))
+        .and_then(|()| {
             let bytes = std::fs::metadata(&partial)?.len();
             std::fs::rename(&partial, path)?;
-            Ok(Some(bytes))
+            Ok(bytes)
         });
-    if !matches!(written, Ok(Some(_))) {
-        remove(&partial);
+    if written.is_err() {
+        warn_not_removed(remove(&partial).err().into_iter().collect());
     }
     written
 }
 
 pub fn store(dir: &Path, key: PlanKey, patch: &WadAlignPatch) -> Kept {
-    store_unless(dir, key, patch, &|| false)
-}
-
-pub fn store_unless(
-    dir: &Path,
-    key: PlanKey,
-    patch: &WadAlignPatch,
-    stop: &dyn Fn() -> bool,
-) -> Kept {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     let path = file_of(dir, key);
     if path.is_file() {
@@ -177,26 +193,20 @@ pub fn store_unless(
     if patch.is_empty() {
         return Kept::Skipped("empty");
     }
-    if stop() {
-        return Kept::Skipped("stopped");
-    }
     let size = patch.byte_count();
     if size > CAP_BYTES / 2 {
-        return Kept::Skipped("too_large");
+        return not_kept("too_large", size);
     }
     let started = Instant::now();
     if let Err(e) = std::fs::create_dir_all(dir) {
         return failed(dir, &e);
     }
-    if let Ok(free) = bullet_platform::fs::get_disk_free_space(dir)
-        && free < size.saturating_add(FREE_MARGIN_BYTES)
-    {
-        return Kept::Skipped("disk_space");
+    let free = bullet_platform::fs::get_disk_free_space(dir).ok();
+    if !make_room(dir, size, CAP_BYTES, free) {
+        return not_kept("disk_space", size);
     }
-    make_room(dir, size, CAP_BYTES);
-    match write(&path, key, patch, stop) {
-        Ok(None) => Kept::Skipped("stopped"),
-        Ok(Some(bytes)) => {
+    match write(&path, key, patch) {
+        Ok(bytes) => {
             info!(
                 slots = patch.slot_count(),
                 wads = patch.wads.len(),

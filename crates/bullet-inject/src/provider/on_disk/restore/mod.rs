@@ -24,6 +24,7 @@ const SOURCES_NOT_READY: &str = "the game files this skin needs are not prepared
 
 static PLACEMENT: StdMutex<()> = StdMutex::new(());
 static PENDING_UNDO: AtomicUsize = AtomicUsize::new(0);
+const GAME_CHECK_EVERY: Duration = Duration::from_millis(500);
 const UNDO_POLL: Duration = Duration::from_millis(25);
 const UNDO_WAIT_LIMIT: Duration = Duration::from_secs(30);
 
@@ -35,9 +36,24 @@ enum Handoff {
     Claimed,
 }
 
+pub(super) struct Refusal {
+    pub(super) error: InjectError,
+    pub(super) plan_at_fault: bool,
+}
+
+impl From<InjectError> for Refusal {
+    fn from(error: InjectError) -> Self {
+        Self {
+            error,
+            plan_at_fault: false,
+        }
+    }
+}
+
 enum Placement {
     Armed(usize),
     NotReady,
+    Unwritten,
     Abandoned,
     Refused(String),
 }
@@ -115,7 +131,7 @@ pub(super) async fn wait_for_placement() {
 pub(super) async fn arm_patch(
     game_dir: PathBuf,
     patch: Arc<wadalign::WadAlignPatch>,
-) -> Result<PatchMode, InjectError> {
+) -> Result<PatchMode, Refusal> {
     if patch.is_empty() {
         return Ok(PatchMode::Empty);
     }
@@ -138,11 +154,16 @@ pub(super) async fn arm_patch(
             Ok(PatchMode::Staged)
         }
         Placement::NotReady | Placement::Abandoned => {
-            Err(InjectError::Overlay(SOURCES_NOT_READY.to_owned()))
+            Err(InjectError::Overlay(SOURCES_NOT_READY.to_owned()).into())
         }
+        Placement::Unwritten => Err(Refusal {
+            error: InjectError::Overlay(SOURCES_NOT_READY.to_owned()),
+            plan_at_fault: true,
+        }),
         Placement::Refused(e) => Err(InjectError::Overlay(format!(
             "the game files this skin needs could not be prepared ({e}); the skin is refused instead of applied"
-        ))),
+        ))
+        .into()),
     }
 }
 
@@ -167,11 +188,27 @@ fn place(
     if abandoned(handoff) {
         return Placement::Abandoned;
     }
-    let pairs = match wadalign::staging::prepare_sources(game_dir, patch) {
+    let game_checked = std::cell::Cell::new(None::<Instant>);
+    let game_started = std::cell::Cell::new(false);
+    let stop = || {
+        if game_started.get() || abandoned(handoff) {
+            return true;
+        }
+        if game_checked
+            .get()
+            .is_some_and(|at| at.elapsed() < GAME_CHECK_EVERY)
+        {
+            return false;
+        }
+        game_checked.set(Some(Instant::now()));
+        game_started.set(game_is_running());
+        game_started.get()
+    };
+    let pairs = match wadalign::staging::prepare_sources(game_dir, patch, &stop) {
         Ok(pairs) => pairs,
         Err(e) => {
             error!(step = "prepare_sources", err = %e, "Game files were not prepared");
-            Vec::new()
+            return Placement::Unwritten;
         }
     };
     if pairs.is_empty() {

@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::build::wadalign;
@@ -7,6 +7,27 @@ use crate::error::InjectError;
 use crate::pipeline::PipelineConfig;
 
 static PLAN_GATE: Mutex<()> = Mutex::new(());
+
+static ARMS: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) struct ArmInProgress;
+
+impl ArmInProgress {
+    pub(super) fn enter() -> Self {
+        ARMS.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for ArmInProgress {
+    fn drop(&mut self) {
+        ARMS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn an_arm_runs() -> bool {
+    ARMS.load(Ordering::Acquire) > 0
+}
 
 pub(super) fn plan_gate() -> MutexGuard<'static, ()> {
     PLAN_GATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -70,8 +91,8 @@ pub(super) fn plan_ahead(
     mods: &[String],
     cancel: &AtomicBool,
 ) -> Result<(WarmOutcome, Vec<PathBuf>), InjectError> {
-    let _gate = plan_gate();
-    if cancel.load(Ordering::Relaxed) {
+    let gate = plan_gate();
+    if cancel.load(Ordering::Relaxed) || an_arm_runs() {
         return Err(InjectError::Cancelled);
     }
     if crate::ltf::sources::is_prepared()
@@ -83,9 +104,9 @@ pub(super) fn plan_ahead(
     let planned = super::plan::plan_or_load(store, game_dir, mods_dir, mods, cancel);
     let stats = wadalign::stats::finish();
     let planned = planned?;
-    let kept = planned
-        .origin
-        .keep_now(store, &planned.patch, &|| cancel.load(Ordering::Relaxed));
+    let gate = (!cancel.load(Ordering::Relaxed)).then_some(gate);
+    let kept = planned.origin.keep_now(store, &planned.patch);
+    drop(gate);
     let report = WarmReport {
         entries: planned.entries,
         placed: planned.patch.slot_count(),
@@ -110,7 +131,7 @@ fn ready_files(
     if super::game_is_running() {
         return report;
     }
-    let stop = || cancel.load(Ordering::Relaxed);
+    let stop = || cancel.load(Ordering::Relaxed) || an_arm_runs();
     report.staged = wadalign::staging::stage_missing(game_dir, wads, &stop);
     for wad in wads {
         if stop() {

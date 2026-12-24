@@ -45,7 +45,7 @@ pub(super) fn epoch() -> u32 {
     (hasher.digest() & u64::from(u32::MAX)) as u32
 }
 
-fn content_digest(path: &Path, stamp: Stamp) -> std::io::Result<u128> {
+fn content_digest(path: &Path, stamp: Stamp, stop: &dyn Fn() -> bool) -> std::io::Result<u128> {
     let remembered = DIGESTS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -59,6 +59,9 @@ fn content_digest(path: &Path, stamp: Stamp) -> std::io::Result<u128> {
     let mut hasher = Xxh3::new();
     let mut buffer = vec![0u8; READ_BYTES];
     loop {
+        if stop() {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
@@ -74,7 +77,7 @@ fn content_digest(path: &Path, stamp: Stamp) -> std::io::Result<u128> {
     Ok(digest)
 }
 
-fn folder_identity(hasher: &mut Xxh3, root: &Path) -> std::io::Result<()> {
+fn folder_identity(hasher: &mut Xxh3, root: &Path, stop: &dyn Fn() -> bool) -> std::io::Result<()> {
     let mut files: Vec<(String, u64, u128)> = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
@@ -95,7 +98,7 @@ fn folder_identity(hasher: &mut Xxh3, root: &Path) -> std::io::Result<()> {
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
-            let digest = content_digest(&path, (meta.len(), modified))?;
+            let digest = content_digest(&path, (meta.len(), modified), stop)?;
             files.push((relative, meta.len(), digest));
         }
     }
@@ -111,8 +114,13 @@ fn folder_identity(hasher: &mut Xxh3, root: &Path) -> std::io::Result<()> {
 }
 
 #[must_use]
-pub fn plan_key(game_dir: &Path, mods_dir: &Path, mods: &[String]) -> Option<PlanKey> {
-    key_for(game_dir, mods_dir, mods, map_rules())
+pub fn plan_key(
+    game_dir: &Path,
+    mods_dir: &Path,
+    mods: &[String],
+    stop: &dyn Fn() -> bool,
+) -> Option<PlanKey> {
+    key_for(game_dir, mods_dir, mods, map_rules(), stop)
 }
 
 pub(super) fn key_for(
@@ -120,11 +128,15 @@ pub(super) fn key_for(
     mods_dir: &Path,
     mods: &[String],
     map: MapRules,
+    stop: &dyn Fn() -> bool,
 ) -> Option<PlanKey> {
     let game = game_identity(game_dir)?;
     let mut hasher = Xxh3::new();
     planner_revision(&mut hasher);
-    hasher.update(game_dir.to_string_lossy().as_bytes());
+    for part in game_dir.components() {
+        hasher.update(part.as_os_str().to_string_lossy().to_lowercase().as_bytes());
+        hasher.update(&[0]);
+    }
     hasher.update(&[0]);
     hasher.update(&game.to_le_bytes());
     hasher.update(&map.0.to_le_bytes());
@@ -133,7 +145,7 @@ pub(super) fn key_for(
     for name in mods {
         hasher.update(name.as_bytes());
         hasher.update(&[0]);
-        folder_identity(&mut hasher, &mods_dir.join(name)).ok()?;
+        folder_identity(&mut hasher, &mods_dir.join(name), stop).ok()?;
     }
     Some(PlanKey {
         hash: hasher.digest128(),

@@ -25,6 +25,7 @@ pub async fn spawn_on_disk(
     let mods_dir = config.overlay_config.mods_dir.clone();
     let mods = mods.to_vec();
     let started = std::time::Instant::now();
+    let _arming = warm::ArmInProgress::enter();
     info!(
         step = "start",
         mods = ?mods,
@@ -44,7 +45,8 @@ pub async fn spawn_on_disk(
 
     let (signal_tx, signal_rx) = mpsc::unbounded_channel::<PatcherSignal>();
     let planned = plan_patch(game_dir.clone(), mods_dir, mods).await?;
-    let (origin, patch) = (planned.origin, Arc::new(planned.patch));
+    let patch = Arc::new(planned.patch);
+    let mut keep = plan::KeepOnDrop::new(planned.origin, &patch);
     if patch.is_empty() {
         warn!(
             step = "plan_patch",
@@ -52,29 +54,25 @@ pub async fn spawn_on_disk(
         );
     }
 
-    if let Err(refused) = refuse_running_game(
+    refuse_running_game(
         "guard_before_writing",
         "the game started while the patch was being planned; it has already read its WAD files, so writing now would only leave them patched for nothing",
-    ) {
-        origin.keep_later(&patch);
-        return Err(refused);
-    }
+    )?;
 
     let mode = match restore::arm_patch(game_dir.clone(), Arc::clone(&patch)).await {
         Ok(mode) => mode,
-        Err(e) => {
-            if origin.kept {
+        Err(refusal) => {
+            if refusal.plan_at_fault {
                 warn!(
                     step = "arm_patch",
-                    err = %e,
-                    "on-disk step failed with a kept plan; the plan is dropped and the next arm plans again"
+                    err = %refusal.error,
+                    "The patch could not be written; its plan is not kept and the next arm plans again"
                 );
-                origin.forget();
+                keep.drop_plan();
             }
-            return Err(e);
+            return Err(refusal.error);
         }
     };
-    origin.keep_later(&patch);
     let _ = signal_tx.send(PatcherSignal::Armed); // ignore-ok: unbounded channel; receiver lives in OverlayProcess returned below
     let _ = signal_tx.send(PatcherSignal::Hooked); // ignore-ok: same
     info!(

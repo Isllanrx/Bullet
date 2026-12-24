@@ -144,10 +144,10 @@ fn kept_round_trip(
     patch: &WadAlignPatch,
 ) -> bool {
     let started = Instant::now();
-    let key = kept::plan_key(game_dir, mods_dir, mods);
+    let key = kept::plan_key(game_dir, mods_dir, mods, &|| false);
     let key_ms = started.elapsed().as_millis();
     let started = Instant::now();
-    let again = kept::plan_key(game_dir, mods_dir, mods);
+    let again = kept::plan_key(game_dir, mods_dir, mods, &|| false);
     let again_ms = started.elapsed().as_millis();
     let Some(key) = key.filter(|_| key == again) else {
         eprintln!("[FAIL] kept: the plan key is missing or changed between two reads");

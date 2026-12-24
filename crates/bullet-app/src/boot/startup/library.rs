@@ -133,6 +133,9 @@ pub fn spawn_prewarm(
                     &cache_dir,
                     &|| gate_token.is_cancelled() || busy(),
                 );
+                if !report.repaired.is_empty() {
+                    bullet_app::control_panel::bump_repair_epoch();
+                }
                 if let Some(totals) = report.totals {
                     scan_notice.set(totals);
                 }

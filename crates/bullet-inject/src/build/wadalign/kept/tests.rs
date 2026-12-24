@@ -47,7 +47,13 @@ impl Fixture {
     }
 
     fn key_on(&self, map: key::MapRules) -> Option<PlanKey> {
-        key::key_for(&self.game(), &self.mods(), &["skin".to_owned()], map)
+        key::key_for(
+            &self.game(),
+            &self.mods(),
+            &["skin".to_owned()],
+            map,
+            &|| false,
+        )
     }
 }
 
@@ -139,10 +145,46 @@ fn the_key_follows_the_mod_files_and_the_game_files() {
         .and_then(|file| file.set_modified(later))
         .unwrap();
     assert_eq!(before, fixture.key(), "the same bytes written again");
-    let missing = plan_key(&fixture.game(), &fixture.mods(), &["absent".to_owned()]);
+    let missing = plan_key(
+        &fixture.game(),
+        &fixture.mods(),
+        &["absent".to_owned()],
+        &|| false,
+    );
     assert!(missing.is_none());
-    let no_game = plan_key(&fixture.mods(), &fixture.mods(), &["skin".to_owned()]);
+    let no_game = plan_key(
+        &fixture.mods(),
+        &fixture.mods(),
+        &["skin".to_owned()],
+        &|| false,
+    );
     assert!(no_game.is_none());
+}
+
+#[test]
+fn a_stopped_key_reads_no_mod_file_and_leaves_no_key() {
+    let fixture = Fixture::new("stopped");
+    let mods = ["skin".to_owned()];
+    let stopped = plan_key(&fixture.game(), &fixture.mods(), &mods, &|| true);
+    assert!(stopped.is_none());
+    fixture.key();
+    let remembered = plan_key(&fixture.game(), &fixture.mods(), &mods, &|| true);
+    assert!(
+        remembered.is_some(),
+        "digests already known need no reading"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn the_key_does_not_depend_on_how_the_game_folder_is_written() {
+    let fixture = Fixture::new("spelling");
+    let mods = ["skin".to_owned()];
+    let key_in = |game: &Path| key::key_for(game, &fixture.mods(), &mods, (11, false), &|| false);
+    let other = fixture.game().to_string_lossy().replace('\\', "/");
+    assert_eq!(key_in(&fixture.game()), key_in(Path::new(&other)));
+    let upper = other.replace("/Game", "/GAME");
+    assert_eq!(key_in(&fixture.game()), key_in(Path::new(&upper)));
 }
 
 #[test]
@@ -261,29 +303,6 @@ fn slots_out_of_order_or_with_frames_past_a_page_are_refused() {
 }
 
 #[test]
-fn a_stopped_store_leaves_no_file_behind() {
-    let fixture = Fixture::new("stopped");
-    let (key, patch) = (fixture.key(), patch_for(&fixture));
-    let before = store_unless(&fixture.plans(), key, &patch, &|| true);
-    assert_eq!(before, Kept::Skipped("stopped"));
-    let asked = std::cell::Cell::new(0u32);
-    let midway = store_unless(&fixture.plans(), key, &patch, &|| {
-        asked.set(asked.get() + 1);
-        asked.get() > 2
-    });
-    assert_eq!(midway, Kept::Skipped("stopped"));
-    let left: Vec<PathBuf> = std::fs::read_dir(fixture.plans())
-        .map(|dir| dir.flatten().map(|entry| entry.path()).collect())
-        .unwrap_or_default();
-    assert!(left.is_empty(), "{left:?}");
-    assert!(load(&fixture.plans(), key, &fixture.game()).is_none());
-    assert!(matches!(
-        store(&fixture.plans(), key, &patch),
-        Kept::Written(_)
-    ));
-}
-
-#[test]
 fn an_empty_plan_is_not_kept() {
     let fixture = Fixture::new("empty");
     let kept = store(&fixture.plans(), fixture.key(), &WadAlignPatch::default());
@@ -317,7 +336,7 @@ fn the_least_recently_used_plans_leave_first_when_the_folder_is_full() {
     let leftover = plan_file(&dir, &format!("{epoch:08x}-e.partial"), 10, 1);
     let foreign = plan_file(&dir, "notes.txt", 10, 1);
 
-    make_room(&dir, 300, 1000);
+    assert!(make_room(&dir, 300, 1000, None));
 
     assert!(!oldest.exists());
     assert!(!middle.exists());
@@ -325,6 +344,27 @@ fn the_least_recently_used_plans_leave_first_when_the_folder_is_full() {
     assert!(!other_build.exists());
     assert!(!leftover.exists());
     assert!(foreign.exists());
+}
+
+#[test]
+fn a_nearly_full_drive_gives_up_dead_plans_then_old_ones_before_a_plan_is_refused() {
+    let fixture = Fixture::new("free");
+    let dir = fixture.plans();
+    std::fs::create_dir_all(&dir).unwrap();
+    let epoch = key::epoch();
+    let other_build = plan_file(&dir, "00000000-d.plan", 400, 1);
+    let oldest = plan_file(&dir, &format!("{epoch:08x}-a.plan"), 400, 300);
+    let newest = plan_file(&dir, &format!("{epoch:08x}-b.plan"), 400, 100);
+
+    assert!(make_room(&dir, 300, 5000, Some(FREE_MARGIN_BYTES)));
+    assert!(!other_build.exists());
+    assert!(oldest.exists(), "the dead plan freed enough");
+
+    assert!(make_room(&dir, 300, 5000, Some(FREE_MARGIN_BYTES)));
+    assert!(!oldest.exists());
+    assert!(newest.exists());
+
+    assert!(!make_room(&dir, 900, 5000, Some(FREE_MARGIN_BYTES)));
 }
 
 #[test]

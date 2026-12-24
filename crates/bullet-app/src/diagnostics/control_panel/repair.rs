@@ -17,7 +17,7 @@ pub fn repair_epoch() -> u64 {
     REPAIR_EPOCH.load(Ordering::Acquire)
 }
 
-fn bump_repair_epoch() {
+pub fn bump_repair_epoch() {
     REPAIR_EPOCH.fetch_add(1, Ordering::AcqRel);
 }
 

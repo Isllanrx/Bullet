@@ -91,7 +91,7 @@ fn audit_champion(
         .into_iter()
         .filter(|n| *n != 0)
         .enumerate()
-        .filter(|(at, _)| (position + at).is_multiple_of(options.stride))
+        .filter(|(at, _)| (position + at) % options.stride == 0)
         .map(|(_, skin)| skin)
         .collect();
     for skin in skins {

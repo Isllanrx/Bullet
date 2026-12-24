@@ -13,6 +13,7 @@ const BUFFER_BYTES: usize = 1 << 20;
 const HEADER_BYTES: u64 = 8 + 16 + 8 + 4;
 const TRAILER_BYTES: u64 = 8;
 const WAD_MIN_BYTES: u64 = 8;
+const RESERVED_ITEMS: usize = 1024;
 const SLOT_MIN_BYTES: u64 = 24;
 
 struct Hashed<W> {
@@ -61,12 +62,7 @@ fn write_slot(out: &mut impl Write, slot: &SlotPatch) -> std::io::Result<()> {
     out.write_all(&slot.tail)
 }
 
-pub(super) fn write_plan(
-    file: File,
-    key: u128,
-    patch: &WadAlignPatch,
-    stop: &dyn Fn() -> bool,
-) -> std::io::Result<bool> {
+pub(super) fn write_plan(file: File, key: u128, patch: &WadAlignPatch) -> std::io::Result<()> {
     let mut out = Hashed {
         inner: BufWriter::with_capacity(BUFFER_BYTES, file),
         hasher: Xxh3::new(),
@@ -85,16 +81,12 @@ pub(super) fn write_plan(
         out.write_all(path.as_bytes())?;
         out.write_all(&count(slots.len())?.to_le_bytes())?;
         for slot in slots {
-            if stop() {
-                return Ok(false);
-            }
             write_slot(&mut out, slot)?;
         }
     }
     let digest = out.hasher.digest();
     out.inner.write_all(&digest.to_le_bytes())?;
-    out.inner.flush()?;
-    Ok(true)
+    out.inner.flush()
 }
 
 struct Source {
@@ -195,7 +187,7 @@ fn read_wad(source: &mut Source, game_dir: &Path) -> Result<(PathBuf, Vec<SlotPa
     if u64::from(slot_count).saturating_mul(SLOT_MIN_BYTES) > source.left {
         return Err("the slot count does not fit the file".to_owned());
     }
-    let mut slots = Vec::with_capacity(slot_count as usize);
+    let mut slots = Vec::with_capacity((slot_count as usize).min(RESERVED_ITEMS));
     let mut floor = 0u64;
     for _ in 0..slot_count {
         let slot = read_slot(source, floor)?;
@@ -231,7 +223,7 @@ pub(super) fn read_plan(path: &Path, key: u128, game_dir: &Path) -> Result<WadAl
     if u64::from(wad_count).saturating_mul(WAD_MIN_BYTES) > source.left {
         return Err("the game file count does not fit the file".to_owned());
     }
-    let mut wads = HashMap::with_capacity(wad_count as usize);
+    let mut wads = HashMap::with_capacity((wad_count as usize).min(RESERVED_ITEMS));
     for _ in 0..wad_count {
         let (wad, slots) = read_wad(&mut source, game_dir)?;
         if wads.insert(wad, slots).is_some() {

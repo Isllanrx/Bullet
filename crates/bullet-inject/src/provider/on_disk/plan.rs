@@ -1,7 +1,8 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::build::wadalign::stats::{Failure, failures_so_far};
 use crate::build::wadalign::{self, WadAlignPatch, kept};
 use crate::error::InjectError;
 use crate::ltf;
@@ -13,15 +14,10 @@ pub(super) struct Origin {
 }
 
 impl Origin {
-    pub(super) fn keep_now(
-        &self,
-        store: Option<&Path>,
-        patch: &WadAlignPatch,
-        stop: &dyn Fn() -> bool,
-    ) -> bool {
+    pub(super) fn keep_now(&self, store: Option<&Path>, patch: &WadAlignPatch) -> bool {
         match (store, self.key) {
             (Some(dir), Some(key)) if !self.kept => matches!(
-                kept::store_unless(dir, key, patch, stop),
+                kept::store(dir, key, patch),
                 kept::Kept::Written(_) | kept::Kept::Present
             ),
             _ => self.kept,
@@ -49,18 +45,56 @@ impl Origin {
     }
 }
 
+pub(super) struct KeepOnDrop {
+    origin: Origin,
+    patch: Arc<WadAlignPatch>,
+    at_fault: bool,
+}
+
+impl KeepOnDrop {
+    pub(super) fn new(origin: Origin, patch: &Arc<WadAlignPatch>) -> Self {
+        Self {
+            origin,
+            patch: Arc::clone(patch),
+            at_fault: false,
+        }
+    }
+
+    pub(super) fn drop_plan(&mut self) {
+        self.at_fault = true;
+        self.origin.forget();
+    }
+}
+
+impl Drop for KeepOnDrop {
+    fn drop(&mut self) {
+        if !self.at_fault {
+            self.origin.keep_later(&self.patch);
+        }
+    }
+}
+
 pub(super) struct Planned {
     pub(super) patch: WadAlignPatch,
     pub(super) entries: usize,
     pub(super) origin: Origin,
 }
 
-fn current_key(game_dir: &Path, mods_dir: &Path, mods: &[String]) -> Option<kept::PlanKey> {
+fn current_key(
+    game_dir: &Path,
+    mods_dir: &Path,
+    mods: &[String],
+    cancel: &AtomicBool,
+) -> Option<kept::PlanKey> {
     let originals_in_place = !ltf::sources::is_prepared()
         && !super::warm::patched_under(&wadalign::scan_unrestored(game_dir), game_dir);
     originals_in_place
-        .then(|| kept::plan_key(game_dir, mods_dir, mods))
+        .then(|| kept::plan_key(game_dir, mods_dir, mods, &|| cancel.load(Ordering::Relaxed)))
         .flatten()
+}
+
+fn unread_so_far() -> u64 {
+    failures_so_far(Failure::GameRead) + failures_so_far(Failure::GuardRead)
 }
 
 pub(super) fn plan_or_load(
@@ -70,7 +104,10 @@ pub(super) fn plan_or_load(
     mods: &[String],
     cancel: &AtomicBool,
 ) -> Result<Planned, InjectError> {
-    let key = store.and_then(|_| current_key(game_dir, mods_dir, mods));
+    let key = store.and_then(|_| current_key(game_dir, mods_dir, mods, cancel));
+    if cancel.load(Ordering::Relaxed) {
+        return Err(InjectError::Cancelled);
+    }
     if let (Some(dir), Some(key)) = (store, key)
         && let Some(patch) = kept::load(dir, key, game_dir)
     {
@@ -83,9 +120,13 @@ pub(super) fn plan_or_load(
             },
         });
     }
+    let unread = unread_so_far();
     let entries = super::collect_overlay_entries(game_dir, mods_dir, mods, cancel)?;
     let patch = wadalign::build_patch(game_dir, &entries, cancel)?;
-    let key = key.filter(|planned_for| current_key(game_dir, mods_dir, mods) == Some(*planned_for));
+    let whole = unread_so_far() == unread;
+    let key = key.filter(|planned_for| {
+        whole && current_key(game_dir, mods_dir, mods, cancel) == Some(*planned_for)
+    });
     Ok(Planned {
         patch,
         entries: entries.len(),

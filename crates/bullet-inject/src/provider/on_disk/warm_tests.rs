@@ -333,6 +333,35 @@ fn a_warm_keeps_its_plan_and_the_next_plan_is_read_instead_of_built() {
     assert!(!changed.origin.kept, "a changed mod is planned again");
 }
 
+#[cfg(windows)]
+#[test]
+fn a_plan_built_while_a_game_archive_was_locked_is_used_but_not_kept() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let fixture = Fixture::new("locked");
+    skin_setup(&fixture);
+    let (game, mods, store) = (fixture.game(), fixture.mods(), fixture.0.join("plans"));
+    let names = ["zed_skin".to_owned()];
+    let lender = game.join("DATA/FINAL/Global.wad.client");
+    wad(&lender, 0, noise(64, 1), 64);
+    let locked = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&lender)
+        .expect("lock");
+    let cancel = AtomicBool::new(false);
+    let (warmed, _) = plan_ahead(Some(&store), &game, &mods, &names, &cancel).expect("warm");
+    assert!(
+        matches!(warmed, WarmOutcome::Done(r) if !r.kept && r.placed >= 1),
+        "{warmed:?}"
+    );
+    drop(locked);
+    let (warmed, _) = plan_ahead(Some(&store), &game, &mods, &names, &cancel).expect("warm");
+    assert!(
+        matches!(warmed, WarmOutcome::Done(r) if r.kept),
+        "{warmed:?}"
+    );
+}
+
 #[test]
 fn an_arm_keeps_the_plan_it_built_and_drops_a_kept_plan_that_failed() {
     let fixture = Fixture::new("arm_kept");

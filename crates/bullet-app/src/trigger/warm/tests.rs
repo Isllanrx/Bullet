@@ -172,6 +172,64 @@ fn champions_with_a_custom_skin_are_planned_ahead_while_the_client_idles() {
 }
 
 #[test]
+fn a_teammate_skin_change_keeps_the_plans_made_while_idle() {
+    let mut alone = picked(GamePhase::ChampSelect, None, 81_005);
+    alone.mods = custom(&[7, 22]);
+    let idle = |state: &bullet_core::state::AppState| -> Vec<ArmKey> {
+        predicted_picks(state)
+            .into_iter()
+            .filter(|(_, reason)| *reason == WarmReason::Idle)
+            .map(|(key, _)| key)
+            .collect()
+    };
+    let keys = idle(&alone);
+    assert_eq!(keys.len(), 2);
+    let party = crate::trigger::tests::with_party(alone);
+    assert_ne!(party_skins(&party).0.len(), 0);
+    assert_eq!(idle(&party), keys);
+}
+
+#[test]
+fn a_pick_that_returns_while_its_cancelled_warm_ends_is_started_again() {
+    let mut tracker = WarmTracker::default();
+    tracker.observe(Some(key(81_001)), false);
+    assert!(tracker.observe(None, false).cancel_running);
+    assert_eq!(tracker.observe(Some(key(81_001)), false).start, None);
+    assert_eq!(tracker.finished(key(81_001), false), Some(key(81_001)));
+}
+
+#[test]
+fn a_skipped_warm_is_tried_again_on_the_next_change() {
+    let mut tracker = WarmTracker::default();
+    tracker.observe(Some(key(81_001)), false);
+    assert_eq!(tracker.finished(key(81_001), false), None);
+    assert_eq!(tracker.observe(Some(key(81_001)), false).start, None);
+    tracker.retry_later();
+    assert_eq!(
+        tracker.observe(Some(key(81_001)), false).start,
+        Some(key(81_001))
+    );
+}
+
+#[test]
+fn warmed_picks_are_checked_again_after_the_game_or_the_mods_changed() {
+    let mut tracker = WarmTracker::default();
+    tracker.observe(Some(key(81_001)), false);
+    tracker.finished(key(81_001), true);
+    tracker.forget_warmed();
+    assert_eq!(
+        tracker.observe(Some(key(81_001)), false).start,
+        Some(key(81_001))
+    );
+    tracker.forget_warmed();
+    assert_eq!(
+        tracker.observe(Some(key(81_001)), false),
+        Default::default(),
+        "a running warm-up is not started twice"
+    );
+}
+
+#[test]
 fn the_idle_queue_moves_past_a_planned_or_failed_champion() {
     let mods = custom(&[7, 22, 81]);
     let [first, second, third] =
@@ -190,8 +248,8 @@ fn the_idle_queue_moves_past_a_planned_or_failed_champion() {
     tracker.stop();
     assert_eq!(
         tracker.next_of(&picks),
-        Some(second),
-        "a champion that failed is tried again after an arm"
+        Some(first),
+        "after an arm every plan is checked again, the failed one too"
     );
 }
 
@@ -248,7 +306,7 @@ async fn a_real_arm_start_cancels_the_running_warm_and_waits_for_it() {
             WarmEnd::Cancelled { started: true }
         })
     });
-    tokio::time::timeout(Duration::from_secs(5), ahead.stop())
+    tokio::time::timeout(Duration::from_secs(5), ahead.stop(None))
         .await
         .expect("stop returns once the warm has ended");
     assert!(
@@ -257,6 +315,33 @@ async fn a_real_arm_start_cancels_the_running_warm_and_waits_for_it() {
     );
     assert!(ahead.running.is_none());
     assert!(!ahead.tracker.stop());
+}
+
+#[tokio::test]
+async fn an_arm_for_the_skin_being_warmed_lets_its_plan_finish_until_another_skin_is_armed() {
+    let mut ahead = Ahead::new();
+    ahead.tracker.observe(Some(key(81_007)), false);
+    let flag = Arc::new(std::sync::Mutex::new(None));
+    let seen = Arc::clone(&flag);
+    ahead.launch(key(81_007), move |_, cancel| {
+        *seen.lock().expect("flag") = Some(cancel);
+        Box::pin(std::future::pending())
+    });
+    let cancel = flag.lock().expect("flag").take().expect("cancel flag");
+    let lobby = ArmKey {
+        lobby: true,
+        ..key(81_007)
+    };
+    ahead.stop(Some(lobby)).await;
+    assert!(ahead.running.is_none());
+    assert!(
+        !cancel.load(Ordering::SeqCst),
+        "the arm waits for this plan"
+    );
+    ahead.stop(Some(key(81_007))).await;
+    assert!(!cancel.load(Ordering::SeqCst));
+    ahead.stop(Some(key(81_009))).await;
+    assert!(cancel.load(Ordering::SeqCst));
 }
 
 #[tokio::test]
@@ -279,7 +364,7 @@ async fn stopping_a_warm_never_waits_on_a_task_that_ignores_its_cancel() {
     assert_eq!(ahead.tracker.observe(Some(pick), false).start, Some(pick));
     ahead.launch(pick, |_, _| Box::pin(std::future::pending()));
     let started = std::time::Instant::now();
-    ahead.stop().await;
+    ahead.stop(None).await;
     assert!(
         started.elapsed() < STOP_GRACE * 4,
         "{:?}",
@@ -304,7 +389,7 @@ async fn stopping_a_warm_that_honours_its_cancel_returns_at_once() {
         })
     });
     let started = std::time::Instant::now();
-    ahead.stop().await;
+    ahead.stop(None).await;
     assert!(started.elapsed() < STOP_GRACE, "{:?}", started.elapsed());
     assert!(ahead.running.is_none());
 }

@@ -121,6 +121,7 @@ pub(super) fn stage_now(
     key: &str,
     full: &Path,
     cached: &Path,
+    stop: &dyn Fn() -> bool,
 ) -> bool {
     let Ok(metadata) = std::fs::metadata(full) else {
         return false;
@@ -129,7 +130,7 @@ pub(super) fn stage_now(
         return false;
     }
     let started = std::time::Instant::now();
-    if !stage_one(index, key, full, cached, &|| false) || !save_index(root, index, false) {
+    if !stage_one(index, key, full, cached, stop) || !save_index(root, index, false) {
         return false;
     }
     info!(

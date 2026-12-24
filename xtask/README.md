@@ -26,6 +26,10 @@ rather than an assumption.
 | `wad-probe <filter…>` | Every matching entry in the game archives decodes |
 | `wad-types` | How many entries of each storage type the installed game uses |
 | `wad-writer-probe` | Copying real archives through the writer reproduces every entry |
+| `game-index [--root <game>] [--out <dir>]` | Read-only inventory of the game archives and the run-time donors, written outside the League folder |
+| `wadalign-probe [--root <game>] [--mods-dir <dir>] [--repeat <n>] [--cache <dir>] [--kept <dir>] [--warm] [Alias:Skin …]` | Plans skins, or extracted mod folders with `--mods-dir`, against the installed game in memory and prints placed, dropped and unplaced counts and times. Writes nothing to the game |
+| `wadalign-audit [--root <game>] [--loading-name] [--stride <n>] [--digests <file>] [--out <json>] [Alias …]` | Plans every skin (or one in `n`) and checks each placed file byte for byte. `--digests` writes one hash per plan, to compare two builds of the planner |
+| `wadalign-donors [--root <game>] [--out <json>]` | Reads every BIN of the installed game and lists who names each file of the archive that lends slots. Reads the whole install: about 12 minutes on a hard disk |
 | `classic-probe <Name…>` | Classic Rift mods can be built from the installed game |
 | `client-probe` | Where the League client window is and where the selection window would sit |
 | `overlay-demo` | Shows the selection window attached to the client for 30 seconds |

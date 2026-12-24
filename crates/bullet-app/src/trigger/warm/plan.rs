@@ -40,6 +40,7 @@ pub(crate) fn predicted_picks(state: &bullet_core::state::AppState) -> Vec<(ArmK
     let key_of = |champ_id: u32, entry_id: Option<u32>| {
         build_key(champ_id, entry_id, &state.mods, None, party)
     };
+    let idle_key = |champ_id: u32| build_key(champ_id, None, &state.mods, None, 0);
     let target = state
         .overlay_target
         .as_ref()
@@ -63,10 +64,11 @@ pub(crate) fn predicted_picks(state: &bullet_core::state::AppState) -> Vec<(ArmK
         if idle == IDLE_CHAMPIONS {
             break;
         }
-        let Some(key) = key_of(champ_id, None).filter(|_| !is_classic(champ_id)) else {
+        let Some(key) = idle_key(champ_id).filter(|_| !is_classic(champ_id)) else {
             continue;
         };
-        if picks.iter().all(|(seen, _)| *seen != key) {
+        let same_mods = |seen: &ArmKey| (seen.champ_id, seen.entry_id) == (champ_id, None);
+        if !picks.iter().any(|(seen, _)| same_mods(seen)) {
             picks.push((key, WarmReason::Idle));
             idle += 1;
         }
@@ -95,6 +97,7 @@ pub(crate) struct WarmStep {
 pub(crate) struct WarmTracker {
     seen: Option<ArmKey>,
     running: Option<ArmKey>,
+    cancelled: bool,
     queued: Option<ArmKey>,
     warmed: Vec<ArmKey>,
     given_up: Vec<ArmKey>,
@@ -128,12 +131,13 @@ impl WarmTracker {
             cancel_running: self.running.is_some() && self.running != wanted,
             ..WarmStep::default()
         };
+        self.cancelled |= step.cancel_running;
         let Some(key) = wanted else {
             return step;
         };
         if self.warmed.contains(&key) {
             step.skipped = Some(key);
-        } else if self.running.is_some() && self.running != Some(key) {
+        } else if self.running.is_some() && (self.cancelled || self.running != Some(key)) {
             self.queued = Some(key);
         } else if self.running.is_none() {
             self.running = Some(key);
@@ -145,6 +149,7 @@ impl WarmTracker {
     pub(crate) fn finished(&mut self, key: ArmKey, warmed: bool) -> Option<ArmKey> {
         if self.running == Some(key) {
             self.running = None;
+            self.cancelled = false;
         }
         if warmed {
             remember(&mut self.warmed, key);
@@ -157,10 +162,20 @@ impl WarmTracker {
         Some(next)
     }
 
-    pub(crate) fn stop(&mut self) -> bool {
+    pub(crate) fn retry_later(&mut self) {
         self.seen = None;
-        self.queued = None;
+    }
+
+    pub(crate) fn forget_warmed(&mut self) {
+        self.warmed.clear();
         self.given_up.clear();
+        self.seen = self.running.filter(|_| !self.cancelled);
+    }
+
+    pub(crate) fn stop(&mut self) -> bool {
+        self.queued = None;
+        self.forget_warmed();
+        self.seen = None;
         self.running.is_some()
     }
 }

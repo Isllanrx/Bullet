@@ -152,8 +152,11 @@ pub(crate) fn run_wadalign_donors(args: &[String]) {
                     .map_err(|e| e.to_string())
                     .and_then(|()| WadFile::open(path).map_err(|e| e.to_string()));
                 match opened {
-                    Ok(wad) if ready.send((index, wad)).is_ok() => {}
-                    Ok(_) => break,
+                    Ok(wad) => {
+                        if ready.send((index, wad)).is_err() {
+                            break;
+                        }
+                    }
                     Err(e) => failed
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)

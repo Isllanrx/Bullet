@@ -41,6 +41,8 @@ pub(super) struct Ahead<'a> {
     pub(super) prefetch: bullet_app::prefetch::WadPrefetcher,
     tracker: WarmTracker,
     running: Option<Running<'a>>,
+    taken_over: Option<(ArmKey, Arc<AtomicBool>)>,
+    map: Option<u32>,
 }
 
 impl<'a> Ahead<'a> {
@@ -49,7 +51,13 @@ impl<'a> Ahead<'a> {
             prefetch: bullet_app::prefetch::WadPrefetcher::new(),
             tracker: WarmTracker::default(),
             running: None,
+            taken_over: None,
+            map: None,
         }
+    }
+
+    pub(super) fn forget_warmed(&mut self) {
+        self.tracker.forget_warmed();
     }
 
     fn launch(
@@ -90,9 +98,27 @@ impl<'a> Ahead<'a> {
         finished
     }
 
-    pub(super) async fn stop(&mut self) {
+    pub(super) async fn stop(&mut self, arm: Option<ArmKey>) {
         self.prefetch.cancel();
+        let arm = arm.map(|key| ArmKey {
+            lobby: false,
+            ..key
+        });
+        if let Some((_, cancel)) = self.taken_over.take_if(|(key, _)| arm != Some(*key)) {
+            cancel.store(true, Ordering::SeqCst);
+        }
         if !self.tracker.stop() {
+            return;
+        }
+        if let Some(running) = self.running.take_if(|running| arm == Some(running.key)) {
+            info!(
+                champ_id = running.key.champ_id,
+                entry_id = ?running.key.entry_id,
+                elapsed_ms = running.started.elapsed().as_millis(),
+                "The arm wants the skin being warmed; the plan is finished for the arm instead of being started again"
+            );
+            self.tracker.finished(running.key, false);
+            self.taken_over = Some((running.key, running.cancel));
             return;
         }
         self.cancel_running();
@@ -148,7 +174,7 @@ fn log_end(key: ArmKey, end: &WarmEnd, elapsed: Duration) {
             entry_id = ?entry_id,
             "Pick warm-up dropped during its debounce"
         ),
-        WarmEnd::Skipped(reason @ ("already_warmed" | "patch_on_disk")) => info!(
+        WarmEnd::Skipped(reason @ "already_warmed") => info!(
             champ_id,
             entry_id = ?entry_id,
             elapsed_ms,
@@ -180,6 +206,11 @@ impl InjectionTrigger {
         state: &bullet_core::state::AppState,
         busy: bool,
     ) {
+        let map = bullet_inject::wadalign::active_map_id();
+        if ahead.map != map || !state.lcu_connected {
+            ahead.map = map;
+            ahead.forget_warmed();
+        }
         let predicted = ahead.tracker.next_of(&predicted_picks(state));
         let step = ahead.tracker.observe(predicted.map(|(key, _)| key), busy);
         if step.cancel_running {
@@ -200,6 +231,7 @@ impl InjectionTrigger {
             ahead.tracker.gave_up(done.key);
         }
         let warmed = matches!(done.end, WarmEnd::Done(_));
+        let skipped = matches!(done.end, WarmEnd::Skipped(_));
         let state = self.state_rx.borrow();
         match ahead.tracker.finished(done.key, warmed) {
             Some(next) => {
@@ -209,6 +241,7 @@ impl InjectionTrigger {
                     .map_or(WarmReason::ChampSelect, |(_, reason)| reason);
                 self.launch_warm(ahead, next, reason);
             }
+            None if skipped => ahead.tracker.retry_later(),
             None => self.update_warm(ahead, &state, busy),
         }
     }

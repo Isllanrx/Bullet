@@ -134,6 +134,7 @@ fn read_framed(
     file.read_exact(&mut lead)?;
     let tail = lead.split_off(head + len);
     let original = lead.split_off(head);
+    lead.shrink_to_fit();
     Ok((lead, original, tail))
 }
 

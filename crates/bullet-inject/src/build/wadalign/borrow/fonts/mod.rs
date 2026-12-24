@@ -13,7 +13,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 use tracing::{debug, info};
 
-type CachedFonts = (PathBuf, u64, u128, HashMap<u64, String>);
+type CachedFonts = (PathBuf, u64, u128, Vec<String>, HashMap<u64, String>);
 
 static FONT_DONOR_CACHE: OnceLock<Mutex<Option<CachedFonts>>> = OnceLock::new();
 
@@ -279,16 +279,17 @@ pub fn discover_font_donors(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, 
     let loc_list = sorted_locales(&locales);
     if let Some((len, modified)) = stamp {
         if let Ok(guard) = FONT_DONOR_CACHE.get_or_init(|| Mutex::new(None)).lock()
-            && let Some((c_path, c_len, c_mod, cached)) = guard.as_ref()
+            && let Some((c_path, c_len, c_mod, c_locales, cached)) = guard.as_ref()
             && *c_path == ui_path
             && *c_len == len
             && *c_mod == modified
+            && *c_locales == loc_list
         {
             return cached.clone();
         }
         if let Some(cached) = read_disk_font_cache(&ui_path, len, modified, &loc_list) {
             if let Ok(mut guard) = FONT_DONOR_CACHE.get_or_init(|| Mutex::new(None)).lock() {
-                *guard = Some((ui_path, len, modified, cached.clone()));
+                *guard = Some((ui_path, len, modified, loc_list, cached.clone()));
             }
             return cached;
         }
@@ -326,9 +327,9 @@ pub fn discover_font_donors(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, 
         donors.insert(hash, font);
     }
     if let Some((len, modified)) = stamp {
-        write_disk_font_cache(&ui_path, len, modified, loc_list, &donors);
+        write_disk_font_cache(&ui_path, len, modified, loc_list.clone(), &donors);
         if let Ok(mut guard) = FONT_DONOR_CACHE.get_or_init(|| Mutex::new(None)).lock() {
-            *guard = Some((ui_path, len, modified, donors.clone()));
+            *guard = Some((ui_path, len, modified, loc_list, donors.clone()));
         }
     }
     info!(
