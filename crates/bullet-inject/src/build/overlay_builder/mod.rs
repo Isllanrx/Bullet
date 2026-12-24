@@ -22,7 +22,7 @@ const BASE_STORE_DIR: &str = "overlay_base";
 
 static GAME_COPY_LOCK: Mutex<()> = Mutex::new(());
 
-pub const OVERLAY_BUILDER_REVISION: u32 = 6;
+pub const OVERLAY_BUILDER_REVISION: u32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeBuild {
@@ -155,6 +155,9 @@ fn plan(
             blocked_entries += before - mount.entries.len();
         }
         use_installed_language(&game, &mut index, cancel)?;
+        let files = index.mounts.iter_mut();
+        let files = files.map(|(name, m)| (name, &mut m.entries, &mut m.paths));
+        super::old_textures::convert(&game, name, files, cancel)?;
         drop_unplaced_mounts(&game, &mut index);
         if !index.left_out.is_empty() {
             nothing_left.get_or_insert(report_left_out(name, &index.left_out));

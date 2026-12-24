@@ -37,6 +37,8 @@ is shown in the interface. `cargo xtask check` still runs clippy with `--feature
 | `build/mod_compat/repair.rs` | `Repairer`: rewrites a mod's bins and assets against the installed game, for packed WADs and folders |
 | `build/mod_compat/files/` | The one walker of a mod's WADs, packed or as folders, nested or in `RAW`; the check and the builder both use it |
 | `build/mod_compat/pass/` | Reads each bin of a mod once, relinks it, renames its stale assets and reports what resolves nowhere |
+| `build/old_textures/mod.rs` | Finds textures a mod still ships under the `.dds` name the game has since moved to `.tex`, converts them and moves them to the current name |
+| `build/old_textures/names.rs` | Reads the current texture names from the bins of one game WAD, starting from the bins with a known path and in offset order |
 | `build/overlay_builder/mod.rs` | Builds the overlay from the installed game and the selected mods; a custom mod's bins get their stale text paths converted to the file references the game now declares before they are merged |
 | `build/overlay_builder/game_index.rs` | Index of the game's WADs, kept in memory and on disk until a WAD changes; an index built while some WADs were unreadable is used for that run and never kept. The saved index is keyed by paths relative to the game folder, so another spelling of that folder keeps it. Also reads a champion's own WAD once, in file order, ahead of the patcher build |
 | `build/overlay_builder/mods.rs` | Index of a mod's WADs and loose files, stale bins retyped against the game, entries identical to the game dropped |
