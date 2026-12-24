@@ -161,6 +161,11 @@ fn plan(
         let files = index.mounts.iter_mut();
         let files = files.map(|(name, m)| (name, &mut m.entries, &mut m.paths));
         super::old_textures::convert(&game, name, files, cancel)?;
+        let files = index
+            .mounts
+            .iter_mut()
+            .map(|(name, m)| (name, &mut m.entries));
+        super::old_sounds::convert(&game, name, files, cancel)?;
         drop_unplaced_mounts(&game, &mut index);
         if !index.left_out.is_empty() {
             nothing_left.get_or_insert(report_left_out(name, &index.left_out));
