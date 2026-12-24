@@ -191,6 +191,27 @@ fn the_installed_garen_skins_light_both_jets_while_the_q_lasts() {
 }
 
 #[test]
+fn an_installed_skin_with_forms_throws_a_full_effect() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    for skin in [29, 30] {
+        let full = generated(&game, "Katarina", skin).iter().any(|(_, bytes)| {
+            let entries = parse_prop_file(bytes).map_or_else(|_| Vec::new(), |file| file.entries);
+            entries.iter().any(|e| {
+                let thrown = effect_behind(bytes, 0xc6e4_f072);
+                let fields = tree::parse_fields(&e.body).expect("fields");
+                Some(e.key_hash) == thrown
+                    && tree::field(&fields, h("complexEmitterDefinitionData"))
+                        .and_then(Value::items)
+                        .is_some_and(|emitters| emitters.len() >= 6)
+            })
+        });
+        assert!(full, "{skin}");
+    }
+}
+
+#[test]
 fn installed_skins_get_the_parts_and_effects_of_their_id() {
     let Some(game) = installed_game() else {
         return;
@@ -198,6 +219,8 @@ fn installed_skins_get_the_parts_and_effects_of_their_id() {
     let mut untouched = Vec::new();
     for (alias, skin) in [
         ("Rumble", 3),
+        ("Pyke", 45),
+        ("Pyke", 47),
         ("Chogath", 7),
         ("DrMundo", 9),
         ("Vladimir", 5),
