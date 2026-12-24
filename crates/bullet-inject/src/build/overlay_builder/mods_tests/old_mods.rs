@@ -49,7 +49,7 @@ fn old_mods_are_planned_with_the_types_of_the_installed_game() {
         let plan = match plan_entries(
             &game_dir,
             &mods_dir,
-            &[name.clone()],
+            std::slice::from_ref(&name),
             &AtomicBool::new(false),
         ) {
             Ok(plan) => plan,
