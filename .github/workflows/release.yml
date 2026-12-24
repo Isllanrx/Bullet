@@ -31,6 +31,7 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       label: ${{ steps.plan.outputs.label }}
+      build: ${{ steps.plan.outputs.build }}
       previous: ${{ steps.plan.outputs.previous }}
       stable: ${{ steps.plan.outputs.stable }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -86,11 +87,11 @@ jobs:
           version=$(printf '%s\n%s\n' "$next" "$floor" | sort -V | tail -n 1)
           label=$version
           if [[ "$stable" == false ]]; then
-            label="$version-dev.$RUN"
+            label="$version-dev"
             [[ "$latest" == v0.0 ]] || version=$(cut -d. -f1,2 <<<"${latest#v}")
           fi
           tag="v$label"
-          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1 || git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+          if [[ "$stable" == true ]] && { gh release view "$tag" --repo "$REPO" >/dev/null 2>&1 || git rev-parse -q --verify "refs/tags/$tag" >/dev/null; }; then
             echo "::error::$tag already exists; raise the workspace version or remove the stale tag"
             exit 1
           fi
@@ -101,7 +102,7 @@ jobs:
                 tested=$candidate
                 break
               fi
-            done < <(git tag --list 'v*-dev.*' --sort=-version:refname)
+            done < <(git tag --list 'v*-dev*' --sort=-version:refname)
             if [[ -n "$tested" ]]; then
               echo "::notice::$tag holds exactly the code tested as $tested"
             else
@@ -112,6 +113,7 @@ jobs:
           {
             echo "version=$version"
             echo "label=$label"
+            echo "build=$label.$RUN"
             echo "previous=$latest"
             echo "stable=$stable"
             echo "tag=$tag"
@@ -194,7 +196,7 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       LABEL: ${{ needs.plan.outputs.label }}
-      BULLET_BUILD: ${{ needs.plan.outputs.label }}
+      BULLET_BUILD: ${{ needs.plan.outputs.build }}
       BULLET_GITHUB_CLIENT_ID: ${{ vars.BULLET_GITHUB_CLIENT_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -410,14 +412,23 @@ jobs:
           SHA: ${{ github.sha }}
           STABLE: ${{ needs.plan.outputs.stable }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
+          BUILD: ${{ needs.plan.outputs.build }}
         run: |
           set -euo pipefail
           kind=(--latest)
-          [[ "$STABLE" == true ]] || kind=(--prerelease --latest=false)
+          title="Bullet $TAG"
+          if [[ "$STABLE" != true ]]; then
+            [[ "$TAG" == v*-dev ]] || { echo "::error::$TAG is not a pre-release tag"; exit 1; }
+            kind=(--prerelease --latest=false)
+            title="Bullet $TAG (build ${BUILD##*.}, ${SHA:0:7})"
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release delete "$TAG" --yes --cleanup-tag
+            fi
+          fi
           since=()
           [[ "$PREVIOUS" == v0.0 ]] || since=(--notes-start-tag "$PREVIOUS")
           gh release create "$TAG" out/*.exe out/*.sigstore.json out/SHA256SUMS* \
-            --target "$SHA" "${kind[@]}" "${since[@]}" --generate-notes --title "Bullet $TAG"
+            --target "$SHA" "${kind[@]}" "${since[@]}" --generate-notes --title "$title"
 
       - name: Notify Discord
         if: needs.plan.outputs.stable == 'true'
