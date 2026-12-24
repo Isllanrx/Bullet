@@ -182,6 +182,7 @@ fn borrow_with(
             .map(|(index, entry)| (index, entry.clone()))
             .collect()
     };
+    let taken = attempt.used.clone();
     let mut tries = 0;
     loop {
         let carriers: Vec<&Carrier> = found
@@ -231,6 +232,7 @@ fn borrow_with(
         }
         attempt = plan::compute(hosts, entries, cancel)?;
         spread.take_back(entries, &mut attempt);
+        attempt.used.extend(taken.iter().cloned());
     }
 }
 

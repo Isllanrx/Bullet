@@ -173,12 +173,24 @@ fn a_bin_that_fits_nowhere_leaves_its_files_out_and_their_slots_free() {
     {
         slot.spec.usz = 40;
     }
-    let planned = game.plan(&hosts, vec![game.texture(BODY), game.texture(WEAPON)]);
+    let files = vec![game.texture(BODY), game.texture(WEAPON)];
+    let planned = game.plan(&hosts, files.clone());
 
     assert_eq!(planned.lost(), vec![(BODY, Lost::BinNotWritable)]);
     assert!(planned.redirected(WEAPON), "the other files stay");
     assert!(planned.written(&hosts, SHARED_BIN).is_empty());
     assert_eq!(planned.pass.borrowed.len(), 1, "one donor for one file");
+
+    let donor = &planned.pass.borrowed[0];
+    let taken = (donor.wad_path.clone(), donor.data_offset);
+    let around = game.plan_around(&hosts, files, std::slice::from_ref(&taken));
+    let other = &around.pass.borrowed[0];
+    assert!(around.redirected(WEAPON));
+    assert_ne!(
+        (other.wad_path.clone(), other.data_offset),
+        taken,
+        "a place that was taken before the first try stays taken in the next one"
+    );
 }
 
 #[test]
