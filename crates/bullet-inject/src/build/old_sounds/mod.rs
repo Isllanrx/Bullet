@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bullet_wad::WadFile;
+use bullet_wad::hash::wad_path_hash;
 use bullet_wad::writer::{WriterEntry, optimal_raw, payload_is, whole_payload};
 use tracing::{info, warn};
 
@@ -53,7 +54,18 @@ fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], body: &[u8]) -> Option<()> {
     Some(())
 }
 
-fn with_current_header(old: &[u8], current: &[u8]) -> Option<Vec<u8>> {
+fn champion_bank(mount: &str) -> u64 {
+    let champion = mount
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    wad_path_hash(&format!(
+        "assets/sounds/wwise2016/sfx/characters/{champion}/skins/base/{champion}_base_sfx_audio.bnk"
+    ))
+}
+
+fn with_current_header(old: &[u8], current: &[u8], own_id: Option<u32>) -> Option<Vec<u8>> {
     let bank = sounds_only(old)?;
     let (header, _) = chunk(current, HEADER)?;
     let (version, id) = (number_at(bank.header, 0)?, number_at(bank.header, 4)?);
@@ -63,6 +75,9 @@ fn with_current_header(old: &[u8], current: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let mut header = header.to_vec();
+    if let Some(own_id) = own_id {
+        header.get_mut(4..8)?.copy_from_slice(&own_id.to_le_bytes());
+    }
     let sounds_at = 3 * CHUNK_START + header.len() + bank.index.len();
     header.resize(
         header.len() + sounds_at.next_multiple_of(SOUND_ALIGNMENT) - sounds_at,
@@ -93,11 +108,17 @@ pub(super) fn convert<'a>(
             if cancel.load(Ordering::Relaxed) {
                 return Err(InjectError::Cancelled);
             }
-            let own = game.get(name).filter(|wad| wad.contains(hash));
-            let Some(holder) = own.or_else(|| game.values().find(|wad| wad.contains(hash))) else {
+            let holds = |bank: u64| {
+                let own = game.get(name).filter(|wad| wad.contains(bank));
+                own.or_else(|| game.values().find(|wad| wad.contains(bank)))
+                    .map(|holder| (holder, bank))
+            };
+            let replaced = holds(hash);
+            let own_id = replaced.is_none().then_some((hash & 0xffff_ffff) as u32);
+            let Some((holder, bank)) = replaced.or_else(|| holds(champion_bank(name))) else {
                 continue;
             };
-            let current = match WadFile::open(&holder.path).and_then(|wad| wad.read(hash)) {
+            let current = match WadFile::open(&holder.path).and_then(|wad| wad.read(bank)) {
                 Ok(current) => current,
                 Err(e) => {
                     unread += 1;
@@ -108,7 +129,7 @@ pub(super) fn convert<'a>(
             let old = entries.get(&hash).and_then(whole_payload);
             let Some(bank) = old
                 .zip(current)
-                .and_then(|(old, current)| with_current_header(&old, &current))
+                .and_then(|(old, current)| with_current_header(&old, &current, own_id))
             else {
                 continue;
             };
