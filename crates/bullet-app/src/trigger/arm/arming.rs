@@ -269,6 +269,21 @@ impl InjectionTrigger {
         }
     }
 
+    pub(crate) async fn register_pick(
+        &self,
+        key: ArmKey,
+        mods: &bullet_core::mods::ModSelection,
+    ) -> Option<u32> {
+        match key.entry_id {
+            Some(entry_id) => self.register_in_champ_select(key.champ_id, entry_id).await,
+            None if mods.skin.contains_key(&key.champ_id) => {
+                self.register_in_champ_select(key.champ_id, key.champ_id * 1000)
+                    .await
+            }
+            None => None,
+        }
+    }
+
     pub(crate) async fn register_in_champ_select(
         &self,
         champ_id: u32,

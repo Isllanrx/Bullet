@@ -249,7 +249,7 @@ impl InjectionTrigger {
                             flags.injection_off_reported = true;
                             info!("Skin injection is turned off; this pick will not be injected");
                         }
-                        let wanted = wanted_skin_when(&state, injection_enabled);
+                        let mut wanted = wanted_skin_when(&state, injection_enabled);
                         note_wanted(&mut flags.last_wanted, wanted, state.phase);
                         if flags.failed_arm.is_some_and(|failed| match wanted {
                             WantedSkin::Nothing => true,
@@ -259,6 +259,18 @@ impl InjectionTrigger {
                             flags.failed_arm = None;
                         }
 
+                        let mut adopted = false;
+                        if let (Some(patcher), WantedSkin::Skin(key)) = (armed.as_mut(), wanted) {
+                            match lobby_arm_in_champ_select(&state, patcher.key, key) {
+                                LobbyArm::Unrelated => {}
+                                LobbyArm::Waiting => wanted = WantedSkin::Skin(patcher.key),
+                                LobbyArm::Confirmed => {
+                                    self.adopt_lobby_arm(patcher, key, &state.mods).await;
+                                    flags.lcu_divergence_seen = None;
+                                    adopted = true;
+                                }
+                            }
+                        }
                         if armed.as_ref().is_some_and(|a| should_disarm(wanted, a.key)) {
                             if let Some(stale) = armed.take() {
                                 info!(
@@ -279,7 +291,7 @@ impl InjectionTrigger {
                             }
                         }
 
-                        let divergence = armed.as_ref().filter(|a| !a.key.lobby).and_then(|a| {
+                        let divergence = armed.as_ref().filter(|a| !a.key.lobby && !adopted).and_then(|a| {
                             let registered = a.lcu_skin?;
                             let live = state.selected_skin_id?;
                             (live != registered && flags.lcu_divergence_seen != Some(live))
@@ -292,16 +304,7 @@ impl InjectionTrigger {
                                 live,
                                 "Client skin selection moved away from the registered skin; registering it again"
                             );
-                            let again = match key.entry_id {
-                                Some(entry_id) => {
-                                    self.register_in_champ_select(key.champ_id, entry_id).await
-                                }
-                                None if state.mods.skin.contains_key(&key.champ_id) => {
-                                    self.register_in_champ_select(key.champ_id, key.champ_id * 1000)
-                                        .await
-                                }
-                                None => None,
-                            };
+                            let again = self.register_pick(key, &state.mods).await;
                             if let Some(patcher) = armed.as_mut() {
                                 patcher.lcu_skin = again;
                             }
