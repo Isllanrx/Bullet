@@ -253,3 +253,49 @@ impl InjectionTrigger {
         }
     }
 }
+
+impl InjectionTrigger {
+    pub(super) async fn stage_champions_ahead(&self, key: ArmKey) {
+        let game_dir = self.effective_game_dir(None);
+        if self.pipeline_config(game_dir.clone()).provider_kind
+            != bullet_inject::provider::ProviderKind::OnDisk
+        {
+            return;
+        }
+        let champions: Vec<u32> = std::iter::once(key.champ_id)
+            .chain(key.second.map(|(champion, _)| champion))
+            .collect();
+        let staged = tokio::task::spawn_blocking(move || {
+            let game_running =
+                ProcessFinder::find_any_process(&bullet_platform::game_version::GAME_EXES)
+                    .ok()
+                    .flatten()
+                    .is_some();
+            if game_running {
+                return 0;
+            }
+            let wads: Vec<PathBuf> = champions
+                .iter()
+                .filter_map(|champion| {
+                    bullet_classic::client_data::champion_alias(
+                        &game_dir,
+                        bullet_classic::builder::normalize_champion_id(*champion),
+                    )
+                })
+                .map(|alias| {
+                    game_dir
+                        .join("DATA")
+                        .join("FINAL")
+                        .join("Champions")
+                        .join(format!("{alias}.wad.client"))
+                })
+                .filter(|wad| wad.is_file())
+                .collect();
+            bullet_inject::wadalign::staging::stage_missing(&game_dir, &wads)
+        })
+        .await;
+        if let Err(e) = staged {
+            warn!(error = %e, "The champion's game file was not prepared ahead; the arm prepares it itself");
+        }
+    }
+}

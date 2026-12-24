@@ -3,16 +3,19 @@ use std::path::{Path, PathBuf};
 
 use tracing::{info, warn};
 
-use super::super::super::patch::SlotPatch;
 use super::super::{file_times_for_copy, resolve, restore_times};
 use super::index::{
-    INDEX_VERSION, StagingIndex, StagingRecord, entry_matches, load_index, rel_key, repair_entry,
-    save_index, source_path, staging_root,
+    INDEX_VERSION, StagingIndex, StagingRecord, entry_matches, is_link, load_index, rel_key,
+    repair_entry, save_index, source_path, staging_root,
 };
 use crate::build::overlay_cache::compute_header_checksum;
 
 const COPY_BUFFER_BYTES: usize = 4 * 1024 * 1024;
-const STAGE_FREE_MARGIN: u64 = 5 * 1024 * 1024 * 1024;
+const STAGE_FREE_MARGIN: u64 = if cfg!(test) {
+    0
+} else {
+    5 * 1024 * 1024 * 1024
+};
 pub(super) const STAGE_NOW_MAX: u64 = 512 * 1024 * 1024;
 
 const SHARED_WADS: [&str; 7] = [
@@ -68,6 +71,9 @@ pub(super) fn enough_free_space(root: &Path, needed: u64) -> bool {
 }
 
 pub(super) fn stage_one(index: &mut StagingIndex, key: &str, full: &Path, cached: &Path) -> bool {
+    if is_link(full) {
+        return false;
+    }
     let Some((size, header_checksum)) = compute_header_checksum(full) else {
         return false;
     };
@@ -98,7 +104,6 @@ pub(super) fn stage_now(
     key: &str,
     full: &Path,
     cached: &Path,
-    slots: &[SlotPatch],
 ) -> bool {
     let Ok(metadata) = std::fs::metadata(full) else {
         return false;
@@ -107,71 +112,117 @@ pub(super) fn stage_now(
         return false;
     }
     let started = std::time::Instant::now();
-    if !stage_one(index, key, full, cached) {
+    if !stage_one(index, key, full, cached) || !save_index(root, index, false) {
         return false;
     }
-    save_index(root, index);
     info!(
         wad = %full.display(),
         mb = metadata.len() / (1024 * 1024),
         elapsed_ms = started.elapsed().as_millis(),
         "This game file was prepared now"
     );
-    entry_matches(index, key, full, cached, slots)
+    entry_matches(index, key, full, cached)
+}
+
+fn is_current(index: &StagingIndex, key: &str, cached: &Path, size: u64, checksum: u64) -> bool {
+    index
+        .entries
+        .get(key)
+        .is_some_and(|record| record.size == size && record.header_checksum == checksum)
+        && std::fs::metadata(cached).is_ok_and(|m| m.len() == size)
+}
+
+fn missing_bytes(game_dir: &Path, root: &Path, wads: &[PathBuf]) -> u64 {
+    let index = load_index(root);
+    let mut needed = 0u64;
+    for wad in wads {
+        let full = resolve(game_dir, wad);
+        let key = rel_key(game_dir, wad);
+        let cached = source_path(root, &key);
+        if let Some((size, checksum)) = compute_header_checksum(&full)
+            && !is_current(&index, &key, &cached, size, checksum)
+        {
+            needed += size;
+        }
+    }
+    needed
+}
+
+#[derive(Default)]
+pub(super) struct Staged {
+    pub(super) copied: usize,
+    pub(super) repaired: usize,
+    bytes: u64,
+}
+
+pub(super) fn stage(game_dir: &Path, root: &Path, wads: &[PathBuf], settle: bool) -> Staged {
+    let mut staged = Staged::default();
+    let needed = missing_bytes(game_dir, root, wads);
+    let room = needed > 0
+        && match std::fs::create_dir_all(root) {
+            Ok(()) => enough_free_space(root, needed),
+            Err(e) => {
+                warn!(root = %root.display(), error = %e, "The prepared file folder was not created");
+                false
+            }
+        };
+    for wad in wads {
+        let full = resolve(game_dir, wad);
+        let key = rel_key(game_dir, wad);
+        let cached = source_path(root, &key);
+        let _serial = super::serial();
+        let mut index = load_index(root);
+        let Some((size, checksum)) = compute_header_checksum(&full) else {
+            continue;
+        };
+        if is_current(&index, &key, &cached, size, checksum) {
+            if settle && repair_entry(root, &mut index, &key, &full, &cached, true) {
+                staged.repaired += 1;
+            }
+            continue;
+        }
+        if room && stage_one(&mut index, &key, &full, &cached) && save_index(root, &index, false) {
+            staged.copied += 1;
+            staged.bytes += size;
+        }
+    }
+    staged
 }
 
 pub fn stage_paths(game_dir: &Path, wads: &[PathBuf]) -> usize {
     let Some(root) = staging_root(game_dir) else {
         return 0;
     };
-    let mut index = load_index(&root);
-    let mut missing: Vec<(String, PathBuf, PathBuf)> = Vec::new();
-    let mut needed = 0u64;
-    for wad in wads {
-        let full = resolve(game_dir, wad);
-        let key = rel_key(game_dir, wad);
-        let cached = source_path(&root, &key);
-        let Some((size, header_checksum)) = compute_header_checksum(&full) else {
-            continue;
-        };
-        let current =
-            index.entries.get(&key).is_some_and(|record| {
-                record.size == size && record.header_checksum == header_checksum
-            }) && std::fs::metadata(&cached).is_ok_and(|m| m.len() == size);
-        if current {
-            repair_entry(&root, &mut index, &key, &full, &cached);
-            continue;
-        }
-        needed += size;
-        missing.push((key, full, cached));
-    }
-    if missing.is_empty() {
-        return 0;
-    }
-    if let Err(e) = std::fs::create_dir_all(&root) {
-        warn!(root = %root.display(), error = %e, "The prepared file folder was not created");
-        return 0;
-    }
-    if !enough_free_space(&root, needed) {
-        return 0;
-    }
-
     let started = std::time::Instant::now();
-    let mut seeded = 0usize;
-    for (key, full, cached) in missing {
-        if stage_one(&mut index, &key, &full, &cached) {
-            seeded += 1;
-        }
+    let staged = stage(game_dir, &root, wads, true);
+    if staged.copied > 0 || staged.repaired > 0 {
+        info!(
+            wads = staged.copied,
+            repaired = staged.repaired,
+            mb = staged.bytes / (1024 * 1024),
+            elapsed_ms = started.elapsed().as_millis(),
+            root = %root.display(),
+            "Game files prepared; matches use the prepared copies"
+        );
     }
-    save_index(&root, &index);
-    info!(
-        wads = seeded,
-        mb = needed / (1024 * 1024),
-        elapsed_ms = started.elapsed().as_millis(),
-        root = %root.display(),
-        "Game files prepared; matches use the prepared copies"
-    );
-    seeded
+    staged.copied
+}
+
+pub fn stage_missing(game_dir: &Path, wads: &[PathBuf]) -> usize {
+    let Some(root) = staging_root(game_dir) else {
+        return 0;
+    };
+    let started = std::time::Instant::now();
+    let staged = stage(game_dir, &root, wads, false);
+    if staged.copied > 0 {
+        info!(
+            wads = staged.copied,
+            mb = staged.bytes / (1024 * 1024),
+            elapsed_ms = started.elapsed().as_millis(),
+            "The champion's game files were prepared ahead of the arm"
+        );
+    }
+    staged.copied
 }
 
 fn already_staged(game_dir: &Path) -> Vec<PathBuf> {

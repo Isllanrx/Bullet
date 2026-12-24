@@ -1,17 +1,40 @@
-use std::collections::BTreeMap;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::super::super::patch::SlotPatch;
 use super::super::{original_times, restore_times};
+use super::runs::{Piece, write_runs};
 use crate::build::overlay_cache::compute_header_checksum;
 
 pub(super) const INDEX_VERSION: u32 = 2;
 pub(super) const SOURCES_DIR_NAME: &str = "_bullet_sources";
 const INDEX_FILE: &str = "index.json";
+
+static CLEAN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn clean_copies() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+    CLEAN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(super) fn note_clean(cached: &Path) {
+    clean_copies().insert(cached.to_path_buf());
+}
+
+pub(super) fn forget_clean(cached: &Path) {
+    clean_copies().remove(cached);
+}
+
+fn known_clean(cached: &Path) -> bool {
+    clean_copies().contains(cached)
+}
+
+pub(super) fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct PatchedRange {
@@ -90,27 +113,27 @@ pub(super) fn load_index(root: &Path) -> StagingIndex {
     }
 }
 
-pub(super) fn save_index(root: &Path, index: &StagingIndex) {
+pub(super) fn save_index(root: &Path, index: &StagingIndex, durable: bool) -> bool {
     let path = root.join(INDEX_FILE);
-    let Ok(bytes) = serde_json::to_vec_pretty(index) else {
-        return;
-    };
-    if let Err(e) = std::fs::write(&path, &bytes) {
-        warn!(index = %path.display(), error = %e, "The prepared file index was not written; the next match prepares the files again");
+    let written = serde_json::to_vec_pretty(index)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| {
+            bullet_platform::fs::atomic_write(&path, &bytes, durable).map_err(|e| e.to_string())
+        });
+    match written {
+        Ok(()) => true,
+        Err(error) => {
+            warn!(index = %path.display(), error = %error, "The prepared file index was not written; the next match prepares the files again");
+            false
+        }
     }
 }
 
-pub(super) fn entry_matches(
-    index: &StagingIndex,
-    key: &str,
-    full: &Path,
-    cached: &Path,
-    slots: &[SlotPatch],
-) -> bool {
+pub(super) fn entry_matches(index: &StagingIndex, key: &str, full: &Path, cached: &Path) -> bool {
     let Some(record) = index.entries.get(key) else {
         return false;
     };
-    if !record.patched.is_empty() {
+    if !record.patched.is_empty() && !known_clean(cached) {
         return false;
     }
     let Some((live_size, live_checksum)) = compute_header_checksum(full) else {
@@ -123,37 +146,7 @@ pub(super) fn entry_matches(
         );
         return false;
     }
-    let Ok(metadata) = std::fs::metadata(cached) else {
-        return false;
-    };
-    if metadata.len() != live_size {
-        return false;
-    }
-    let Ok(mut file) = std::fs::File::open(cached) else {
-        return false;
-    };
-    for sp in slots {
-        if super::super::slot_holds_patch(&mut file, sp.data_offset, sp.original.len()) {
-            warn!(
-                copy = %cached.display(),
-                offset = sp.data_offset,
-                "The prepared file still holds a Bullet patch; it is prepared again instead of reused"
-            );
-            return false;
-        }
-    }
-    true
-}
-
-fn copy_range(source: &mut std::fs::File, target: &mut std::fs::File, range: PatchedRange) -> bool {
-    let Ok(len) = usize::try_from(range.len) else {
-        return false;
-    };
-    let mut buffer = vec![0u8; len];
-    source.seek(SeekFrom::Start(range.offset)).is_ok()
-        && source.read_exact(&mut buffer).is_ok()
-        && target.seek(SeekFrom::Start(range.offset)).is_ok()
-        && target.write_all(&buffer).is_ok()
+    std::fs::metadata(cached).is_ok_and(|metadata| metadata.len() == live_size)
 }
 
 fn repair_recorded(full: &Path, cached: &Path, ranges: &[PatchedRange]) -> bool {
@@ -168,21 +161,32 @@ fn repair_recorded(full: &Path, cached: &Path, ranges: &[PatchedRange]) -> bool 
         return false;
     };
     let stamp = original_times(&file);
-    for range in ranges {
-        if !copy_range(&mut source, &mut file, *range) {
-            warn!(
-                copy = %cached.display(),
-                offset = range.offset,
-                "The prepared file was not repaired from the game file; it is prepared again"
-            );
-            return false;
-        }
-    }
-    if file.flush().is_err() {
+    let pieces = ranges
+        .iter()
+        .map(|range| Piece {
+            offset: range.offset,
+            len: range.len,
+            bytes: None,
+        })
+        .collect();
+    if let Err(e) = write_runs(&mut source, &mut file, pieces) {
+        warn!(
+            copy = %cached.display(),
+            error = %e,
+            "The prepared file was not repaired from the game file; it is prepared again"
+        );
         return false;
     }
     restore_times(&file, stamp, cached);
     true
+}
+
+fn flushed(cached: &Path) -> bool {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(cached)
+        .and_then(|file| file.sync_data())
+        .is_ok()
 }
 
 pub(super) fn repair_entry(
@@ -191,38 +195,46 @@ pub(super) fn repair_entry(
     key: &str,
     full: &Path,
     cached: &Path,
-) {
+    settle: bool,
+) -> bool {
     let Some(record) = index.entries.get(key) else {
-        return;
+        return false;
     };
-    if record.patched.is_empty() {
-        return;
+    let clean = known_clean(cached);
+    if record.patched.is_empty() || is_link(full) || (clean && !settle) {
+        return false;
     }
     let ranges = record.patched.clone();
     let Some((live_size, live_checksum)) = compute_header_checksum(full) else {
-        return;
+        return false;
     };
     if record.size != live_size || record.header_checksum != live_checksum {
-        return;
+        return false;
     }
     if !std::fs::metadata(cached).is_ok_and(|m| m.len() == live_size) {
-        return;
+        return false;
     }
-    if !repair_recorded(full, cached, &ranges) {
-        return;
+    if !clean && !repair_recorded(full, cached, &ranges) {
+        return false;
     }
-    if let Some(record) = index.entries.get_mut(key) {
-        record.patched.clear();
-    }
-    save_index(root, index);
-    info!(
+    note_clean(cached);
+    debug!(
         copy = %cached.display(),
         ranges = ranges.len(),
-        "The prepared file was repaired from the game file instead of copied again"
+        rewritten = !clean,
+        settle,
+        "The prepared file holds the game file's bytes again"
     );
+    if settle && flushed(cached) {
+        if let Some(record) = index.entries.get_mut(key) {
+            record.patched.clear();
+        }
+        save_index(root, index, false);
+    }
+    !clean
 }
 
-pub(super) fn mark_patched(root: &Path, index: &mut StagingIndex, key: &str, slots: &[SlotPatch]) {
+pub(super) fn mark_patched(index: &mut StagingIndex, key: &str, slots: &[SlotPatch]) {
     let Some(record) = index.entries.get_mut(key) else {
         return;
     };
@@ -238,16 +250,4 @@ pub(super) fn mark_patched(root: &Path, index: &mut StagingIndex, key: &str, slo
             record.patched.push(range);
         }
     }
-    save_index(root, index);
-}
-
-pub(super) fn clear_patched(root: &Path, index: &mut StagingIndex, key: &str) {
-    let Some(record) = index.entries.get_mut(key) else {
-        return;
-    };
-    if record.patched.is_empty() {
-        return;
-    }
-    record.patched.clear();
-    save_index(root, index);
 }
