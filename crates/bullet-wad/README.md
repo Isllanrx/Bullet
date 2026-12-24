@@ -44,6 +44,7 @@ patch.
 | `properties/prop/refs.rs` | Lists and remaps every hash and link reference inside an object |
 | `properties/prop/tree.rs` | Typed field tree of an object: parse a body into fields and write it back, with lookups and in-place edits by field name |
 | `properties/prop/tree/shapes.rs` | Field shapes read from the game, used to retype a stale mod's strings as file references |
+| `textures/dds/to_tex.rs` | Converts a `.dds` texture (BC1, BC3 or 32-bit BGRA) to the game's TEX container without recompressing it. The mip chain is kept only when it is complete and both sides are powers of two, the only shape the game ships with mipmaps; otherwise the full-size image goes alone. Any other format is `UnsupportedTexture` |
 | `hashing/hash.rs` | Path hashing (xxHash64) and content checksums (XXH3) |
 | `archive/fantome.rs` | Reading `.fantome` packages |
 | `archive/modpkg/mod.rs` | Reading `.modpkg` packages (league-mod format v1): the table index is streamed, only the `base` layer is mounted, each chunk is bounds-checked and its XXH3 verified, and a zstd chunk whose frame is invalid or does not match its declared size is an error, a duplicate path is counted and logged, and the stored bytes pass through as WAD chunks |
