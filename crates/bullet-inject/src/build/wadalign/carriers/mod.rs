@@ -243,6 +243,7 @@ fn settle_held(hosts: &HostIndex, entries: &[ModEntry], held: Vec<usize>, pass: 
         if let Some(placed) = plan::place_own_slot(hosts, entry, index, &mut state.used, true) {
             state.placements.extend(placed);
             state.placed_entries.insert(entry.hash);
+            pass.lowered += 1;
         } else if hosts
             .values()
             .flatten()

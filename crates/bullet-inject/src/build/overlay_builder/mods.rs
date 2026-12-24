@@ -20,8 +20,8 @@ pub(super) fn retype_stale_bins(
         if bins.is_empty() {
             continue;
         }
-        let by_content = || game.get(&find_by_overlap(game, &mod_mount.entries)?);
-        let Some(game_wad) = game.get(mount).or_else(by_content) else {
+        let by_content = || game.get_key_value(&find_by_overlap(game, &mod_mount.entries)?);
+        let Some((name, game_wad)) = game.get_key_value(mount).or_else(by_content) else {
             continue;
         };
         let mut wanted = HashSet::new();
@@ -30,14 +30,13 @@ pub(super) fn retype_stale_bins(
                 debug!(mod_name = %index.name, mount = %mount, error = %e, "A mod bin does not read; its fields are not looked for in the game");
             }
         }
-        let shapes =
-            game_field_shapes(game_wad, mount, bins.iter().map(|(hash, _)| *hash), &wanted)
-                .map_err(|e| {
-                    InjectError::Overlay(format!(
-                        "could not read the game's property types from '{}': {e}",
-                        game_wad.path.display()
-                    ))
-                })?;
+        let shapes = game_field_shapes(game_wad, name, bins.iter().map(|(hash, _)| *hash), &wanted)
+            .map_err(|e| {
+                InjectError::Overlay(format!(
+                    "could not read the game's property types from '{}': {e}",
+                    game_wad.path.display()
+                ))
+            })?;
         let parts: Vec<String> = mod_mount
             .entries
             .values()
@@ -110,7 +109,11 @@ pub(super) fn game_field_shapes(
         if missing == 0 || without_gain == SKINS_WITHOUT_GAIN {
             break;
         }
-        learn_shapes(&wad, vec![skin], &mut seen, &mut shapes)?;
+        if let Err(e) = learn_shapes(&wad, vec![skin], &mut seen, &mut shapes)
+            && stats::failed(stats::Failure::GameRead)
+        {
+            debug!(wad = %game_wad.path.display(), path_hash = format!("{skin:016x}"), error = %e, "A skin the mod does not replace is unreadable; its property types are not learned");
+        }
         let left = unknown(&shapes);
         without_gain = if left < missing { 0 } else { without_gain + 1 };
         missing = left;

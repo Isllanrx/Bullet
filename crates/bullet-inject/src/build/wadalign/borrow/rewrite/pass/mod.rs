@@ -31,6 +31,7 @@ pub struct BorrowPass {
     pub dropped: Vec<u64>,
     pub unreferenced: HashSet<u64>,
     pub refused: HashMap<u64, Refusal>,
+    pub lowered: usize,
     pub rewritten: usize,
     pub skin0_slots: usize,
 }
@@ -352,6 +353,7 @@ pub fn run_in(
         dropped,
         unreferenced: demand.unreferenced,
         refused: hosted.refused,
+        lowered: hosted.lowered,
         rewritten,
         skin0_slots,
     })

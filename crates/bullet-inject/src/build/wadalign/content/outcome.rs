@@ -15,6 +15,7 @@ pub struct PatchStats {
     pub rewritten: usize,
     pub dropped: usize,
     pub unplaced: Vec<String>,
+    pub short_of_donors: bool,
     pub unreferenced: Vec<String>,
     pub outcomes: Vec<String>,
     pub bank_risks: BankAudit,

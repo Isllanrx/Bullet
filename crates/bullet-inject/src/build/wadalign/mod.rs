@@ -81,15 +81,6 @@ pub fn build_patch(
     entries: &[WadAlignInput],
     taken: &SlotKeys,
     cancel: &AtomicBool,
-) -> Result<WadAlignPatch, InjectError> {
-    build_patch_with_stats(game_dir, entries, taken, cancel).map(|(patch, _)| patch)
-}
-
-pub fn build_patch_with_stats(
-    game_dir: &Path,
-    entries: &[WadAlignInput],
-    taken: &SlotKeys,
-    cancel: &AtomicBool,
 ) -> Result<(WadAlignPatch, PatchStats), InjectError> {
     let started = std::time::Instant::now();
     let (hosts, mod_entries, pass) = plan_and_borrow(game_dir, entries, taken, cancel)?;
@@ -141,6 +132,8 @@ fn patch_of(
         .map(|e| format!("{} ({} B)", entry_name(e), e.uncompressed_size))
         .collect();
     unreferenced.sort_unstable();
+    let unplaced = report_unplaced(mod_entries, &pass.plan.overflow, &placed_entries);
+    let left_out = pass.refused.len() + pass.dropped.len() + unplaced.len();
     let mut stats = PatchStats {
         entries: mod_entries.len(),
         placed: own + borrowed,
@@ -150,7 +143,8 @@ fn patch_of(
         skin0_slots,
         rewritten: pass.rewritten,
         dropped: pass.dropped.len(),
-        unplaced: report_unplaced(mod_entries, &pass.plan.overflow, &placed_entries),
+        unplaced,
+        short_of_donors: left_out + pass.lowered > 0,
         unreferenced,
         outcomes: entry_outcomes(mod_entries, &placed_entries),
         ..PatchStats::default()

@@ -149,7 +149,7 @@ fn a_warm_leaves_the_game_folder_untouched_and_the_arm_plan_then_hits_its_fits()
     wadalign::stats::begin();
     let entries = super::collect_overlay_entries(&game, &mods, &["zed_skin".to_owned()], &cancel)
         .expect("entries");
-    let patch =
+    let (patch, _) =
         wadalign::build_patch(&game, &entries, &wadalign::SlotKeys::new(), &cancel).expect("patch");
     let arm = wadalign::stats::finish();
     assert!(patch.slot_count() >= 1);

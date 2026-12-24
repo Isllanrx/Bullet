@@ -13,6 +13,7 @@ use super::compose;
 pub(super) struct Fresh {
     pub(super) key: Option<kept::PlanKey>,
     pub(super) patch: Arc<WadAlignPatch>,
+    pub(super) short_of_donors: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -160,11 +161,15 @@ pub(super) fn plan_now(
 ) -> Result<(Fresh, usize), InjectError> {
     let unread = unread_so_far();
     let entries = super::collect_overlay_entries(game_dir, mods_dir, mods, cancel)?;
-    let patch = wadalign::build_patch(game_dir, &entries, taken, cancel)?;
+    let (patch, stats) = wadalign::build_patch(game_dir, &entries, taken, cancel)?;
     let whole = unread_so_far() == unread;
     let key = key.filter(|planned_for| {
         whole && current_key(game_dir, mods_dir, mods, cancel) == Some(*planned_for)
     });
-    let patch = Arc::new(patch);
-    Ok((Fresh { key, patch }, entries.len()))
+    let fresh = Fresh {
+        key,
+        patch: Arc::new(patch),
+        short_of_donors: !taken.is_empty() && stats.short_of_donors,
+    };
+    Ok((fresh, entries.len()))
 }

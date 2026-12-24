@@ -79,6 +79,10 @@ fn retyped_from(test: &str, mod_wad: &str) {
                     )],
                 ),
             ),
+            (
+                wad_path_hash("data/characters/varus/skins/skin5.bin"),
+                b"PROP of another skin, damaged",
+            ),
         ],
     );
     let mods = root.0.join("mods");
