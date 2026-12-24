@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
     paths-ignore:
       - "**/*.md"
       - "docs/**"
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -28,6 +28,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.plan.outputs.version }}
+      label: ${{ steps.plan.outputs.label }}
+      previous: ${{ steps.plan.outputs.previous }}
+      stable: ${{ steps.plan.outputs.stable }}
       tag: ${{ steps.plan.outputs.tag }}
       release: ${{ steps.plan.outputs.release }}
     steps:
@@ -52,9 +55,16 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          RUN: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT" != workflow_dispatch ]] && git tag --points-at "$SHA" | grep -Eq '^v[0-9]+\.[0-9]+'; then
+          case "$REF" in
+            refs/heads/main) stable=true ;;
+            refs/heads/dev) stable=false ;;
+            *) echo "::error::releases come from main and pre-releases from dev, not from $REF"; exit 1 ;;
+          esac
+          if [[ "$EVENT" != workflow_dispatch ]] && git tag --points-at "$SHA" | grep -Eq '^v[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
             echo "$SHA is already released"
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -72,14 +82,22 @@ jobs:
             | jq -r '.packages[] | select(.name == "bullet-app") | .version' | cut -d. -f1,2)
           [[ "$floor" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::bad workspace version $floor"; exit 1; }
           version=$(printf '%s\n%s\n' "$next" "$floor" | sort -V | tail -n 1)
-          tag="v$version"
+          label=$version
+          if [[ "$stable" == false ]]; then
+            label="$version-dev.$RUN"
+            [[ "$latest" == v0.0 ]] || version=$(cut -d. -f1,2 <<<"${latest#v}")
+          fi
+          tag="v$label"
           if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1 || git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
             echo "::error::$tag already exists; raise the workspace version or remove the stale tag"
             exit 1
           fi
-          echo "Releasing $tag (previous $latest, breaking=$breaking, floor $floor)"
+          echo "Releasing $tag (stamped $version, previous $latest, breaking=$breaking, floor $floor)"
           {
             echo "version=$version"
+            echo "label=$label"
+            echo "previous=$latest"
+            echo "stable=$stable"
             echo "tag=$tag"
             echo "release=true"
           } >> "$GITHUB_OUTPUT"
@@ -97,6 +115,8 @@ jobs:
       actions: read
     env:
       VERSION: ${{ needs.plan.outputs.version }}
+      LABEL: ${{ needs.plan.outputs.label }}
+      BULLET_BUILD: ${{ needs.plan.outputs.label }}
       BULLET_GITHUB_CLIENT_ID: ${{ vars.BULLET_GITHUB_CLIENT_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -221,16 +241,21 @@ jobs:
       - name: Checksums
         shell: pwsh
         run: |
-          $name = "Bullet-Setup-$env:VERSION-x64.exe"
+          $name = "Bullet-Setup-$env:LABEL-x64.exe"
+          if ($env:LABEL -ne $env:VERSION) {
+            Move-Item "dist/installer/Bullet-Setup-$env:VERSION-x64.exe" "dist/installer/$name"
+          }
           $hash = (Get-FileHash "dist/installer/$name" -Algorithm SHA256).Hash.ToLower()
           "$hash *$name" | Set-Content -NoNewline -Encoding ascii dist/installer/SHA256SUMS
           Get-Content dist/installer/SHA256SUMS
 
       - name: Build the signing tool without the key
+        if: needs.plan.outputs.stable == 'true'
         shell: pwsh
         run: cargo build --package xtask
 
       - name: Sign the checksums for in-app updates
+        if: needs.plan.outputs.stable == 'true'
         shell: pwsh
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -245,21 +270,21 @@ jobs:
       - id: provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/installer/Bullet-Setup-${{ env.VERSION }}-x64.exe
+          subject-path: dist/installer/Bullet-Setup-${{ env.LABEL }}-x64.exe
 
       - name: Attach the provenance bundle
         shell: pwsh
         env:
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
-        run: Copy-Item $env:BUNDLE "dist/installer/Bullet-Setup-$env:VERSION-x64.exe.sigstore.json"
+        run: Copy-Item $env:BUNDLE "dist/installer/Bullet-Setup-$env:LABEL-x64.exe.sigstore.json"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bullet-${{ env.VERSION }}
+          name: bullet-${{ env.LABEL }}
           if-no-files-found: error
           path: |
-            dist/installer/Bullet-Setup-${{ env.VERSION }}-x64.exe
-            dist/installer/Bullet-Setup-${{ env.VERSION }}-x64.exe.sigstore.json
+            dist/installer/Bullet-Setup-${{ env.LABEL }}-x64.exe
+            dist/installer/Bullet-Setup-${{ env.LABEL }}-x64.exe.sigstore.json
             dist/installer/SHA256SUMS
             dist/installer/SHA256SUMS.sig
 
@@ -291,6 +316,7 @@ jobs:
           done
 
       - name: Verify the checksum signature
+        if: needs.plan.outputs.stable == 'true'
         working-directory: out
         env:
           GH_TOKEN: ${{ github.token }}
@@ -313,11 +339,19 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.plan.outputs.tag }}
           SHA: ${{ github.sha }}
+          STABLE: ${{ needs.plan.outputs.stable }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
         run: |
+          set -euo pipefail
+          kind=(--latest)
+          [[ "$STABLE" == true ]] || kind=(--prerelease --latest=false)
+          since=()
+          [[ "$PREVIOUS" == v0.0 ]] || since=(--notes-start-tag "$PREVIOUS")
           gh release create "$TAG" out/*.exe out/*.sigstore.json out/SHA256SUMS* \
-            --target "$SHA" --latest --generate-notes --title "Bullet $TAG"
+            --target "$SHA" "${kind[@]}" "${since[@]}" --generate-notes --title "Bullet $TAG"
 
       - name: Notify Discord
+        if: needs.plan.outputs.stable == 'true'
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
           GH_TOKEN: ${{ github.token }}

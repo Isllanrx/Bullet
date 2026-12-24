@@ -35,6 +35,8 @@ fn planner_revision(hasher: &mut Xxh3) {
     hasher.update(&FORMAT_REVISION.to_le_bytes());
     hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
     hasher.update(&[0]);
+    hasher.update(option_env!("BULLET_BUILD").unwrap_or_default().as_bytes());
+    hasher.update(&[0]);
     hasher.update(&OVERLAY_BUILDER_REVISION.to_le_bytes());
 }
 
