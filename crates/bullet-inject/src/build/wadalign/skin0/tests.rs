@@ -185,3 +185,83 @@ fn no_skin0_entry_means_no_placement() {
             .is_none()
     );
 }
+
+fn letters(len: usize, seed: u32) -> Vec<u8> {
+    let mut state = seed;
+    (0..len)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            b'a' + (state >> 24) as u8 % 26
+        })
+        .collect()
+}
+
+fn skin0_naming(files: &[u64]) -> Vec<u8> {
+    let mut entries: Vec<PropEntry> = files
+        .iter()
+        .zip(0u32..)
+        .map(|(file, i)| {
+            let mut body = Vec::new();
+            body.extend_from_slice(&1u16.to_le_bytes());
+            body.extend_from_slice(&0xAAAA_AAAAu32.to_le_bytes());
+            body.push(18);
+            body.extend_from_slice(&file.to_le_bytes());
+            PropEntry {
+                class_hash: 0x3000 + i,
+                key_hash: 0x100 + i,
+                body,
+            }
+        })
+        .collect();
+    for i in 0..2u32 {
+        let text = letters(40_000, 7 + i);
+        let mut body = Vec::new();
+        body.extend_from_slice(&1u16.to_le_bytes());
+        body.extend_from_slice(&0xDDDD_DDDDu32.to_le_bytes());
+        body.push(16);
+        body.extend_from_slice(&(text.len() as u16).to_le_bytes());
+        body.extend_from_slice(&text);
+        entries.push(PropEntry {
+            class_hash: 0x4000 + i,
+            key_hash: 0x200 + i,
+            body,
+        });
+    }
+    serialize_prop_file(&PropFile {
+        version: 3,
+        links: Vec::new(),
+        entries,
+    })
+    .expect("serialize")
+}
+
+#[test]
+fn skin0_keeps_a_donor_slot_when_its_assets_would_take_them_all() {
+    let wad = PathBuf::from(CHAMP_WAD);
+    let mut entries: Vec<ModEntry> = (0..3u32)
+        .map(|i| {
+            let path = format!("ASSETS/Characters/Ahri/Skins/Skin0/part{i}.tex");
+            let bytes = letters(100_000, 11 + i);
+            ModEntry {
+                hash: wad_path_hash(&path),
+                path,
+                game_wad: Some(wad.clone()),
+                data: zstd::bulk::compress(&bytes, 3).expect("zstd"),
+                compression: CompressionType::Zstd,
+                uncompressed_size: bytes.len(),
+                checksum: 0,
+            }
+        })
+        .collect();
+    let files: Vec<u64> = entries.iter().map(|asset| asset.hash).collect();
+    entries.push(entry(&skin0_naming(&files)));
+    let hosts = hosts_with(3, spec(16_384, 65_536));
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let first = crate::build::wadalign::plan::compute(&hosts, &entries, &cancel).expect("plan");
+    assert_eq!(first.overflow.len(), 4, "nothing fits a slot of its own");
+
+    let pass = crate::build::wadalign::borrow::run(&hosts, &mut entries, first)
+        .expect("skin0 is hosted even though its assets could fill every donor");
+    assert_eq!(pass.skin0_slots, 1, "one donor slot was kept for skin0");
+    assert_eq!(pass.redirects.len(), 2, "the assets share what is left");
+}

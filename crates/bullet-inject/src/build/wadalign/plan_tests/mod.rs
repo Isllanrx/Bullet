@@ -192,3 +192,46 @@ fn sub_character_bin_goes_in_map_copy_too() {
         compute(&hosts, &[entry], &std::sync::atomic::AtomicBool::new(false)).expect("compute");
     assert_eq!(outcome.placements.len(), 2);
 }
+
+#[test]
+fn a_payload_one_slot_refused_is_not_compressed_again_for_an_identical_slot() {
+    let hash = 0x5151;
+    let copies = 6usize;
+    let mut hosts = HostIndex::new();
+    for i in 0..copies {
+        let wad = format!("Champ{i}.wad.client");
+        let mut shared = slot(hash, 64, 0x77, CompressionType::Zstd);
+        shared.wad_path = PathBuf::from(&wad);
+        shared.spec.usz = 4096;
+        shared.shared = true;
+        hosts.insert(wad, vec![shared]);
+    }
+    let mut state = 9u32;
+    let noise: Vec<u8> = (0..4000)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        })
+        .collect();
+    let entries: Vec<ModEntry> = (0..copies)
+        .map(|i| ModEntry {
+            path: String::new(),
+            hash,
+            game_wad: Some(PathBuf::from(format!("Champ{i}.wad.client"))),
+            data: zstd::bulk::compress(&noise, 3).expect("zstd"),
+            compression: CompressionType::Zstd,
+            uncompressed_size: noise.len(),
+            checksum: 1,
+        })
+        .collect();
+
+    let before = bullet_wad::align::peek_align_stats().calls;
+    let outcome =
+        compute(&hosts, &entries, &std::sync::atomic::AtomicBool::new(false)).expect("compute");
+    let calls = bullet_wad::align::peek_align_stats().calls - before;
+    assert_eq!(outcome.overflow.len(), copies, "the payload fits no copy");
+    assert_eq!(
+        calls, copies as u64,
+        "one attempt per copy of the entry, not one per copy and slot"
+    );
+}
