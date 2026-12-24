@@ -22,9 +22,9 @@ pub(crate) use support::{ARM_DEBOUNCE, GAME_PROCESS_POLL, INITIAL_ARM_DEBOUNCE};
 
 use arm::{arm_key, arming};
 use arm_key::{
-    ArmDecision, ArmKey, ArmRequest, WantedSkin, arm_decision, arms_in_lobby, build_key,
-    is_classic, lobby_mods_fingerprint, lobby_overlay_serves, party_skins, should_disarm,
-    wanted_skin_when,
+    ArmDecision, ArmKey, ArmRequest, LobbyArm, WantedSkin, arm_decision, arms_in_lobby, build_key,
+    is_classic, lobby_arm_in_champ_select, lobby_mods_fingerprint, lobby_overlay_serves,
+    party_skins, should_disarm, wanted_skin_when,
 };
 use arming::{ArmedPatcher, Arming, next_armed};
 pub use paths::{ResolvedPaths, ToolsSource, required_tool_files, tools_ready};

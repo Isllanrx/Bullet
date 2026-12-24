@@ -129,7 +129,13 @@ impl InjectionTrigger {
                 None => None,
             }
         };
-        let (armed, lcu_skin) = tokio::join!(self.build_and_arm(key, &exclude), registration);
+        let staging = async {
+            if (entry_id.is_some() || custom_skin_here) && !is_classic(champ_id) {
+                self.stage_champions_ahead(key).await;
+            }
+        };
+        let (armed, lcu_skin, ()) =
+            tokio::join!(self.build_and_arm(key, &exclude), registration, staging);
         bullet_app::host::log_resource_sample("arm_end");
         let Some((overlay, build, provider)) = armed else {
             debug!(
@@ -260,6 +266,21 @@ impl InjectionTrigger {
                 );
                 from_state
             }
+        }
+    }
+
+    pub(crate) async fn register_pick(
+        &self,
+        key: ArmKey,
+        mods: &bullet_core::mods::ModSelection,
+    ) -> Option<u32> {
+        match key.entry_id {
+            Some(entry_id) => self.register_in_champ_select(key.champ_id, entry_id).await,
+            None if mods.skin.contains_key(&key.champ_id) => {
+                self.register_in_champ_select(key.champ_id, key.champ_id * 1000)
+                    .await
+            }
+            None => None,
         }
     }
 

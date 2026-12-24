@@ -1,13 +1,14 @@
 use super::github::{
     GithubError, Poll, Star, classify_star, parse_device_code, parse_poll, trusted_verification_uri,
 };
-use super::grant::{self, CLOCK_SKEW_SECS, Grant};
+use super::grant::{self, CLOCK_SKEW_SECS, Grant, SEEN_STEP_SECS, VALID_FOR_SECS};
 
 fn grant_at(verified_at: u64) -> Grant {
     Grant {
         login: "octocat".into(),
         user_id: 1,
         token: "gho_example".into(),
+        seen_at: 0,
         verified_at,
     }
 }
@@ -164,4 +165,39 @@ fn a_hand_written_or_altered_file_is_ignored() {
     std::fs::write(&path, sealed).expect("write");
     assert!(grant::load(&dir).is_none());
     std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn a_verification_is_trusted_for_five_days_and_not_one_second_more() {
+    let verified = 2_000_000_000;
+    let grant = grant_at(verified);
+    assert!(grant.is_current(verified));
+    assert!(grant.is_current(verified + VALID_FOR_SECS - 1));
+    assert!(!grant.is_current(verified + VALID_FOR_SECS));
+    assert!(!grant_at(verified + CLOCK_SKEW_SECS + 1).is_current(verified));
+}
+
+#[test]
+fn a_clock_set_back_does_not_stretch_the_five_days() {
+    let verified = 2_000_000_000;
+    let day = 24 * 60 * 60;
+    let seen = grant_at(verified)
+        .seen(verified + 4 * day)
+        .expect("a day later is noted");
+    assert!(seen.is_current(verified + 4 * day));
+    assert!(!seen.is_current(verified + day));
+    assert!(seen.clock_went_back(verified + day));
+    assert!(
+        seen.clone()
+            .seen(verified + 4 * day + SEEN_STEP_SECS - 1)
+            .is_none()
+    );
+    assert!(!seen.is_current(verified + 5 * day));
+}
+
+#[test]
+fn a_verification_saved_by_an_older_version_is_still_read() {
+    let old = r#"{"login":"someone","user_id":7,"token":"gho_example","verified_at":2000000000}"#;
+    let grant: Grant = serde_json::from_str(old).expect("older format");
+    assert!(grant.seen_at == 0 && grant.is_current(2_000_000_000 + 60));
 }

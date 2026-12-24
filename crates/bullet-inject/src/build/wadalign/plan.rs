@@ -277,6 +277,7 @@ fn place_own_slot_in(
     });
     let payload = entry.payload()?;
     let is_bin = is_prop(&payload);
+    let mut refused = Vec::new();
     for slot in candidates {
         let key = (slot.wad_path.clone(), slot.data_offset);
         if slot.shared {
@@ -287,6 +288,9 @@ fn place_own_slot_in(
                 return Some(Vec::new());
             }
         } else if used.contains(&key) {
+            continue;
+        }
+        if refused.contains(&slot.spec) {
             continue;
         }
         if let Some(chunk) =
@@ -322,6 +326,7 @@ fn place_own_slot_in(
             }
             return Some(placed);
         }
+        refused.push(slot.spec);
     }
     None
 }

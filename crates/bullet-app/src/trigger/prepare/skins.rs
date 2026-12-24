@@ -1,4 +1,4 @@
-use super::mods::{find_skin_archive, generation_options, prepare_mod_directory};
+use super::mods::{generation_options, prepare_mod_directory};
 use super::*;
 
 impl InjectionTrigger {
@@ -218,32 +218,23 @@ impl InjectionTrigger {
         entry_id: u32,
         report_failure: bool,
     ) -> Option<Vec<String>> {
-        let library_root = self.paths.library_dir.clone();
-        let scan = tokio::task::spawn_blocking(move || {
-            bullet_core::library::scan_champion(&library_root, champ_id)
-        })
-        .await;
-
-        let archive_path = match &scan {
-            Ok(library) => library.package_for(entry_id).map(Path::to_path_buf),
-            Err(e) => {
-                warn!(error = %e, "Library scan task failed; falling back to path probing");
-                None
-            }
-        }
-        .or_else(|| {
-            find_skin_archive(
-                std::slice::from_ref(&self.paths.library_dir),
-                champ_id,
-                entry_id,
-            )
-        });
-
-        let Some(archive_path) = archive_path else {
+        let Some(archive_path) = self.library_package(champ_id, entry_id).await else {
             return self
                 .prepare_dynamic_skin(champ_id, entry_id, report_failure)
                 .await;
         };
+        if !library_wins(std::env::var_os(bullet_core::env::SKIN_SYNC)) {
+            let generated = self.prepare_dynamic_skin(champ_id, entry_id, false).await;
+            if generated.is_some() {
+                debug!(
+                    champ_id,
+                    entry_id,
+                    package = %archive_path.display(),
+                    "Library package skipped; the skin was generated from the installed game"
+                );
+                return generated;
+            }
+        }
 
         let mod_name = format!("{champ_id}_{entry_id}");
         let target_dir = self.paths.mods_dir.join(&mod_name);

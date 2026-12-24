@@ -88,7 +88,7 @@ fn print_help() {
         "  game-index       - Build read-only game WAD & dynamic donor inventory outside the League folder ([--root <game>] [--out <dir>])"
     );
     eprintln!(
-        "  wadalign-probe   - Generate skins and run in-memory WadAlign placement against the installed game ([--root <game>] [--repeat <n>] [--cache <dir>] [--warm] [Alias:Skin ...])"
+        "  wadalign-probe   - Generate skins and run in-memory WadAlign placement against the installed game ([--root <game>] [--repeat <n>] [--cache <dir>] [--warm] [Alias:Skin ...]; with --mods-dir <dir> the names are extracted mod folders planned together)"
     );
     eprintln!(
         "  wadalign-audit   - Audit all champions and skins through WadAlign + bit-for-bit integrity checks ([--root <game>] [--loading-name] [--out <json>] [Alias ...])"

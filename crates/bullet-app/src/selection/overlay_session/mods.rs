@@ -188,7 +188,9 @@ impl OverlaySession {
             OverlayCommand::JoinLobbyParty => {
                 bullet_core::state::set_party_share(&self.state_tx, true);
                 drop(tokio::task::spawn_blocking(|| {
-                    let _ = bullet_platform::party_dialog::dismiss_lobby_invite(); // ignore-ok: dialog may not be open
+                    if let Err(e) = bullet_platform::party_dialog::accept_lobby_invite() {
+                        debug!(error = %e, "Party: the interface is gone; the lobby invite was not accepted");
+                    }
                 }));
                 info!("Party: joined lobby sharing from in-client button");
             }

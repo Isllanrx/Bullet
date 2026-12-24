@@ -73,6 +73,7 @@ fn record(state_dir: &Path, session: &Session, now: u64) {
         user_id: session.user_id,
         token: session.token.clone(),
         verified_at: now,
+        seen_at: now,
     };
     if let Err(e) = grant::save(state_dir, &grant) {
         warn!(error = %e, "StarGate could not save the verification; the next start checks GitHub again");
@@ -84,6 +85,21 @@ async fn revalidate(github: &Github, state_dir: &Path, saved: Grant, now: u64) -
         warn!("StarGate verification is dated in the future; it is discarded");
         grant::forget(state_dir);
         return Start::Ask(None, GateView::default());
+    }
+    if saved.is_current(now) {
+        info!(
+            age_hours = now.saturating_sub(saved.verified_at) / 3600,
+            "StarGate verification is still valid; GitHub is not asked"
+        );
+        if let Some(seen) = saved.seen(now)
+            && let Err(e) = grant::save(state_dir, &seen)
+        {
+            warn!(error = %e, "StarGate could not note this start in its saved verification");
+        }
+        return Start::Granted;
+    }
+    if saved.clock_went_back(now) {
+        warn!("The system clock went back since the last start; StarGate checks the star online");
     }
     let session = Session::from_grant(saved);
     match github.star(&session.token).await {
@@ -146,9 +162,14 @@ async fn star_lost(state_dir: &Path) -> Option<String> {
             return None;
         }
     };
+    let now = now_secs();
+    if saved.is_current(now) {
+        return None;
+    }
     match github.star(&saved.token).await {
         Ok(Star::Given) => {
             info!("StarGate confirmed the star again");
+            record(state_dir, &Session::from_grant(saved), now);
             None
         }
         Ok(Star::Missing) => {

@@ -155,7 +155,15 @@ fn place(
     patch: &wadalign::WadAlignPatch,
     handoff: &StdMutex<Handoff>,
 ) -> Placement {
+    let queued = Instant::now();
     let _serial = lock(&PLACEMENT);
+    let waited_ms = queued.elapsed().as_millis();
+    if waited_ms >= 50 {
+        info!(
+            step = "prepare_sources",
+            waited_ms, "An earlier placement was still finishing; this one waited for it"
+        );
+    }
     if abandoned(handoff) {
         return Placement::Abandoned;
     }

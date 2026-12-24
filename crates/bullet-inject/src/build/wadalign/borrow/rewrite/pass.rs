@@ -152,6 +152,10 @@ pub fn run_in(
         return Err(cancelled);
     }
 
+    let held = match skin0_index.filter(|i| state.overflow.contains(i)) {
+        Some(i) if has_own_slot(hosts, entries[i].hash) => skin0::reserve(&mut pool, &entries[i]),
+        _ => Vec::new(),
+    };
     let (mut hosted, pre_covered) = host_staged(
         &mut pool,
         entries,
@@ -160,6 +164,9 @@ pub fn run_in(
         &paths,
         cancel,
     );
+    for slot in held {
+        pool.release(slot);
+    }
     stats::record(|s| {
         s.borrowed = hosted.placements.len() as u64;
         s.skipped = hosted.skipped.len() as u64;

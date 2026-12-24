@@ -50,6 +50,25 @@ pub(super) struct SessionFlags {
     pub(super) last_wanted: Option<WantedSkin>,
 }
 
+impl InjectionTrigger {
+    pub(super) async fn adopt_lobby_arm(
+        &self,
+        patcher: &mut ArmedPatcher,
+        key: ArmKey,
+        mods: &bullet_core::mods::ModSelection,
+    ) {
+        patcher.key = key;
+        patcher.lcu_skin = self.register_pick(key, mods).await;
+        info!(
+            arm_id = patcher.arm_id,
+            champ_id = key.champ_id,
+            entry_id = ?key.entry_id,
+            registered = ?patcher.lcu_skin,
+            "The patcher armed in the lobby serves this champion select; keeping it"
+        );
+    }
+}
+
 impl SessionFlags {
     pub(super) fn reset(&mut self) {
         self.injected = false;

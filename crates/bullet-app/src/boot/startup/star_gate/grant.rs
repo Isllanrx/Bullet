@@ -6,6 +6,8 @@ use tracing::{debug, info, warn};
 pub(super) const FILE_NAME: &str = bullet_platform::paths::STAR_GATE_FILE;
 pub(super) const PURPOSE: &str = "bullet-star-gate-v1";
 pub(super) const CLOCK_SKEW_SECS: u64 = 300;
+pub(super) const VALID_FOR_SECS: u64 = 5 * 24 * 60 * 60;
+pub(super) const SEEN_STEP_SECS: u64 = 60 * 60;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Grant {
@@ -13,11 +15,31 @@ pub(super) struct Grant {
     pub user_id: u64,
     pub token: String,
     pub verified_at: u64,
+    #[serde(default)]
+    pub seen_at: u64,
 }
 
 impl Grant {
     pub(super) fn is_from_the_future(&self, now: u64) -> bool {
         self.verified_at > now.saturating_add(CLOCK_SKEW_SECS)
+    }
+
+    pub(super) fn clock_went_back(&self, now: u64) -> bool {
+        self.seen_at > now.saturating_add(CLOCK_SKEW_SECS)
+    }
+
+    pub(super) fn is_current(&self, now: u64) -> bool {
+        !self.is_from_the_future(now)
+            && !self.clock_went_back(now)
+            && now.saturating_sub(self.verified_at) < VALID_FOR_SECS
+    }
+
+    pub(super) fn seen(mut self, now: u64) -> Option<Self> {
+        if now < self.seen_at.saturating_add(SEEN_STEP_SECS) {
+            return None;
+        }
+        self.seen_at = now;
+        Some(self)
     }
 }
 
@@ -58,7 +80,7 @@ pub(super) fn save(state_dir: &Path, grant: &Grant) -> anyhow::Result<()> {
     let plain = serde_json::to_vec(grant)?;
     let sealed = bullet_platform::vault::seal(&plain, PURPOSE)?;
     bullet_platform::fs::atomic_write(&path(state_dir), &sealed, true)?;
-    info!("StarGate verification saved");
+    debug!("StarGate verification saved");
     Ok(())
 }
 

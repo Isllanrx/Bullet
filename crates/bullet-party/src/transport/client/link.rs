@@ -62,9 +62,15 @@ pub(super) struct Link {
     pub(super) connected_at: Option<Instant>,
     pub(super) failure: Option<&'static str>,
     pub(super) status: Option<u16>,
+    announced: u64,
 }
 
 impl Link {
+    pub(super) fn next_seq(&mut self) -> u64 {
+        self.announced = self.announced.saturating_add(1);
+        self.announced
+    }
+
     pub(super) fn begin_attempt(&mut self) -> u32 {
         self.connected_at = None;
         self.failure = None;
