@@ -326,13 +326,18 @@ impl InjectionTrigger {
         if !slot.try_claim(fp) {
             return;
         }
+        let game_dir = self.effective_game_dir(None);
+        if self.pipeline_config(game_dir.clone()).provider_kind
+            == bullet_inject::provider::ProviderKind::OnDisk
+        {
+            return;
+        }
         let selection = selection.clone();
         let slot = slot.clone();
         let dirs = self.ltf_tools_dirs();
         let roots = self.paths.mod_roots.clone();
         let mods_dir = self.paths.mods_dir.clone();
         let prewarm_dir = mods_dir.clone();
-        let game_dir = self.effective_game_dir(None);
         helpers.spawn_oneshot("map-prewarm", move |_| async move {
             let staged = tokio::task::spawn_blocking(move || {
                 let catalog = bullet_core::mods::scan_catalog(&roots, None, &|_| true);

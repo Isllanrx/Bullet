@@ -1,15 +1,19 @@
 use super::*;
 use bullet_inject::provider::on_disk::warm::{WarmOutcome, WarmReport, warm_plan};
+use bullet_inject::wadalign::borrow::banks::donor_map;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod plan;
+
+#[cfg(test)]
+mod global_tests;
 #[cfg(test)]
 mod tests;
 
-use plan::{WARM_DEBOUNCE, WarmReason, WarmTracker, predicted_picks};
+use plan::{WARM_DEBOUNCE, WarmReason, WarmTracker, predicted_picks, same_build};
 
 #[derive(Debug)]
 pub(super) enum WarmEnd {
@@ -42,7 +46,7 @@ pub(super) struct Ahead<'a> {
     tracker: WarmTracker,
     running: Option<Running<'a>>,
     taken_over: Option<(ArmKey, Arc<AtomicBool>)>,
-    map: Option<u32>,
+    map: u32,
 }
 
 impl<'a> Ahead<'a> {
@@ -52,12 +56,28 @@ impl<'a> Ahead<'a> {
             tracker: WarmTracker::default(),
             running: None,
             taken_over: None,
-            map: None,
+            map: donor_map(None),
         }
     }
 
     pub(super) fn forget_warmed(&mut self) {
         self.tracker.forget_warmed();
+    }
+
+    fn follow_map(&mut self, map_id: Option<u32>) {
+        let map = donor_map(map_id);
+        if self.map == map {
+            return;
+        }
+        debug!(
+            from = self.map,
+            to = map,
+            "The next match loads another map; plans made ahead are made again under its rules"
+        );
+        self.map = map;
+        if self.tracker.plan_again() {
+            self.cancel_running();
+        }
     }
 
     fn launch(
@@ -104,13 +124,19 @@ impl<'a> Ahead<'a> {
             lobby: false,
             ..key
         });
-        if let Some((_, cancel)) = self.taken_over.take_if(|(key, _)| arm != Some(*key)) {
+        if let Some((_, cancel)) = self
+            .taken_over
+            .take_if(|(key, _)| !arm.is_some_and(|arm| same_build(&arm, key)))
+        {
             cancel.store(true, Ordering::SeqCst);
         }
         if !self.tracker.stop() {
             return;
         }
-        if let Some(running) = self.running.take_if(|running| arm == Some(running.key)) {
+        if let Some(running) = self
+            .running
+            .take_if(|running| arm.is_some_and(|arm| same_build(&arm, &running.key)))
+        {
             info!(
                 champ_id = running.key.champ_id,
                 entry_id = ?running.key.entry_id,
@@ -206,9 +232,8 @@ impl InjectionTrigger {
         state: &bullet_core::state::AppState,
         busy: bool,
     ) {
-        let map = bullet_inject::wadalign::active_map_id();
-        if ahead.map != map || !state.lcu_connected {
-            ahead.map = map;
+        ahead.follow_map(state.queue.as_ref().map(|queue| queue.map_id));
+        if !state.lcu_connected {
             ahead.forget_warmed();
         }
         let predicted = ahead.tracker.next_of(&predicted_picks(state));

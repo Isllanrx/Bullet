@@ -1,12 +1,12 @@
 use super::plan::{WARM_DEBOUNCE, WarmReason, WarmTracker, predicted_picks};
 use super::*;
 
-fn key(entry_id: u32) -> ArmKey {
+pub(super) fn key(entry_id: u32) -> ArmKey {
     let none = bullet_core::mods::ModSelection::default();
     build_key(81, Some(entry_id), &none, None, 0).expect("a skin pick has a key")
 }
 
-fn picked(
+pub(super) fn picked(
     phase: GamePhase,
     champion_id: Option<u32>,
     skin_id: u32,
@@ -24,7 +24,7 @@ fn picked(
     }
 }
 
-fn custom(champions: &[u32]) -> bullet_core::mods::ModSelection {
+pub(super) fn custom(champions: &[u32]) -> bullet_core::mods::ModSelection {
     bullet_core::mods::ModSelection {
         skin: champions
             .iter()
@@ -34,7 +34,7 @@ fn custom(champions: &[u32]) -> bullet_core::mods::ModSelection {
     }
 }
 
-fn mods_key(champ_id: u32, mods: &bullet_core::mods::ModSelection) -> ArmKey {
+pub(super) fn mods_key(champ_id: u32, mods: &bullet_core::mods::ModSelection) -> ArmKey {
     build_key(champ_id, None, mods, None, 0).expect("a custom skin has a key")
 }
 
