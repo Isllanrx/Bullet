@@ -108,7 +108,7 @@ logic that decides **what** to inject and **when**.
 - **The game build is read from the executable's PE headers only** (a few hundred bytes) and compared with the
   last run; an unknown game folder is not an error.
 - **`build.rs` fails the build** when the resources cannot be embedded: an executable without the icon, the
-  version details (shown with two numbers, `1.2`) and the `asInvoker` manifest must never ship.
+  version details (shown with two numbers, `1.2`) and the `requireAdministrator` manifest must never ship.
 
 ## Logging
 
