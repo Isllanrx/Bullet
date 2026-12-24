@@ -212,3 +212,6 @@ impl StandardChampion {
 }
 
 mod build;
+
+#[cfg(test)]
+mod installed_game_tests;

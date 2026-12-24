@@ -1,0 +1,184 @@
+use std::path::PathBuf;
+
+use bullet_wad::prop::parse_prop_file;
+use bullet_wad::prop::tree::{self, Value};
+
+use super::*;
+use crate::gear_toggle::h;
+use crate::vfx_markers::raw_text;
+
+const DEFAULT_GAME: &str = r"D:\Riot Games\League of Legends\Game";
+
+fn installed_game() -> Option<PathBuf> {
+    let game = std::env::var_os("BULLET_GAME_DIR")
+        .map_or_else(|| PathBuf::from(DEFAULT_GAME), PathBuf::from);
+    game.join("DATA/FINAL/Champions/Rumble.wad.client")
+        .is_file()
+        .then_some(game)
+}
+
+fn mentions_field(value: &Value, name: &str) -> bool {
+    match value {
+        Value::Struct { fields, .. } => fields
+            .iter()
+            .any(|f| f.name == h(name) || mentions_field(&f.value, name)),
+        Value::List { items, .. } => items.iter().any(|item| mentions_field(item, name)),
+        _ => false,
+    }
+}
+
+fn scripts(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Struct { fields, .. } => fields.iter().for_each(|f| {
+            if f.name == h("mScriptName") {
+                out.extend(raw_text(&f.value));
+            }
+            scripts(&f.value, out);
+        }),
+        Value::List { items, .. } => items.iter().for_each(|item| scripts(item, out)),
+        _ => {}
+    }
+}
+
+fn generated(game: &Path, alias: &str, skin: u32) -> Vec<(PathBuf, Vec<u8>)> {
+    let champion = StandardChampion::open(game, alias).expect("open the champion's archive");
+    let dir = std::env::temp_dir().join(format!(
+        "bullet_state_{alias}_{skin}_{}",
+        std::process::id()
+    ));
+    let folder = champion
+        .build_mod(skin, None, &dir)
+        .expect("generate the skin");
+    let root = dir
+        .join(folder)
+        .join("WAD")
+        .join(format!("{alias}.wad.client"));
+    let mut out = Vec::new();
+    let mut open = vec![root.clone()];
+    while let Some(next) = open.pop() {
+        for entry in std::fs::read_dir(next).expect("generated folder") {
+            let path = entry.expect("generated entry").path();
+            if path.is_dir() {
+                open.push(path);
+            } else if path.extension().is_some_and(|e| e == "bin") {
+                let bytes = std::fs::read(&path).expect("generated bin");
+                let inner = path.strip_prefix(&root).expect("inside the mod");
+                out.push((inner.to_path_buf(), bytes));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: fixture cleanup
+    out
+}
+
+fn clip_buffs(game: &Path, alias: &str, skin: u32) -> Vec<String> {
+    let mut out = Vec::new();
+    for (path, bytes) in generated(game, alias, skin) {
+        if !path.to_string_lossy().contains("animations") {
+            continue;
+        }
+        for entry in parse_prop_file(&bytes).expect("parse the graph").entries {
+            let mut fields = tree::parse_fields(&entry.body).expect("graph fields");
+            for (_, clip) in crate::clip_alias::clip_entries(&mut fields)
+                .into_iter()
+                .flatten()
+            {
+                scripts(clip, &mut out);
+            }
+        }
+    }
+    out
+}
+
+fn conditions(game: &Path, alias: &str, skin: u32) -> Vec<Value> {
+    let main = PathBuf::from(skin_bin(&alias.to_ascii_lowercase(), 0));
+    let bytes = generated(game, alias, skin)
+        .into_iter()
+        .find_map(|(path, bytes)| (path == main).then_some(bytes))
+        .expect("skin0.bin");
+    let file = parse_prop_file(&bytes).expect("parse skin0.bin");
+    let entry = file
+        .entries
+        .iter()
+        .find(|e| e.class_hash == h("SkinCharacterDataProperties"))
+        .expect("skin object");
+    let fields = tree::parse_fields(&entry.body).expect("skin fields");
+    tree::field(&fields, h("PersistentEffectConditions"))
+        .and_then(Value::items)
+        .map(<[Value]>::to_vec)
+        .unwrap_or_default()
+}
+
+fn screen_effect_spells(conditions: &[Value]) -> Vec<String> {
+    let mut out = Vec::new();
+    for condition in conditions {
+        if mentions_field(condition, "AttachToCamera")
+            && mentions_field(condition, "mAnimationNames")
+        {
+            scripts(condition, &mut out);
+        }
+    }
+    out
+}
+
+#[test]
+fn installed_skins_get_the_screen_effect_of_their_spell() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    for (alias, skin, spell) in [
+        ("Caitlyn", 11, "CaitlynR"),
+        ("Caitlyn", 21, "CaitlynR"),
+        ("Caitlyn", 22, "CaitlynR"),
+        ("Katarina", 12, "KatarinaR"),
+        ("Katarina", 13, "KatarinaR"),
+        ("Pyke", 16, "PykeW"),
+        ("Renekton", 26, "RenektonReignOfTheTyrant"),
+        ("Vayne", 11, "VayneInquisition"),
+        ("Yone", 19, "YoneE"),
+    ] {
+        let found = screen_effect_spells(&conditions(&game, alias, skin));
+        assert_eq!(found, vec![spell.to_owned()], "{alias} {skin}");
+    }
+}
+
+#[test]
+fn installed_skins_whose_screen_effect_names_no_spell_are_left_alone() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    for (alias, skin) in [("Lux", 18), ("LeeSin", 31), ("Kaisa", 40), ("Kayn", 8)] {
+        let found = screen_effect_spells(&conditions(&game, alias, skin));
+        assert!(found.is_empty(), "{alias} {skin}: {found:?}");
+    }
+}
+
+#[test]
+fn the_installed_rumble_skin_holds_its_flame_on_the_arm() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    let held = conditions(&game, "Rumble", 3);
+    let mut spells = Vec::new();
+    held.iter()
+        .for_each(|condition| scripts(condition, &mut spells));
+    let flame = spells
+        .iter()
+        .filter(|s| s.as_str() == "RumbleFlameThrower")
+        .count();
+    assert_eq!(flame, 2, "{spells:?}");
+}
+
+#[test]
+fn installed_clip_variants_follow_a_state_and_never_a_way_out_of_one() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    let rumble = clip_buffs(&game, "Rumble", 3);
+    let follow = rumble
+        .iter()
+        .filter(|buff| buff.as_str() == "RumbleFlameThrower")
+        .count();
+    assert_eq!(follow, 7, "{rumble:?}");
+    assert!(!clip_buffs(&game, "Blitzcrank", 29).contains(&"PowerFist".to_owned()));
+}
