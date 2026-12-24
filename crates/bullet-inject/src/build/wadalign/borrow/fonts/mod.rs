@@ -1,6 +1,7 @@
 mod cache;
 
 use crate::build::wadalign::host_index::{HostIndex, HostSlot};
+use crate::build::wadalign::stats;
 use bullet_wad::align::holds_patch;
 use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::tree::{self, Value};
@@ -11,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 type CachedFonts = (PathBuf, u64, u128, Vec<String>, HashMap<u64, String>);
 
@@ -213,14 +214,25 @@ pub fn other_language_fonts(ux_fonts_bin: &[u8], locales: &HashSet<String>) -> V
     eligible
 }
 
+fn unread(wad: &Path, error: &dyn std::fmt::Display) {
+    if stats::failed(stats::Failure::GameRead) {
+        warn!(wad = %wad.display(), error = %error, "A game archive could not be read; no font of another language lends its space this time");
+    }
+}
+
 fn read_clean_ux_fonts(ui_wad_path: &Path) -> Option<Vec<u8>> {
-    let wad = WadFile::open(ui_wad_path).ok()?;
+    let wad = WadFile::open(ui_wad_path)
+        .map_err(|e| unread(ui_wad_path, &e))
+        .ok()?;
     let hash = wad_path_hash(FONTS_BIN_PATH);
     let entry = wad.entry(hash)?;
     if entry.compression != CompressionType::Zstd || entry.subchunk_count != 0 {
         return None;
     }
-    let raw = wad.read_raw(entry).ok()?;
+    let raw = wad
+        .read_raw(entry)
+        .map_err(|e| unread(ui_wad_path, &e))
+        .ok()?;
     if holds_patch(&raw) {
         return None;
     }
@@ -309,8 +321,12 @@ pub fn discover_font_donors(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, 
         .filter(|s| !s.shared && s.spec.kind == CompressionType::Zstd)
         .map(|s| (s.path_hash, s))
         .collect();
-    let boot_wad = wad_path_for_mount(hosts, BOOTSTRAP_MOUNT)
-        .and_then(|path| WadFile::open_toc_only(&path).ok());
+    let Ok(boot_wad) = wad_path_for_mount(hosts, BOOTSTRAP_MOUNT)
+        .map(|path| WadFile::open_toc_only(&path).map_err(|e| unread(&path, &e)))
+        .transpose()
+    else {
+        return HashMap::new();
+    };
     let boot_shared = boot_wad.as_ref().map(shared_offsets).unwrap_or_default();
 
     let mut donors = HashMap::new();

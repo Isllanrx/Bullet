@@ -48,9 +48,8 @@ pub(crate) fn predicted_picks(state: &bullet_core::state::AppState) -> Vec<(ArmK
         .filter(|(champ_id, _)| !is_classic(*champ_id));
     let mut picks: Vec<(ArmKey, WarmReason)> = Vec::new();
     if let Some((champ_id, entry_id)) = target.filter(|_| reason != WarmReason::Idle) {
-        let entry_id = Some(entry_id).filter(|entry_id| {
-            !custom(champ_id) && !bullet_core::selection::is_base_skin(*entry_id, champ_id)
-        });
+        let entry_id = Some(entry_id)
+            .filter(|entry_id| !bullet_core::selection::is_base_skin(*entry_id, champ_id));
         picks.extend(key_of(champ_id, entry_id).map(|key| (key, reason)));
     }
     if reason == WarmReason::Reconnect {
@@ -67,8 +66,7 @@ pub(crate) fn predicted_picks(state: &bullet_core::state::AppState) -> Vec<(ArmK
         let Some(key) = idle_key(champ_id).filter(|_| !is_classic(champ_id)) else {
             continue;
         };
-        let same_mods = |seen: &ArmKey| (seen.champ_id, seen.entry_id) == (champ_id, None);
-        if !picks.iter().any(|(seen, _)| same_mods(seen)) {
+        if !picks.iter().any(|(seen, _)| seen.champ_id == champ_id) {
             picks.push((key, WarmReason::Idle));
             idle += 1;
         }
@@ -147,11 +145,12 @@ impl WarmTracker {
     }
 
     pub(crate) fn finished(&mut self, key: ArmKey, warmed: bool) -> Option<ArmKey> {
+        let cancelled = self.running == Some(key) && self.cancelled;
         if self.running == Some(key) {
             self.running = None;
             self.cancelled = false;
         }
-        if warmed {
+        if warmed && !cancelled {
             remember(&mut self.warmed, key);
         }
         let next = self
@@ -170,6 +169,14 @@ impl WarmTracker {
         self.warmed.clear();
         self.given_up.clear();
         self.seen = self.running.filter(|_| !self.cancelled);
+    }
+
+    pub(crate) fn plan_again(&mut self) -> bool {
+        self.forget_warmed();
+        self.seen = None;
+        self.queued = None;
+        self.cancelled = self.running.is_some();
+        self.cancelled
     }
 
     pub(crate) fn stop(&mut self) -> bool {
