@@ -273,6 +273,7 @@ pub(crate) static TURKISH: Text = Text {
     full_loading_title: "Tam yükleme",
     full_loading_warning: "Yükleme bitene kadar League of Legends'ı açmayın.",
     full_loading_planning: "Oyun dosyaları hazırlanıyor",
+    disk_full_body: "Kostümler yüklenmiyor: oyunun bulunduğu sürücü neredeyse dolu. En az {n} GB yer açın.",
     full_loading_progress: "%{percent} · {done} / {total} MiB",
     full_loading_eta: "Yaklaşık {seconds} sn kaldı",
     full_loading_progress_label: "Yükleme ilerlemesi",

@@ -273,6 +273,7 @@ pub(crate) static UKRAINIAN: Text = Text {
     full_loading_title: "Повне завантаження",
     full_loading_warning: "Не відкривайте League of Legends, доки завантаження не завершиться.",
     full_loading_planning: "Підготовка файлів гри",
+    disk_full_body: "Образи не завантажуються: диск із грою майже заповнений. Звільніть на ньому щонайменше {n} ГБ.",
     full_loading_progress: "{percent}% · {done} з {total} МіБ",
     full_loading_eta: "Залишилося близько {seconds} с",
     full_loading_progress_label: "Перебіг завантаження",

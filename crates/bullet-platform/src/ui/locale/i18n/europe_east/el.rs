@@ -273,6 +273,7 @@ pub(crate) static GREEK: Text = Text {
     full_loading_title: "Πλήρης φόρτωση",
     full_loading_warning: "Μην ανοίξετε το League of Legends μέχρι να τελειώσει η φόρτωση.",
     full_loading_planning: "Προετοιμασία των αρχείων του παιχνιδιού",
+    disk_full_body: "Οι αμφιέσεις δεν φορτώνουν: ο δίσκος του παιχνιδιού είναι σχεδόν γεμάτος. Ελευθερώστε τουλάχιστον {n} GB.",
     full_loading_progress: "{percent}% · {done} από {total} MiB",
     full_loading_eta: "Απομένουν περίπου {seconds} δευτ.",
     full_loading_progress_label: "Πρόοδος φόρτωσης",

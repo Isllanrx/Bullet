@@ -273,6 +273,7 @@ pub(crate) static RUSSIAN: Text = Text {
     full_loading_title: "Полная загрузка",
     full_loading_warning: "Не открывайте League of Legends, пока загрузка не закончится.",
     full_loading_planning: "Подготовка файлов игры",
+    disk_full_body: "Образы не загружаются: диск с игрой почти заполнен. Освободите на нём не менее {n} ГБ.",
     full_loading_progress: "{percent}% · {done} из {total} МиБ",
     full_loading_eta: "Осталось около {seconds} с",
     full_loading_progress_label: "Ход загрузки",

@@ -122,6 +122,24 @@ pub fn spawn_ltk_update_check(
     });
 }
 
+fn missing_gb(missing_mb: u64) -> u64 {
+    missing_mb.div_ceil(1024)
+}
+
+fn tell_low_space(
+    tray: &bullet_platform::tray::TrayController,
+    text: &'static bullet_platform::i18n::Text,
+    told: &mut bool,
+) {
+    let missing = bullet_inject::wadalign::staging::missing_space_mb();
+    if let Some(missing) = missing.filter(|_| !*told) {
+        let gb = missing_gb(missing).to_string();
+        let body = bullet_platform::i18n::fill(text.disk_full_body, "n", &gb);
+        tray.notify(text.full_loading_planning, &body);
+    }
+    *told = missing.is_some();
+}
+
 pub fn spawn_tray_status(
     supervisor: &mut bullet_core::supervisor::Supervisor,
     state_rx: &bullet_core::state::StateReceiver,
@@ -132,6 +150,7 @@ pub fn spawn_tray_status(
     let text = bullet_platform::i18n::text();
     bullet_app::full_load::attach_tray(tray_controller.clone());
     supervisor.spawn_essential("tray-status-updater", move |child_token| async move {
+        let mut told_low_space = false;
         loop {
             tokio::select! {
                 _ = child_token.cancelled() => break,
@@ -140,6 +159,7 @@ pub fn spawn_tray_status(
                         break;
                     }
 
+                    tell_low_space(&tray_controller, text, &mut told_low_space);
                     let tools_missing = !tool_files.iter().all(|file| file.is_file());
                     let state = state_rx_tray.borrow();
                     tray_controller.update_status(tray_status(&state, tools_missing, text));

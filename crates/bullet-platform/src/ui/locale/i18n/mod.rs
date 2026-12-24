@@ -291,6 +291,7 @@ pub struct Text {
     pub full_loading_title: &'static str,
     pub full_loading_warning: &'static str,
     pub full_loading_planning: &'static str,
+    pub disk_full_body: &'static str,
     pub full_loading_progress: &'static str,
     pub full_loading_eta: &'static str,
     pub full_loading_progress_label: &'static str,

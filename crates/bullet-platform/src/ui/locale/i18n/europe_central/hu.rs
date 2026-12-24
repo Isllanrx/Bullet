@@ -273,6 +273,7 @@ pub(crate) static HUNGARIAN: Text = Text {
     full_loading_title: "Teljes betöltés",
     full_loading_warning: "Ne nyisd meg a League of Legendst, amíg a betöltés be nem fejeződik.",
     full_loading_planning: "A játékfájlok előkészítése",
+    disk_full_body: "A kinézetek nem töltődnek be: a játék meghajtója majdnem tele van. Szabadíts fel rajta legalább {n} GB helyet.",
     full_loading_progress: "{percent}% · {done} / {total} MiB",
     full_loading_eta: "Kb. {seconds} mp van hátra",
     full_loading_progress_label: "Betöltés állapota",

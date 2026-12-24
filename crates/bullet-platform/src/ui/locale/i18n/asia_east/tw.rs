@@ -273,6 +273,7 @@ pub(crate) static CHINESE_TRADITIONAL: Text = Text {
     full_loading_title: "完整載入",
     full_loading_warning: "載入完成前請勿開啟 League of Legends。",
     full_loading_planning: "正在準備遊戲檔案",
+    disk_full_body: "造型無法載入：遊戲所在的磁碟空間不足。請至少釋出 {n} GB。",
     full_loading_progress: "{percent}% · {done} / {total} MiB",
     full_loading_eta: "大約還剩 {seconds} 秒",
     full_loading_progress_label: "載入進度",

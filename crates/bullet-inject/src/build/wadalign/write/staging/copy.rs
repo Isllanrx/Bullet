@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tracing::{info, warn};
 
@@ -16,6 +17,15 @@ const STAGE_FREE_MARGIN: u64 = if cfg!(test) {
 } else {
     5 * 1024 * 1024 * 1024
 };
+const ONE_FILE_FREE_MARGIN: u64 = if cfg!(test) { 0 } else { 1024 * 1024 * 1024 };
+const MB: u64 = 1024 * 1024;
+
+static MISSING_MB: AtomicU64 = AtomicU64::new(0);
+
+#[must_use]
+pub fn missing_space_mb() -> Option<u64> {
+    Some(MISSING_MB.load(Ordering::Relaxed)).filter(|missing| *missing > 0)
+}
 pub(super) const STAGE_NOW_MAX: u64 = 512 * 1024 * 1024;
 
 const SHARED_WADS: [&str; 7] = [
@@ -58,18 +68,28 @@ pub(super) fn copy_streaming(
     Ok(true)
 }
 
-pub(super) fn enough_free_space(root: &Path, needed: u64) -> bool {
+pub(super) fn enough_free_space(root: &Path, needed: u64, margin: u64) -> bool {
+    let wanted = needed.saturating_add(margin);
     match bullet_platform::fs::get_disk_free_space(root) {
-        Ok(free) if free < needed.saturating_add(STAGE_FREE_MARGIN) => {
-            warn!(
-                root = %root.display(),
-                needed_mb = needed / (1024 * 1024),
-                free_mb = free / (1024 * 1024),
-                "Not enough free space to prepare the game files"
-            );
+        Ok(free) if free < wanted => {
+            let missing_mb = (wanted - free).div_ceil(MB);
+            if MISSING_MB.swap(missing_mb, Ordering::Relaxed) == 0 {
+                warn!(
+                    root = %root.display(),
+                    needed_mb = needed / MB,
+                    free_mb = free / MB,
+                    missing_mb,
+                    "Not enough free space to prepare the game files; skins that need them are refused until there is"
+                );
+            }
             false
         }
-        Ok(_) => true,
+        Ok(free) => {
+            if MISSING_MB.swap(0, Ordering::Relaxed) > 0 {
+                info!(root = %root.display(), free_mb = free / MB, "There is room to prepare the game files again");
+            }
+            true
+        }
         Err(e) => {
             warn!(root = %root.display(), error = %e, "Free space is unknown; the game files are not prepared");
             false
@@ -126,7 +146,9 @@ pub(super) fn stage_now(
     let Ok(metadata) = std::fs::metadata(full) else {
         return false;
     };
-    if metadata.len() > STAGE_NOW_MAX || !enough_free_space(root, metadata.len()) {
+    if metadata.len() > STAGE_NOW_MAX
+        || !enough_free_space(root, metadata.len(), ONE_FILE_FREE_MARGIN)
+    {
         return false;
     }
     let started = std::time::Instant::now();
@@ -184,7 +206,7 @@ pub(super) fn stage(
     let needed = missing_bytes(game_dir, root, wads);
     let room = needed > 0
         && match std::fs::create_dir_all(root) {
-            Ok(()) => enough_free_space(root, needed),
+            Ok(()) => enough_free_space(root, needed, STAGE_FREE_MARGIN),
             Err(e) => {
                 warn!(root = %root.display(), error = %e, "The prepared file folder was not created");
                 false

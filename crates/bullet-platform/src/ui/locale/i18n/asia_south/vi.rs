@@ -273,6 +273,7 @@ pub(crate) static VIETNAMESE: Text = Text {
     full_loading_title: "Tải đầy đủ",
     full_loading_warning: "Đừng mở League of Legends cho đến khi tải xong.",
     full_loading_planning: "Đang chuẩn bị tệp trò chơi",
+    disk_full_body: "Không tải được trang phục: ổ đĩa chứa trò chơi gần đầy. Hãy giải phóng ít nhất {n} GB.",
     full_loading_progress: "{percent}% · {done} / {total} MiB",
     full_loading_eta: "Còn khoảng {seconds} giây",
     full_loading_progress_label: "Tiến độ tải",
