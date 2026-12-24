@@ -6,6 +6,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(test)]
+mod follow_tests;
 mod plan;
 
 #[cfg(test)]
@@ -13,7 +15,7 @@ mod global_tests;
 #[cfg(test)]
 mod tests;
 
-use plan::{WARM_DEBOUNCE, WarmReason, WarmTracker, predicted_picks, same_build};
+use plan::{WARM_DEBOUNCE, WarmReason, WarmStep, WarmTracker, predicted_picks, same_build};
 
 #[derive(Debug)]
 pub(super) enum WarmEnd {
@@ -27,10 +29,16 @@ const STOP_GRACE: Duration = Duration::from_millis(250);
 
 type WarmTask<'a> = Pin<Box<dyn Future<Output = WarmEnd> + Send + 'a>>;
 
-struct Running<'a> {
-    key: ArmKey,
+#[derive(Clone, Default)]
+struct Signals {
     token: CancellationToken,
     cancel: Arc<AtomicBool>,
+    planning: Arc<AtomicBool>,
+}
+
+struct Running<'a> {
+    key: ArmKey,
+    signals: Signals,
     started: std::time::Instant,
     task: WarmTask<'a>,
 }
@@ -60,8 +68,10 @@ impl<'a> Ahead<'a> {
         }
     }
 
-    pub(super) fn forget_warmed(&mut self) {
-        self.tracker.forget_warmed();
+    pub(super) fn plan_again(&mut self) {
+        if self.tracker.plan_again() {
+            self.cancel_running();
+        }
     }
 
     fn follow_map(&mut self, map_id: Option<u32>) {
@@ -75,23 +85,42 @@ impl<'a> Ahead<'a> {
             "The next match loads another map; plans made ahead are made again under its rules"
         );
         self.map = map;
-        if self.tracker.plan_again() {
-            self.cancel_running();
-        }
+        self.plan_again();
     }
 
-    fn launch(
+    fn runs_for(&self, pending: Option<ArmKey>) -> bool {
+        let wanted = pending.map(|key| ArmKey {
+            lobby: false,
+            ..key
+        });
+        self.running.as_ref().is_some_and(|running| {
+            wanted.is_some_and(|wanted| same_build(&wanted, &running.key))
+                && !running.signals.cancel.load(Ordering::SeqCst)
+        })
+    }
+
+    fn follow(
         &mut self,
-        key: ArmKey,
-        make: impl FnOnce(CancellationToken, Arc<AtomicBool>) -> WarmTask<'a>,
-    ) {
-        let token = CancellationToken::new();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let task = make(token.clone(), Arc::clone(&cancel));
+        predicted: Option<ArmKey>,
+        busy: bool,
+        pending: Option<ArmKey>,
+    ) -> WarmStep {
+        if self.runs_for(pending) {
+            return WarmStep::default();
+        }
+        let step = self.tracker.observe(predicted, busy);
+        if step.cancel_running {
+            self.cancel_running();
+        }
+        step
+    }
+
+    fn launch(&mut self, key: ArmKey, make: impl FnOnce(Signals) -> WarmTask<'a>) {
+        let signals = Signals::default();
+        let task = make(signals.clone());
         self.running = Some(Running {
             key,
-            token,
-            cancel,
+            signals,
             started: std::time::Instant::now(),
             task,
         });
@@ -99,8 +128,8 @@ impl<'a> Ahead<'a> {
 
     fn cancel_running(&self) {
         if let Some(running) = &self.running {
-            running.token.cancel();
-            running.cancel.store(true, Ordering::SeqCst);
+            running.signals.token.cancel();
+            running.signals.cancel.store(true, Ordering::SeqCst);
         }
     }
 
@@ -133,10 +162,10 @@ impl<'a> Ahead<'a> {
         if !self.tracker.stop() {
             return;
         }
-        if let Some(running) = self
-            .running
-            .take_if(|running| arm.is_some_and(|arm| same_build(&arm, &running.key)))
-        {
+        if let Some(running) = self.running.take_if(|running| {
+            arm.is_some_and(|arm| same_build(&arm, &running.key))
+                && running.signals.planning.load(Ordering::SeqCst)
+        }) {
             info!(
                 champ_id = running.key.champ_id,
                 entry_id = ?running.key.entry_id,
@@ -144,7 +173,7 @@ impl<'a> Ahead<'a> {
                 "The arm wants the skin being warmed; the plan is finished for the arm instead of being started again"
             );
             self.tracker.finished(running.key, false);
-            self.taken_over = Some((running.key, running.cancel));
+            self.taken_over = Some((running.key, running.signals.cancel));
             return;
         }
         self.cancel_running();
@@ -231,16 +260,14 @@ impl InjectionTrigger {
         ahead: &mut Ahead<'a>,
         state: &bullet_core::state::AppState,
         busy: bool,
+        pending: Option<ArmKey>,
     ) {
         ahead.follow_map(state.queue.as_ref().map(|queue| queue.map_id));
         if !state.lcu_connected {
-            ahead.forget_warmed();
+            ahead.tracker.forget_warmed();
         }
         let predicted = ahead.tracker.next_of(&predicted_picks(state));
-        let step = ahead.tracker.observe(predicted.map(|(key, _)| key), busy);
-        if step.cancel_running {
-            ahead.cancel_running();
-        }
+        let step = ahead.follow(predicted.map(|(key, _)| key), busy, pending);
         if let Some(key) = step.skipped {
             log_end(key, &WarmEnd::Skipped("already_warmed"), Duration::ZERO);
         }
@@ -267,23 +294,22 @@ impl InjectionTrigger {
                 self.launch_warm(ahead, next, reason);
             }
             None if skipped => ahead.tracker.retry_later(),
-            None => self.update_warm(ahead, &state, busy),
+            None => self.update_warm(ahead, &state, busy, None),
         }
     }
 
     fn launch_warm<'a>(&'a self, ahead: &mut Ahead<'a>, key: ArmKey, reason: WarmReason) {
-        ahead.launch(key, |token, cancel| {
-            Box::pin(self.warm_pick(key, reason, token, cancel))
+        ahead.launch(key, |signals| {
+            Box::pin(self.warm_pick(key, reason, signals))
         });
     }
 
-    async fn warm_pick(
-        &self,
-        key: ArmKey,
-        reason: WarmReason,
-        token: CancellationToken,
-        cancel: Arc<AtomicBool>,
-    ) -> WarmEnd {
+    async fn warm_pick(&self, key: ArmKey, reason: WarmReason, signals: Signals) -> WarmEnd {
+        let Signals {
+            token,
+            cancel,
+            planning,
+        } = signals;
         tokio::select! {
             () = token.cancelled() => return WarmEnd::Cancelled { started: false },
             () = tokio::time::sleep(WARM_DEBOUNCE) => {}
@@ -308,6 +334,7 @@ impl InjectionTrigger {
         let Some(mods) = collected else {
             return WarmEnd::Failed("nothing could be prepared".to_owned());
         };
+        planning.store(true, Ordering::SeqCst);
         let plan = warm_plan(&config, &mods, cancel);
         tokio::pin!(plan);
         let result = tokio::select! {

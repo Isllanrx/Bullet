@@ -86,8 +86,9 @@ async fn an_arm_for_a_champion_without_its_own_mod_lets_the_global_plan_finish()
         ahead.tracker.observe(Some(globals), false);
         let flag = Arc::new(std::sync::Mutex::new(None));
         let seen = Arc::clone(&flag);
-        ahead.launch(globals, move |_, cancel| {
-            *seen.lock().expect("flag") = Some(cancel);
+        ahead.launch(globals, move |signals| {
+            signals.planning.store(true, Ordering::SeqCst);
+            *seen.lock().expect("flag") = Some(signals.cancel);
             Box::pin(std::future::pending())
         });
         let cancel = flag.lock().expect("flag").take().expect("cancel flag");
@@ -112,15 +113,15 @@ async fn plans_are_made_again_when_the_next_match_loads_a_map_with_other_rules()
         started
     };
 
-    trigger.update_warm(&mut ahead, &state, false);
+    trigger.update_warm(&mut ahead, &state, false, None);
     assert_eq!(started(&mut ahead), Some(globals));
-    trigger.update_warm(&mut ahead, &state, false);
+    trigger.update_warm(&mut ahead, &state, false, None);
     assert_eq!(started(&mut ahead), None, "planned once");
     state.queue = on_map(11);
-    trigger.update_warm(&mut ahead, &state, false);
+    trigger.update_warm(&mut ahead, &state, false, None);
     assert_eq!(started(&mut ahead), None, "no queue means Summoner's Rift");
     state.queue = on_map(12);
-    trigger.update_warm(&mut ahead, &state, false);
+    trigger.update_warm(&mut ahead, &state, false, None);
     assert_eq!(
         started(&mut ahead),
         Some(globals),
@@ -134,9 +135,9 @@ async fn a_plan_running_under_the_rules_of_another_map_is_started_again() {
     let mut ahead = Ahead::new();
     let pick = key(81_005);
     assert_eq!(ahead.tracker.observe(Some(pick), false).start, Some(pick));
-    ahead.launch(pick, |token, _| {
+    ahead.launch(pick, |signals| {
         Box::pin(async move {
-            token.cancelled().await;
+            signals.token.cancelled().await;
             WarmEnd::Skipped("fixture")
         })
     });

@@ -331,3 +331,19 @@ fn a_saved_game_index_comes_back_whole_and_anything_stale_or_damaged_is_refused(
         "a patched WAD changes the fingerprint"
     );
 }
+
+#[test]
+fn a_game_archive_that_cannot_be_compared_is_counted_as_unread() {
+    use crate::build::wadalign::stats::{Failure, begin, failures_so_far};
+    let wad = GameWad {
+        relpath: PathBuf::from("Zed.wad.client"),
+        path: std::env::temp_dir().join("bullet-no-such-folder/Zed.wad.client"),
+        names: vec![7],
+    };
+    let game = BTreeMap::from([("zed".to_owned(), wad)]);
+    let entries = BTreeMap::from([(7, super::tests::raw(b"mod bytes"))]);
+    begin();
+    let kept = drop_entries_identical_to_game(&game, "zed", &entries);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(failures_so_far(Failure::GameRead), 1);
+}

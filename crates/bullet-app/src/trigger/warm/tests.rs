@@ -128,10 +128,10 @@ fn a_custom_skin_over_the_base_skin_is_predicted() {
     assert_eq!(predicted_picks(&base), wanted);
     let mut store_skin = picked(GamePhase::ChampSelect, None, 81_005);
     store_skin.mods = custom(&[81]);
+    let arm = build_key(81, Some(81_005), &store_skin.mods, None, 0).expect("key");
     assert_eq!(
         predicted_picks(&store_skin),
-        wanted,
-        "the custom skin replaces the store skin, so both picks build the same mods"
+        [(arm, WarmReason::ChampSelect)]
     );
 }
 
@@ -158,7 +158,10 @@ fn champions_with_a_custom_skin_are_planned_ahead_while_the_client_idles() {
     let lobby = predicted_picks(&state);
     assert_eq!(
         lobby.first(),
-        Some(&(mods_key(81, &state.mods), WarmReason::Lobby))
+        Some(&(
+            build_key(81, Some(81_005), &state.mods, None, 0).expect("key"),
+            WarmReason::Lobby
+        ))
     );
     let champions: Vec<u32> = lobby.iter().map(|(key, _)| key.champ_id).collect();
     assert_eq!(champions, [81, 7, 22, 103, 238]);
@@ -299,10 +302,10 @@ async fn a_real_arm_start_cancels_the_running_warm_and_waits_for_it() {
     ahead.tracker.observe(Some(key(81_007)), false);
     let seen = Arc::new(AtomicBool::new(false));
     let probe = Arc::clone(&seen);
-    ahead.launch(key(81_007), move |token, cancel| {
+    ahead.launch(key(81_007), move |signals| {
         Box::pin(async move {
-            token.cancelled().await;
-            probe.store(cancel.load(Ordering::SeqCst), Ordering::SeqCst);
+            signals.token.cancelled().await;
+            probe.store(signals.cancel.load(Ordering::SeqCst), Ordering::SeqCst);
             WarmEnd::Cancelled { started: true }
         })
     });
@@ -323,8 +326,9 @@ async fn an_arm_for_the_skin_being_warmed_lets_its_plan_finish_until_another_ski
     ahead.tracker.observe(Some(key(81_007)), false);
     let flag = Arc::new(std::sync::Mutex::new(None));
     let seen = Arc::clone(&flag);
-    ahead.launch(key(81_007), move |_, cancel| {
-        *seen.lock().expect("flag") = Some(cancel);
+    ahead.launch(key(81_007), move |signals| {
+        signals.planning.store(true, Ordering::SeqCst);
+        *seen.lock().expect("flag") = Some(signals.cancel);
         Box::pin(std::future::pending())
     });
     let cancel = flag.lock().expect("flag").take().expect("cancel flag");
@@ -347,7 +351,7 @@ async fn an_arm_for_the_skin_being_warmed_lets_its_plan_finish_until_another_ski
 #[tokio::test]
 async fn a_finished_warm_is_harvested_once() {
     let mut ahead = Ahead::new();
-    ahead.launch(key(81_008), |_, _| {
+    ahead.launch(key(81_008), |_| {
         Box::pin(async { WarmEnd::Skipped("provider") })
     });
     let done = ahead.next_done().await;
@@ -362,7 +366,7 @@ async fn stopping_a_warm_never_waits_on_a_task_that_ignores_its_cancel() {
     let mut ahead = Ahead::new();
     let pick = key(81_005);
     assert_eq!(ahead.tracker.observe(Some(pick), false).start, Some(pick));
-    ahead.launch(pick, |_, _| Box::pin(std::future::pending()));
+    ahead.launch(pick, |_| Box::pin(std::future::pending()));
     let started = std::time::Instant::now();
     ahead.stop(None).await;
     assert!(
@@ -382,9 +386,9 @@ async fn stopping_a_warm_that_honours_its_cancel_returns_at_once() {
     let mut ahead = Ahead::new();
     let pick = key(81_006);
     assert_eq!(ahead.tracker.observe(Some(pick), false).start, Some(pick));
-    ahead.launch(pick, |token, _| {
+    ahead.launch(pick, |signals| {
         Box::pin(async move {
-            token.cancelled().await;
+            signals.token.cancelled().await;
             WarmEnd::Cancelled { started: true }
         })
     });
