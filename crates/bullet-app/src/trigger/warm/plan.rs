@@ -1,9 +1,9 @@
 use super::*;
 
 pub(crate) const WARM_DEBOUNCE: Duration = Duration::from_millis(1200);
-const REMEMBERED: usize = 16;
+const REMEMBERED: usize = 64;
 const IDLE_CHAMPIONS: usize = 8;
-const ANY_CHAMPION: u32 = 0;
+pub(super) const ANY_CHAMPION: u32 = 0;
 const CLIENT_SETTLE: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -8,16 +8,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(test)]
 mod follow_tests;
+mod library;
 mod plan;
+mod report;
 
 #[cfg(test)]
 mod global_tests;
 #[cfg(test)]
 mod tests;
 
+use library::Library;
 use plan::{
     WARM_DEBOUNCE, WarmReason, WarmStep, WarmTracker, predicted_picks, same_build, settle_left,
 };
+use report::log_end;
 
 #[derive(Debug)]
 pub(super) enum WarmEnd {
@@ -75,6 +79,7 @@ pub(super) struct Ahead<'a> {
     taken_over: Option<(ArmKey, Arc<AtomicBool>)>,
     map: u32,
     connected: Option<std::time::Instant>,
+    library: Library,
 }
 
 impl<'a> Ahead<'a> {
@@ -86,6 +91,7 @@ impl<'a> Ahead<'a> {
             taken_over: None,
             map: donor_map(None),
             connected: None,
+            library: Library::default(),
         }
     }
 
@@ -226,63 +232,6 @@ impl<'a> Ahead<'a> {
     }
 }
 
-fn log_end(key: ArmKey, end: &WarmEnd, elapsed: Duration) {
-    let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
-    let (champ_id, entry_id) = (key.champ_id, key.entry_id);
-    match end {
-        WarmEnd::Done(report) => info!(
-            champ_id,
-            entry_id = ?entry_id,
-            elapsed_ms,
-            entries = report.entries,
-            placed = report.placed,
-            hits = report.hits,
-            misses = report.misses,
-            own_ms = report.own_ms,
-            reused = report.reused,
-            kept = report.kept,
-            staged = report.staged,
-            learned = report.learned,
-            outcome = "done",
-            "Pick warm-up finished; the arm for this skin reuses its plan and its prepared game files"
-        ),
-        WarmEnd::Cancelled { started: true } => info!(
-            champ_id,
-            entry_id = ?entry_id,
-            elapsed_ms,
-            outcome = "cancelled",
-            "Pick warm-up stopped: the selection changed or the real arm started"
-        ),
-        WarmEnd::Cancelled { started: false } => debug!(
-            champ_id,
-            entry_id = ?entry_id,
-            "Pick warm-up dropped during its debounce"
-        ),
-        WarmEnd::Skipped(reason @ "already_warmed") => info!(
-            champ_id,
-            entry_id = ?entry_id,
-            elapsed_ms,
-            reason,
-            outcome = "skipped",
-            "Pick warm-up skipped"
-        ),
-        WarmEnd::Skipped(reason) => debug!(
-            champ_id,
-            entry_id = ?entry_id,
-            reason,
-            "Pick warm-up not needed"
-        ),
-        WarmEnd::Failed(error) => info!(
-            champ_id,
-            entry_id = ?entry_id,
-            elapsed_ms,
-            error = %error,
-            outcome = "failed",
-            "Pick warm-up failed; the arm computes the payloads itself"
-        ),
-    }
-}
-
 impl InjectionTrigger {
     pub(super) fn update_warm<'a>(
         &'a self,
@@ -298,7 +247,9 @@ impl InjectionTrigger {
             ahead.connected = None;
             ahead.tracker.forget_warmed();
         }
-        let predicted = ahead.tracker.next_of(&predicted_picks(state));
+        let mut picks = predicted_picks(state);
+        picks.extend(ahead.library.picks(&self.paths.mod_roots, state));
+        let predicted = ahead.tracker.next_of(&picks);
         let step = ahead.follow(predicted.map(|(key, _)| key), busy, pending);
         ahead.hurry(predicted);
         if let Some(key) = step.skipped {
@@ -322,6 +273,7 @@ impl InjectionTrigger {
             Some(next) => {
                 let reason = predicted_picks(&state)
                     .into_iter()
+                    .chain(ahead.library.known())
                     .find(|(key, _)| *key == next)
                     .map_or(WarmReason::ChampSelect, |(_, reason)| reason);
                 self.launch_warm(ahead, next, reason);
@@ -334,17 +286,24 @@ impl InjectionTrigger {
     fn launch_warm<'a>(&'a self, ahead: &mut Ahead<'a>, key: ArmKey, reason: WarmReason) {
         let connected_for = ahead.connected.map(|since| since.elapsed());
         let settle = settle_left(reason, connected_for.unwrap_or_default());
+        let alone = ahead.library.selection_of(key);
         ahead.launch(key, |signals| {
             Box::pin(async move {
                 if !signals.wait(settle).await {
                     return WarmEnd::Cancelled { started: false };
                 }
-                self.warm_pick(key, reason, signals).await
+                self.warm_pick(key, reason, alone, signals).await
             })
         });
     }
 
-    async fn warm_pick(&self, key: ArmKey, reason: WarmReason, signals: Signals) -> WarmEnd {
+    async fn warm_pick(
+        &self,
+        key: ArmKey,
+        reason: WarmReason,
+        alone: Option<bullet_core::mods::ModSelection>,
+        signals: Signals,
+    ) -> WarmEnd {
         let Signals {
             token,
             cancel,
@@ -365,7 +324,7 @@ impl InjectionTrigger {
             "Pick warm-up started: building this skin's payloads before the arm"
         );
         let collected = tokio::select! {
-            mods = prepare::Prep::Warm.scope(self.collect_mods(key, false)) => mods,
+            mods = prepare::Prep::Warm.scope(self.mods_to_warm(key, alone)) => mods,
             () = token.cancelled() => return WarmEnd::Cancelled { started: true },
         };
         let Some(mods) = collected else {
