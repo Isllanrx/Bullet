@@ -6,7 +6,7 @@ Project automation, run through Cargo: `cargo xtask <command>`. Nothing here shi
 
 | Command | What it does |
 | --- | --- |
-| `check` | The error-handling sweep, the comment check, the file size check (no code file over 400 lines, no folder over 5 code files, tests included), formatting, clippy with warnings as errors and the full test suite |
+| `check` | The error-handling sweep, the comment check, the file size check (no code file over 400 lines, no folder over 5 code files, tests included), formatting, clippy with warnings as errors and the full test suite. `check lint` runs everything but the tests and `check test` only the tests, so the CI runs both parts at the same time |
 | `adr008` | Only the error-handling sweep: fails if any discarded `Result` lacks a `// ignore-ok: <reason>` marker |
 | `comments` | Fails on any comment in a code file that git tracks or that is untracked and not ignored, other than a one-line tool directive. `--strip` removes them: each file is read by a lexer for its language (Rust, JS/TS, CSS, HTML, TOML, YAML with the bash or PowerShell inside `run:`, Inno Setup), so text inside strings, raw strings, regular expressions, template literals and heredocs is never touched. A file is written only after it lexes again with the same directives and exactly the same code lines. The removed text goes to `target/comments-removed.md` (`--report <file>`) so it can be moved into the docs |
 | `package` | Locked release build into `dist\`: `bullet.exe`, `bullet-relay.exe` and a default `party.json`, plus `SHA256SUMS`. Fails when the relay binary was not built, so a package never ships without it |
