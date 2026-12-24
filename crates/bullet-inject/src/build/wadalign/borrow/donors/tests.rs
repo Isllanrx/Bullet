@@ -161,8 +161,11 @@ fn no_loot_image_lends_its_slot_when_the_bins_that_exclude_some_are_missing_or_u
     let second = (ALSO_USED_BY_GLOBAL[1], naming(&[]));
     let ui = (ALSO_USED_BY_UI[0], naming(&[]));
     let both = [first.clone(), second.clone()];
-    assert_eq!(donors_with(&both, &[ui.clone()]), 1);
-    assert_eq!(donors_with(&[first.clone()], &[ui.clone()]), 0);
+    assert_eq!(donors_with(&both, std::slice::from_ref(&ui)), 1);
+    assert_eq!(
+        donors_with(std::slice::from_ref(&first), std::slice::from_ref(&ui)),
+        0
+    );
     assert_eq!(donors_with(&both, &[]), 0);
     let broken = [first, (second.0, b"PROP cut".to_vec())];
     assert_eq!(donors_with(&broken, &[ui]), 0);
