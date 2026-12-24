@@ -4,7 +4,7 @@ use bullet_wad::prop::tree::{self, Field, Value};
 use bullet_wad::prop::{parse_prop_file, serialize_prop_file};
 
 use super::clip_family::{conditional, while_buff, while_true};
-use super::scripts;
+use super::{all_true, has_buff, not, scripts};
 use crate::clip_alias::clip_entries;
 use crate::error::ClassicError;
 use crate::form_state::one_true;
@@ -13,8 +13,10 @@ use crate::gear_toggle::{
 };
 use crate::vfx_markers::{FIELD_EMBED, FIELD_LIST, FIELD_POINTER, raw};
 
+mod rework;
 mod table;
 
+use rework::reworked;
 pub use table::ClipLook;
 use table::{LOOKS, Plays, When};
 
@@ -76,6 +78,15 @@ fn updater(when: &When) -> Value {
         When::Homeguard => pointer("IsHomeguardParametricUpdater", Vec::new()),
         When::Form(form) => while_true(form_is(*form)),
         When::Playing(clips) => while_true(plays(clips)),
+        When::BuffUnlessPlaying {
+            buff,
+            clips,
+            unless,
+        } => while_true(all_true(vec![
+            has_buff(buff),
+            one_true(vec![not(plays(clips)), plays(&[*unless])]),
+        ])),
+        When::Always => while_true(all_true(Vec::new())),
         When::JustCast { seconds } => {
             let mut causes = vec![object(FIELD_POINTER, ATTACK_DRIVER, Vec::new())];
             causes.extend((0..4).map(|slot| {
@@ -143,7 +154,7 @@ pub fn clip_looks(
     };
     let present: BTreeSet<u32> = entries.iter().filter_map(|(k, _)| k.as_u32()).collect();
     for (step, look) in looks.iter().enumerate() {
-        if let When::Buff(buff) = look.when
+        if let When::Buff(buff) | When::BuffUnlessPlaying { buff, .. } = look.when
             && !known.iter().any(|s| s.name.eq_ignore_ascii_case(buff))
         {
             return Ok(Err("clip_look_state_missing"));
@@ -152,7 +163,7 @@ pub fn clip_looks(
             let needed = [&change.during, &change.otherwise]
                 .into_iter()
                 .filter_map(|plays| match plays {
-                    Plays::Usual => None,
+                    Plays::Usual | Plays::Reworked(_) => None,
                     Plays::Clip(clip)
                     | Plays::UsualAfter(clip)
                     | Plays::UsualUntilSpeed(_, clip) => Some(*clip),
@@ -162,6 +173,20 @@ pub fn clip_looks(
             }
             let Some(at) = clip_at(entries, change.clip) else {
                 return Ok(Err("clip_look_clip_missing"));
+            };
+            if let (When::Always, Plays::Reworked(rework)) = (&look.when, &change.during) {
+                let Some(clip) = reworked(&entries[at].1, rework) else {
+                    return Ok(Err("clip_look_event_missing"));
+                };
+                entries[at].1 = clip;
+                continue;
+            }
+            let own = match &change.during {
+                Plays::Reworked(rework) => match reworked(&entries[at].1, rework) {
+                    Some(clip) => Some(clip),
+                    None => return Ok(Err("clip_look_event_missing")),
+                },
+                _ => None,
             };
             let kept = h(&format!("Bullet/Look{step}_{:08x}", change.clip));
             let mut target = |plays: &Plays| match plays {
@@ -175,6 +200,11 @@ pub fn clip_looks(
                     );
                     entries.push((hash_value(both), order));
                     both
+                }
+                Plays::Reworked(_) => {
+                    let changed = h(&format!("Bullet/Own{step}_{:08x}", change.clip));
+                    entries.extend(own.clone().map(|clip| (hash_value(changed), clip)));
+                    changed
                 }
                 Plays::UsualUntilSpeed(speed, fast) => {
                     let by_speed = h(&format!("Bullet/Speed{step}_{:08x}", change.clip));

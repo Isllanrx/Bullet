@@ -130,3 +130,11 @@ fn a_form_has_its_own_clips() {
     let others = clip_of(&bytes, target(&attack, "mFalseConditionClipName"));
     assert_eq!(target(&others, "mTrueConditionClipName"), 0x2df4_c6bb);
 }
+
+#[test]
+fn a_clip_without_the_named_event_is_refused() {
+    let looks = clip_looks_of("Yasuo", &[9]);
+    let clips: Vec<u32> = looks[0].changes.iter().map(|change| change.clip).collect();
+    let result = clip_looks(&graph(&clips), GRAPH, &record(&["YasuoQ1"]), &looks).expect("parses");
+    assert_eq!(result, Err("clip_look_event_missing"));
+}

@@ -214,6 +214,9 @@ fn installed_skins_with_special_clips_follow_their_state() {
         ("Ekko", 19),
         ("Ekko", 56),
         ("Brand", 4),
+        ("Yasuo", 9),
+        ("Yasuo", 87),
+        ("Vayne", 64),
     ] {
         let champion = StandardChampion::open(&game, alias).expect("open the champion's archive");
         let main = alias.to_ascii_lowercase();
