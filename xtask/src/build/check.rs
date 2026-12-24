@@ -3,7 +3,24 @@ use crate::lint::file_size::run_file_size_check;
 use crate::{check_status, comments};
 use std::process::Command;
 
-pub(crate) fn run_check() {
+pub(crate) fn run_check(args: &[String]) {
+    match args.first().map(String::as_str) {
+        None => {
+            run_lint();
+            run_tests();
+        }
+        Some("lint") => run_lint(),
+        Some("test") => run_tests(),
+        Some(other) => {
+            eprintln!("[ERROR] check: unknown part '{other}'; use lint, test or nothing for both.");
+            std::process::exit(2);
+        }
+    }
+
+    println!("\n[OK] All requested checks passed with 100% success!");
+}
+
+fn run_lint() {
     println!(
         "==> Step 0/6: Error-handling sweep (every discarded Result justified), no comments in code and no code file over 400 lines..."
     );
@@ -52,7 +69,9 @@ pub(crate) fn run_check() {
         .status()
         .expect("failed to execute cargo clippy --features ltk");
     check_status("cargo clippy --features ltk", status);
+}
 
+fn run_tests() {
     println!("==> Step 4/6: Running workspace test suite (cargo test)...");
     let status = Command::new("cargo")
         .args(["test", "--workspace"])
@@ -74,6 +93,4 @@ pub(crate) fn run_check() {
         .status()
         .expect("failed to execute cargo test --features ltk");
     check_status("cargo test --features ltk", status);
-
-    println!("\n[OK] All workspace checks passed with 100% success!");
 }
