@@ -273,7 +273,7 @@ pub(crate) static HINDI: Text = Text {
     full_loading_title: "पूर्ण लोडिंग",
     full_loading_warning: "लोडिंग पूरी होने तक League of Legends न खोलें।",
     full_loading_planning: "गेम फ़ाइलें तैयार की जा रही हैं",
-    disk_full_body: "स्किन लोड नहीं हो रही हैं: गेम वाली ड्राइव लगभग भर गई है। उसमें कम से कम {n} GB खाली करें।",
+    disk_full_body: "हो सकता है कि स्किन लोड न हों: गेम वाली ड्राइव लगभग भर गई है। उसमें कम से कम {n} GB खाली करें।",
     full_loading_progress: "{percent}% · {total} में से {done} MiB",
     full_loading_eta: "लगभग {seconds} सेकंड बाकी",
     full_loading_progress_label: "लोडिंग की प्रगति",

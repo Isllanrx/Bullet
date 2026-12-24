@@ -294,7 +294,7 @@ Não: continua nesta versão; dá para atualizar depois pela página de download
     full_loading_title: "Carregamento completo",
     full_loading_warning: "Não abra o League of Legends até o carregamento terminar.",
     full_loading_planning: "Preparando os arquivos do jogo",
-    disk_full_body: "As skins não carregam: a unidade do jogo está quase cheia. Libere pelo menos {n} GB nela.",
+    disk_full_body: "As skins podem não carregar: a unidade do jogo está quase cheia. Libere pelo menos {n} GB nela.",
     full_loading_progress: "{percent}% · {done} de {total} MiB",
     full_loading_eta: "Cerca de {seconds} s restantes",
     full_loading_progress_label: "Progresso do carregamento",

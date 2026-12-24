@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 use tracing::{info, warn};
 
@@ -20,12 +20,41 @@ const STAGE_FREE_MARGIN: u64 = if cfg!(test) {
 const ONE_FILE_FREE_MARGIN: u64 = if cfg!(test) { 0 } else { 1024 * 1024 * 1024 };
 const MB: u64 = 1024 * 1024;
 
-static MISSING_MB: AtomicU64 = AtomicU64::new(0);
+#[derive(Clone, Copy, Default)]
+struct Shortage {
+    wanted: u64,
+    missing: u64,
+}
+
+impl Shortage {
+    fn after(self, free: u64, wanted: u64) -> Self {
+        let wanted = if free < wanted {
+            self.wanted.max(wanted)
+        } else if free < self.wanted {
+            self.wanted
+        } else {
+            0
+        };
+        Self {
+            wanted,
+            missing: wanted.saturating_sub(free),
+        }
+    }
+}
+
+static SHORTAGE: Mutex<Shortage> = Mutex::new(Shortage {
+    wanted: 0,
+    missing: 0,
+});
 
 #[must_use]
 pub fn missing_space_mb() -> Option<u64> {
-    Some(MISSING_MB.load(Ordering::Relaxed)).filter(|missing| *missing > 0)
+    let shortage = *SHORTAGE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    (shortage.missing > 0).then(|| shortage.missing.div_ceil(MB))
 }
+
 pub(super) const STAGE_NOW_MAX: u64 = 512 * 1024 * 1024;
 
 const SHARED_WADS: [&str; 7] = [
@@ -70,31 +99,29 @@ pub(super) fn copy_streaming(
 
 pub(super) fn enough_free_space(root: &Path, needed: u64, margin: u64) -> bool {
     let wanted = needed.saturating_add(margin);
-    match bullet_platform::fs::get_disk_free_space(root) {
-        Ok(free) if free < wanted => {
-            let missing_mb = (wanted - free).div_ceil(MB);
-            if MISSING_MB.swap(missing_mb, Ordering::Relaxed) == 0 {
-                warn!(
-                    root = %root.display(),
-                    needed_mb = needed / MB,
-                    free_mb = free / MB,
-                    missing_mb,
-                    "Not enough free space to prepare the game files; skins that need them are refused until there is"
-                );
-            }
-            false
-        }
-        Ok(free) => {
-            if MISSING_MB.swap(0, Ordering::Relaxed) > 0 {
-                info!(root = %root.display(), free_mb = free / MB, "There is room to prepare the game files again");
-            }
-            true
-        }
+    let free = match bullet_platform::fs::get_disk_free_space(root) {
+        Ok(free) => free,
         Err(e) => {
             warn!(root = %root.display(), error = %e, "Free space is unknown; the game files are not prepared");
-            false
+            return false;
         }
+    };
+    let mut shortage = SHORTAGE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let before = std::mem::replace(&mut *shortage, shortage.after(free, wanted));
+    if before.missing == 0 && shortage.missing > 0 {
+        warn!(
+            root = %root.display(),
+            needed_mb = needed / MB,
+            free_mb = free / MB,
+            missing_mb = shortage.missing.div_ceil(MB),
+            "Not enough free space to prepare the game files; skins that need them are refused until there is"
+        );
+    } else if before.missing > 0 && shortage.missing == 0 {
+        info!(root = %root.display(), free_mb = free / MB, "There is room to prepare the game files again");
     }
+    free >= wanted
 }
 
 pub(super) fn stage_one(
@@ -353,4 +380,19 @@ fn find_wad(game_dir: &Path, name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_small_file_that_fits_does_not_hide_that_the_shared_ones_do_not() {
+        let shared = Shortage::default().after(3, 11);
+        assert_eq!(shared.missing, 8);
+        assert_eq!(shared.after(3, 2).missing, 8);
+        assert_eq!(shared.after(6, 2).missing, 5);
+        assert_eq!(shared.after(11, 2).missing, 0);
+        assert_eq!(Shortage::default().after(3, 3).missing, 0);
+    }
 }

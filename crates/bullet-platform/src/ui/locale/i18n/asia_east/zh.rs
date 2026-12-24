@@ -273,7 +273,7 @@ pub(crate) static CHINESE_SIMPLIFIED: Text = Text {
     full_loading_title: "完整加载",
     full_loading_warning: "加载完成前请勿打开 League of Legends。",
     full_loading_planning: "正在准备游戏文件",
-    disk_full_body: "皮肤无法加载：游戏所在的磁盘空间不足。请至少释放 {n} GB。",
+    disk_full_body: "皮肤可能无法加载：游戏所在的磁盘空间不足。请至少释放 {n} GB。",
     full_loading_progress: "{percent}% · {done} / {total} MiB",
     full_loading_eta: "大约还剩 {seconds} 秒",
     full_loading_progress_label: "加载进度",

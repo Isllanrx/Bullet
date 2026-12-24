@@ -273,7 +273,7 @@ pub(crate) static ROMANIAN: Text = Text {
     full_loading_title: "Încărcare completă",
     full_loading_warning: "Nu deschide League of Legends până nu se termină încărcarea.",
     full_loading_planning: "Se pregătesc fișierele jocului",
-    disk_full_body: "Skinurile nu se încarcă: unitatea jocului este aproape plină. Eliberează cel puțin {n} GB pe ea.",
+    disk_full_body: "Este posibil ca skinurile să nu se încarce: unitatea jocului este aproape plină. Eliberează cel puțin {n} GB pe ea.",
     full_loading_progress: "{percent}% · {done} din {total} MiB",
     full_loading_eta: "Mai sunt circa {seconds} s",
     full_loading_progress_label: "Progresul încărcării",

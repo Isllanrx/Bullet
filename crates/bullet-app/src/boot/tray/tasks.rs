@@ -122,8 +122,9 @@ pub fn spawn_ltk_update_check(
     });
 }
 
-fn missing_gb(missing_mb: u64) -> u64 {
-    missing_mb.div_ceil(1024)
+fn low_space_to_tell(missing_mb: Option<u64>, told: &mut bool) -> Option<u64> {
+    let first = !std::mem::replace(told, missing_mb.is_some());
+    missing_mb.filter(|_| first).map(|mb| mb.div_ceil(1024))
 }
 
 fn tell_low_space(
@@ -132,12 +133,10 @@ fn tell_low_space(
     told: &mut bool,
 ) {
     let missing = bullet_inject::wadalign::staging::missing_space_mb();
-    if let Some(missing) = missing.filter(|_| !*told) {
-        let gb = missing_gb(missing).to_string();
-        let body = bullet_platform::i18n::fill(text.disk_full_body, "n", &gb);
+    if let Some(gb) = low_space_to_tell(missing, told) {
+        let body = bullet_platform::i18n::fill(text.disk_full_body, "n", &gb.to_string());
         tray.notify(text.full_loading_planning, &body);
     }
-    *told = missing.is_some();
 }
 
 pub fn spawn_tray_status(
@@ -225,4 +224,19 @@ pub fn spawn_log_drop_monitor(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::low_space_to_tell;
+
+    #[test]
+    fn low_space_is_told_once_and_again_only_after_it_came_back() {
+        let mut told = false;
+        assert_eq!(low_space_to_tell(None, &mut told), None);
+        assert_eq!(low_space_to_tell(Some(1025), &mut told), Some(2));
+        assert_eq!(low_space_to_tell(Some(900), &mut told), None);
+        assert_eq!(low_space_to_tell(None, &mut told), None);
+        assert_eq!(low_space_to_tell(Some(1), &mut told), Some(1));
+    }
 }

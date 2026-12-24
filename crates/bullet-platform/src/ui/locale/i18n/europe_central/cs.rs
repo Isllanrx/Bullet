@@ -273,7 +273,7 @@ pub(crate) static CZECH: Text = Text {
     full_loading_title: "Úplné načítání",
     full_loading_warning: "Neotevírejte League of Legends, dokud načítání neskončí.",
     full_loading_planning: "Příprava herních souborů",
-    disk_full_body: "Skiny se nenačítají: disk s hrou je téměř plný. Uvolněte na něm alespoň {n} GB.",
+    disk_full_body: "Skiny se nemusí načíst: disk s hrou je téměř plný. Uvolněte na něm alespoň {n} GB.",
     full_loading_progress: "{percent} % · {done} z {total} MiB",
     full_loading_eta: "Zbývá asi {seconds} s",
     full_loading_progress_label: "Průběh načítání",

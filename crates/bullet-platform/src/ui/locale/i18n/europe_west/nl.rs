@@ -273,7 +273,7 @@ pub(crate) static DUTCH: Text = Text {
     full_loading_title: "Volledig laden",
     full_loading_warning: "Open League of Legends pas als het laden klaar is.",
     full_loading_planning: "Spelbestanden voorbereiden",
-    disk_full_body: "Skins laden niet: de schijf van het spel is bijna vol. Maak er minstens {n} GB vrij.",
+    disk_full_body: "Skins laden mogelijk niet: de schijf van het spel is bijna vol. Maak er minstens {n} GB vrij.",
     full_loading_progress: "{percent}% · {done} van {total} MiB",
     full_loading_eta: "Nog ongeveer {seconds} s",
     full_loading_progress_label: "Laadvoortgang",
