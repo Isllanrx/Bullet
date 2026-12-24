@@ -1,9 +1,11 @@
 use bullet_wad::prop::parse_prop_file;
 use bullet_wad::prop::tree;
 
+use super::super::SpellState;
 use super::super::tests::{bin, entry, names, states};
 use super::bone_effects::{bone_effects, state_bone};
 use super::camera_effects::{camera_effects, camera_slot, mentions};
+use super::paired_effects::{paired_effect, sided_effect};
 use super::*;
 use crate::gear_toggle::{FIELD_HASH, hash_list, hash_value};
 use crate::vfx_markers::{FIELD_LINK, text};
@@ -134,6 +136,7 @@ fn a_camera_effect_names_its_spell_only_when_nothing_else_does() {
         ("Abc_Skin03_R_CameraOverlay_Dissipate", None),
         ("Abc_Skin03_R_Killed_CameraOverlay", None),
         ("Abc_Skin03_Z_Kill_CameraBoundVFX", None),
+        ("Abc_Skin03_Z_CameraBoundVFX", Some(3)),
         ("Abc_Skin03_Recall_CameraFlash", None),
         ("Camera", None),
     ] {
@@ -172,6 +175,17 @@ fn a_camera_effect_nobody_asks_for_plays_while_its_spell_lasts() {
 }
 
 #[test]
+fn a_camera_effect_without_a_spell_letter_needs_the_buff_of_the_ultimate() {
+    let found = unused(&["Abc_Skin03_Z_CameraBoundVFX"]);
+    let shown = |states: &[SpellState]| {
+        camera_effects(&generated("Abc_Skin03"), &found, states).expect("parses")
+    };
+    assert_eq!(shown(&states(&[])), Err("camera_effect_spell_unknown"));
+    let effects = shown(&states(&["AbcBomb"])).expect("shown").effects;
+    assert_eq!(effects[0].1, "AbcBomb");
+}
+
+#[test]
 fn two_camera_effects_for_one_spell_are_refused() {
     let found = unused(&["Abc_Skin03_R_CameraBoundVFX", "Abc_Skin03_R_CameraOverlay"]);
     let result = camera_effects(&generated("Abc_Skin03"), &found, &states(&[])).expect("parses");
@@ -190,4 +204,73 @@ fn only_effects_the_default_skin_lacks_are_the_skins_own() {
     assert_eq!(found.len(), 3);
     assert!(mentions(&effects_bin("Abc_Skin03"), h("hit")));
     assert!(!mentions(&effects_bin("Abc_Skin03"), h("absent")));
+}
+
+const JETS: [&str; 2] = ["L_Buffbone_Glb_Jetpack_Loc", "R_Buffbone_Glb_Jetpack_Roc"];
+
+fn paired(
+    effects: &[&str],
+    own: &[&str],
+    default: &[&str],
+    states: &[SpellState],
+) -> Result<super::paired_effects::PairedEffect, &'static str> {
+    paired_effect(
+        &generated("Abc_Skin03"),
+        &unused(effects),
+        &names(own),
+        &names(default),
+        states,
+    )
+    .expect("parses")
+}
+
+#[test]
+fn an_effect_of_a_new_pair_of_bones_plays_on_both_while_the_buff_lasts() {
+    let shown = paired(
+        &["Abc_Skin03_R_LeftJet", "Abc_Skin03_Q_hit"],
+        &JETS,
+        &["Root"],
+        &states(&["AbcBomb"]),
+    )
+    .expect("shown");
+    assert_eq!(shown.effect, "Abc_Skin03_R_LeftJet");
+    assert_eq!(shown.buff, "AbcBomb");
+    assert_eq!(shown.bones, JETS.map(str::to_owned));
+    let held = conditions(&shown.skin);
+    assert_eq!(held.len(), 1);
+    let fields = held[0].fields().expect("fields");
+    let owner = tree::field(fields, h("OwnerCondition")).expect("condition");
+    assert_eq!(owner.class(), Some(h("HasBuffDynamicMaterialBoolDriver")));
+    let effects = tree::field(fields, h("PersistentVfxs"))
+        .and_then(Value::items)
+        .expect("effects");
+    assert_eq!(effects.len(), 2);
+}
+
+#[test]
+fn a_pair_that_is_not_certain_is_refused() {
+    let jet = ["Abc_Skin03_R_LeftJet"];
+    let all = states(&[]);
+    assert_eq!(paired(&jet, &JETS, &JETS, &all), Err("no_paired_effect"));
+    assert_eq!(paired(&jet, &JETS[..1], &[], &all), Err("no_paired_effect"));
+    assert_eq!(
+        paired(&jet, &["L_Jetpack", "R_Jetpack"], &[], &all),
+        Err("no_paired_effect")
+    );
+    assert_eq!(
+        paired(
+            &["Abc_Skin03_R_LeftJet", "Abc_Skin03_R_RightJet"],
+            &JETS,
+            &[],
+            &all
+        ),
+        Err("paired_effects_ambiguous")
+    );
+    assert_eq!(
+        paired(&jet, &JETS, &[], &[]),
+        Err("paired_effect_buff_unknown")
+    );
+    for name in ["Abc_Skin03_R_Jet", "Abc_Skin03_R_LeftJet_child", "Left"] {
+        assert_eq!(sided_effect(name), None, "{name}");
+    }
 }

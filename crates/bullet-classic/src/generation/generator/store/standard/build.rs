@@ -58,7 +58,7 @@ impl StandardChampion {
             "generator": reuse::generator_stamp(),
             "options": format!("{:?}", self.options),
             "baseskin_rebase": 12,
-            "state_variants": 2,
+            "state_variants": 3,
         });
         let claim = reuse::Claim::wait_for(&final_dir);
         let Some(rebuild) = reuse::stale_reason(&final_dir, &key) else {

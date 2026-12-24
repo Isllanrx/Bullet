@@ -10,10 +10,35 @@ use crate::vfx_markers::{FIELD_EMBED, FIELD_LIST2, embed, raw_text};
 
 pub mod bone_effects;
 pub mod camera_effects;
+pub mod effect_keys;
+pub mod paired_effects;
 
 const SKIN_CLASS: &str = "SkinCharacterDataProperties";
+const SLOT_LETTERS: [&str; 4] = ["q", "w", "e", "r"];
+const MIN_WORD: usize = 3;
 
 pub type EffectKeys = BTreeMap<u32, u32>;
+
+fn words(name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut last_lower = false;
+    for ch in name.chars() {
+        if !ch.is_ascii_alphabetic() {
+            last_lower = false;
+            out.push(String::new());
+            continue;
+        }
+        if out.is_empty() || (ch.is_ascii_uppercase() && last_lower) {
+            out.push(String::new());
+        }
+        if let Some(word) = out.last_mut() {
+            word.push(ch.to_ascii_lowercase());
+        }
+        last_lower = ch.is_ascii_lowercase();
+    }
+    out.retain(|word| word.len() >= MIN_WORD);
+    out
+}
 
 fn resolver_of(file: &PropFile) -> Result<Option<(usize, EffectKeys)>, ClassicError> {
     for (at, entry) in file.entries.iter().enumerate() {
@@ -59,7 +84,7 @@ pub fn system_names(
     Ok(out)
 }
 
-fn held(condition: Value, effect: Vec<Field>) -> Vec<Field> {
+fn held(condition: Value, effects: Vec<Vec<Field>>) -> Vec<Field> {
     vec![
         named("OwnerCondition", condition),
         named(
@@ -67,7 +92,10 @@ fn held(condition: Value, effect: Vec<Field>) -> Vec<Field> {
             Value::List {
                 kind: FIELD_LIST2,
                 element: FIELD_EMBED,
-                items: vec![embed("PersistentVfxData", effect)],
+                items: effects
+                    .into_iter()
+                    .map(|effect| embed("PersistentVfxData", effect))
+                    .collect(),
             },
         ),
     ]
