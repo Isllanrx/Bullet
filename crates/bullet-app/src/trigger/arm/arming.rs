@@ -129,7 +129,13 @@ impl InjectionTrigger {
                 None => None,
             }
         };
-        let (armed, lcu_skin) = tokio::join!(self.build_and_arm(key, &exclude), registration);
+        let staging = async {
+            if (entry_id.is_some() || custom_skin_here) && !is_classic(champ_id) {
+                self.stage_champions_ahead(key).await;
+            }
+        };
+        let (armed, lcu_skin, ()) =
+            tokio::join!(self.build_and_arm(key, &exclude), registration, staging);
         bullet_app::host::log_resource_sample("arm_end");
         let Some((overlay, build, provider)) = armed else {
             debug!(
