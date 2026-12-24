@@ -9,6 +9,8 @@ use crate::gear_toggle::h;
 use crate::special_looks::special_looks_of;
 use crate::vfx_markers::raw_text;
 
+mod forms;
+
 const DEFAULT_GAME: &str = r"D:\Riot Games\League of Legends\Game";
 
 fn installed_game() -> Option<PathBuf> {
@@ -139,20 +141,6 @@ fn screen_effect_spells(conditions: &[Value]) -> Vec<String> {
 }
 
 #[test]
-fn installed_skins_with_three_forms_cycle_all_of_them() {
-    let Some(game) = installed_game() else {
-        return;
-    };
-    let last_form = h("BulletSwap2").to_le_bytes();
-    for (alias, skin) in [("Jinx", 60), ("Kaisa", 71), ("Ahri", 86)] {
-        let cycles = generated(&game, alias, skin)
-            .iter()
-            .any(|(_, bytes)| bytes.windows(4).any(|w| w == last_form));
-        assert!(cycles, "{alias} {skin}");
-    }
-}
-
-#[test]
 fn installed_skins_get_the_screen_effect_of_their_spell() {
     let Some(game) = installed_game() else {
         return;
@@ -187,27 +175,6 @@ fn the_installed_garen_skins_light_both_jets_while_the_q_lasts() {
         let mut spells = Vec::new();
         held.iter().for_each(|c| scripts(c, &mut spells));
         assert!(spells.contains(&"GarenQ".to_owned()), "{skin}: {spells:?}");
-    }
-}
-
-#[test]
-fn an_installed_skin_with_forms_throws_a_full_effect() {
-    let Some(game) = installed_game() else {
-        return;
-    };
-    for skin in [29, 30] {
-        let full = generated(&game, "Katarina", skin).iter().any(|(_, bytes)| {
-            let entries = parse_prop_file(bytes).map_or_else(|_| Vec::new(), |file| file.entries);
-            entries.iter().any(|e| {
-                let thrown = effect_behind(bytes, 0xc6e4_f072);
-                let fields = tree::parse_fields(&e.body).expect("fields");
-                Some(e.key_hash) == thrown
-                    && tree::field(&fields, h("complexEmitterDefinitionData"))
-                        .and_then(Value::items)
-                        .is_some_and(|emitters| emitters.len() >= 6)
-            })
-        });
-        assert!(full, "{skin}");
     }
 }
 
