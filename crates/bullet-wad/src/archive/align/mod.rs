@@ -14,8 +14,9 @@ pub use bnk::{
 };
 pub use chunk::{
     AlignError, AlignStats, GameSlot, SKIP_MAGIC, SKIPPABLE_HEADER, SlotSpec, align_raw_chunk,
-    align_zstd_chunk, align_zstd_compressed, peek_align_stats, rearm_cache_warnings,
-    set_large_chunk_cache_dir, slots_from_wad, take_align_stats,
+    align_zstd_chunk, align_zstd_chunk_from, align_zstd_compressed, peek_align_stats,
+    rearm_cache_warnings, set_large_chunk_cache_dir, slots_from_wad, take_align_stats,
+    zstd_frame_len,
 };
 pub use constructions::{
     Construction, SolveError, choose_construction, prefix_budget, solve_xxh3_64_at_block,

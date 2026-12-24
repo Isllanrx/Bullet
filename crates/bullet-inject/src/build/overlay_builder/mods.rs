@@ -148,41 +148,47 @@ pub(super) fn drop_entries_identical_to_game(
     game: &BTreeMap<String, GameWad>,
     base_name: &str,
     entries: &BTreeMap<u64, WriterEntry>,
-) -> BTreeMap<u64, WriterEntry> {
+) -> (BTreeMap<u64, WriterEntry>, BTreeMap<u64, u64>) {
+    let mut game_checksums = BTreeMap::new();
     let Some(base) = game.get(base_name) else {
-        return entries.clone();
+        return (entries.clone(), game_checksums);
     };
     let base_wad = match WadFile::open(&base.path) {
         Ok(wad) => wad,
         Err(e) => {
             stats::failed(stats::Failure::GameRead);
             warn!(wad = %base.path.display(), error = %e, "Game WAD unreadable; mod entries are not compared against it");
-            return entries.clone();
+            return (entries.clone(), game_checksums);
         }
     };
-    entries
+    let different = entries
         .iter()
         .filter(|(hash, entry)| {
-            let same_size = base.contains(**hash)
-                && base_wad
-                    .entry(**hash)
-                    .is_some_and(|game| game.uncompressed_size as u64 == entry.uncompressed_size);
-            let identical = same_size
-                && base_wad
-                    .read(**hash)
-                    .unwrap_or_else(|e| {
-                        if stats::failed(stats::Failure::GameRead) {
-                            warn!(wad = %base.path.display(), error = %e, "A game entry could not be read; the mod's copy of it is used without comparing");
-                        }
-                        None
-                    })
-                    .is_some_and(|game_bytes| {
-                        decoded_mod_entry(entry).is_some_and(|mod_bytes| mod_bytes == game_bytes)
-                    });
+            let same_size = base_wad.entry(**hash).filter(|game| {
+                base.contains(**hash) && game.uncompressed_size as u64 == entry.uncompressed_size
+            });
+            let Some(game_entry) = same_size else {
+                return true;
+            };
+            let identical = base_wad
+                .read(**hash)
+                .unwrap_or_else(|e| {
+                    if stats::failed(stats::Failure::GameRead) {
+                        warn!(wad = %base.path.display(), error = %e, "A game entry could not be read; the mod's copy of it is used without comparing");
+                    }
+                    None
+                })
+                .is_some_and(|game_bytes| {
+                    decoded_mod_entry(entry).is_some_and(|mod_bytes| mod_bytes == game_bytes)
+                });
+            if identical {
+                game_checksums.insert(**hash, game_entry.checksum);
+            }
             !identical
         })
         .map(|(hash, entry)| (*hash, entry.clone()))
-        .collect()
+        .collect();
+    (different, game_checksums)
 }
 
 pub struct OverlayEntry {

@@ -1,7 +1,12 @@
+mod outcome;
+
+pub use outcome::{PatchStats, entry_outcomes, report_unplaced};
+
+use super::borrow::Refusal;
 use super::plan::ModEntry;
 use super::stats::entry_name;
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const KEPT_CAP: usize = 20;
 
@@ -125,6 +130,7 @@ pub fn vo_locales(paths: impl IntoIterator<Item = impl AsRef<str>>) -> String {
 pub enum KeptReason {
     Dropped,
     NoSlot,
+    PoolFull,
     NotPlaced,
 }
 
@@ -134,6 +140,7 @@ impl KeptReason {
         match self {
             Self::Dropped => "borrowed slot dropped, no placed BIN points at it",
             Self::NoSlot => "no host slot large enough",
+            Self::PoolFull => "every donor slot that fits it is taken",
             Self::NotPlaced => "no slot took it",
         }
     }
@@ -146,6 +153,7 @@ pub struct ContentReport {
     pub kept: Vec<String>,
     pub kept_total: usize,
     pub kept_bytes: u64,
+    pub unreferenced: usize,
 }
 
 #[must_use]
@@ -167,6 +175,8 @@ pub fn report(
     placed: &HashSet<u64>,
     overflow: &[usize],
     dropped: &[u64],
+    refused: &HashMap<u64, Refusal>,
+    unreferenced: &HashSet<u64>,
 ) -> ContentReport {
     let no_slot: HashSet<u64> = overflow
         .iter()
@@ -177,6 +187,7 @@ pub fn report(
     let mut rows = [(0usize, 0usize, 0u64); KINDS.len()];
     let mut kept: Vec<(usize, String)> = Vec::new();
     let mut kept_bytes = 0u64;
+    let mut unreferenced_total = 0usize;
     for entry in entries {
         let kind = Kind::of(&entry.path);
         let size = entry.uncompressed_size as u64;
@@ -187,8 +198,14 @@ pub fn report(
             row.0 += 1;
             continue;
         }
+        if unreferenced.contains(&entry.hash) {
+            unreferenced_total += 1;
+            continue;
+        }
         let reason = if dropped.contains(&entry.hash) {
             KeptReason::Dropped
+        } else if refused.get(&entry.hash) == Some(&Refusal::PoolFull) {
+            KeptReason::PoolFull
         } else if no_slot.contains(&entry.hash) {
             KeptReason::NoSlot
         } else {
@@ -226,6 +243,7 @@ pub fn report(
         kept,
         kept_total,
         kept_bytes,
+        unreferenced: unreferenced_total,
     }
 }
 

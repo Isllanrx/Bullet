@@ -1,3 +1,5 @@
+mod assign;
+
 use super::super::place::*;
 use crate::build::wadalign::host_index::HostSlot;
 use bullet_wad::align::SlotSpec;
