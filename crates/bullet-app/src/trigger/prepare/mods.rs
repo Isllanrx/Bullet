@@ -48,6 +48,41 @@ impl InjectionTrigger {
         })
     }
 
+    pub(crate) async fn stage_custom_mods(
+        &self,
+        selection: bullet_core::mods::ModSelection,
+        champions: Vec<u32>,
+    ) -> Vec<String> {
+        let roots = self.paths.mod_roots.clone();
+        let mods_dir = self.paths.mods_dir.clone();
+        let game_dir = self.effective_game_dir(None);
+        let staging = super::Prep::current().staging();
+        let staged = tokio::task::spawn_blocking(move || {
+            let mut staged: Vec<String> = Vec::new();
+            for champion in champions {
+                let champion = Some(champion);
+                let catalog = bullet_core::mods::scan_catalog(&roots, champion, &|_| true);
+                for name in bullet_app::mods_store::stage_selected_keep_existing(
+                    &catalog, &selection, champion, &mods_dir, &staged, staging,
+                ) {
+                    if !staged.contains(&name) {
+                        staged.push(name);
+                    }
+                }
+            }
+            bullet_app::mods_store::prune_stale_staged(&mods_dir, &staged);
+
+            let staged =
+                bullet_inject::gamedata::materialize_gamedata_mods(staged, &mods_dir, &game_dir);
+            drop_incompatible_mods(staged, &mods_dir, &game_dir)
+        })
+        .await;
+        staged.unwrap_or_else(|e| {
+            warn!(error = %e, "Custom mod staging task failed; continuing without them");
+            Vec::new()
+        })
+    }
+
     pub(crate) async fn collect_mods(
         &self,
         key: ArmKey,
@@ -128,42 +163,11 @@ impl InjectionTrigger {
                     "Mod selection changed since the build was scheduled"
                 );
             }
-            let roots = self.paths.mod_roots.clone();
-            let mods_dir = self.paths.mods_dir.clone();
-            let game_dir = self.effective_game_dir(None);
-            let staging = super::Prep::current().staging();
-            let staged = tokio::task::spawn_blocking(move || {
-                let mut staged: Vec<String> = Vec::new();
-                for champion in champions {
-                    let champion = Some(champion);
-                    let catalog = bullet_core::mods::scan_catalog(&roots, champion, &|_| true);
-                    for name in bullet_app::mods_store::stage_selected_keep_existing(
-                        &catalog, &selection, champion, &mods_dir, &staged, staging,
-                    ) {
-                        if !staged.contains(&name) {
-                            staged.push(name);
-                        }
-                    }
-                }
-                bullet_app::mods_store::prune_stale_staged(&mods_dir, &staged);
-
-                let staged = bullet_inject::gamedata::materialize_gamedata_mods(
-                    staged, &mods_dir, &game_dir,
-                );
-                drop_incompatible_mods(staged, &mods_dir, &game_dir)
-            })
-            .await;
-            match staged {
-                Ok(staged) => {
-                    for name in &staged {
-                        other_mod_paths.push(self.paths.mods_dir.join(name));
-                    }
-                    mods.extend(staged);
-                }
-                Err(e) => {
-                    warn!(error = %e, "Custom mod staging task failed; continuing without them")
-                }
+            let staged = self.stage_custom_mods(selection, champions).await;
+            for name in &staged {
+                other_mod_paths.push(self.paths.mods_dir.join(name));
             }
+            mods.extend(staged);
         }
 
         if key.tft != 0 {
