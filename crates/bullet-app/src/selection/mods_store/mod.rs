@@ -261,12 +261,13 @@ pub fn save_selection(state_dir: &Path, selection: &ModSelection) {
 
 pub mod explore;
 mod import;
+mod kept;
 mod stage;
 
 pub use import::{ImportRefusal, import_archive};
 pub(crate) use stage::{STAGING_HEADROOM, unpack_modpkg, unpacked_size};
+pub use stage::{Staging, prune_stale_staged, stage_selected, stage_selected_keep_existing};
 use stage::{is_modpkg_file, read_modpkg};
-pub use stage::{prune_stale_staged, stage_selected, stage_selected_keep_existing};
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -355,6 +355,8 @@ impl InjectionTrigger {
                     &map_selection,
                     None,
                     &mods_dir,
+                    &[],
+                    bullet_app::mods_store::Staging::InBackground,
                 );
                 let staged = bullet_inject::gamedata::materialize_gamedata_mods(
                     staged, &mods_dir, &game_dir,

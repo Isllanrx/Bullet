@@ -24,6 +24,16 @@ fn bank_kind_classifies_events_audio_and_other() {
 }
 
 #[test]
+fn a_map_without_its_own_donor_list_uses_the_rift_one() {
+    for id in [12, 30, 453] {
+        assert_eq!(donor_map(Some(id)), id);
+    }
+    for id in [None, Some(0), Some(11), Some(21), Some(22), Some(35)] {
+        assert_eq!(donor_map(id), 11);
+    }
+}
+
+#[test]
 fn discovers_champion_and_map_bank_donors_excluding_referenced_ones() {
     let champ_used =
         "assets/sounds/wwise2016/sfx/characters/viego/skins/skin43/viego_skin43_sfx_events.bnk";

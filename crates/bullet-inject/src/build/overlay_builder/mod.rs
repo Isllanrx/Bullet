@@ -54,6 +54,7 @@ impl GameWad {
 type GameIndexMap = BTreeMap<String, GameWad>;
 
 mod game_index;
+mod merge;
 mod mods;
 mod report;
 mod store;
@@ -62,10 +63,22 @@ use game_index::*;
 pub use game_index::{
     ReadAhead, get_or_index_game, persist_game_index_in, prewarm_game_index, read_wads_ahead,
 };
+use merge::*;
 use mods::*;
 pub use mods::{OverlayEntry, plan_entries};
 use report::*;
 use store::*;
+
+#[must_use]
+pub fn game_identity(game_dir: &Path) -> Option<u64> {
+    let mut files = Vec::new();
+    let unlisted = collect_game_wads(&game_dir.join("DATA").join("FINAL"), &mut files);
+    if !unlisted.is_empty() || files.is_empty() {
+        return None;
+    }
+    files.sort();
+    Some(files_fingerprint(game_dir, &files))
+}
 
 #[derive(Debug, Clone)]
 struct ModMount {
@@ -96,6 +109,7 @@ fn plan(
     mods_dir: &Path,
     mods: &[String],
     cancel: &AtomicBool,
+    merge: Merge,
 ) -> Result<Planned, InjectError> {
     let started = Instant::now();
     let cancelled = || cancel.load(Ordering::Relaxed);
@@ -149,7 +163,7 @@ fn plan(
     let mut overlay: BTreeMap<String, OverlayWad> = BTreeMap::new();
     let mut mounts = MountRoles::default();
     for index in &queue {
-        if !add_overlay_mod(&game, index, &mut overlay, &mut mounts)? {
+        if !add_overlay_mod(&game, index, &mut overlay, &mut mounts, merge, cancel)? {
             no_op.push(&index.name);
         }
         if cancelled() {
@@ -175,7 +189,15 @@ fn plan(
             "Mods replace the same entries; the mod later in the list wins"
         );
     }
-    log_shared_copies(&game, &mounts, mods);
+    if merge == Merge::Overlay {
+        log_shared_copies(&game, &mounts, mods);
+    } else if !mounts.shared.is_empty() {
+        debug!(
+            mods = ?mods,
+            shared_wads = mounts.shared.len(),
+            "Game WADs that share entries with the mods take those entries too"
+        );
+    }
     if mounts.identical > 0 {
         debug!(
             mods = ?mods,
@@ -196,7 +218,8 @@ pub fn build(
     cancel: &AtomicBool,
 ) -> Result<NativeBuild, InjectError> {
     let started = Instant::now();
-    let (game, overlay, (indexed, mods_time)) = plan(game_dir, mods_dir, mods, cancel)?;
+    let (game, overlay, (indexed, mods_time)) =
+        plan(game_dir, mods_dir, mods, cancel, Merge::Overlay)?;
     let cancelled = || cancel.load(Ordering::Relaxed);
     let stop = || InjectError::Cancelled;
 
@@ -267,121 +290,6 @@ pub fn build(
         "Native overlay built"
     );
     Ok(build)
-}
-
-fn add_overlay_mod(
-    game: &BTreeMap<String, GameWad>,
-    index: &ModIndex,
-    overlay: &mut BTreeMap<String, OverlayWad>,
-    mounts: &mut MountRoles,
-) -> Result<bool, InjectError> {
-    let mut merged = false;
-    for (mount, content) in &index.mounts {
-        let base_name = match game.get(mount) {
-            Some(_) => mount.clone(),
-            None => find_by_overlap(game, &content.entries).ok_or_else(|| {
-                InjectError::Overlay(format!(
-                    "mod '{}': no game WAD for '{mount}' (no name match, no shared entry)",
-                    index.name
-                ))
-            })?,
-        };
-
-        let effective = drop_entries_identical_to_game(game, &base_name, &content.entries);
-        let dropped = content.entries.len() - effective.len();
-        mounts.identical += dropped;
-        if dropped > 0 {
-            debug!(
-                mod_name = %index.name,
-                mount = %mount,
-                dropped,
-                "Mod entries identical to the game were dropped (no-ops, #165)"
-            );
-        }
-
-        let entries = effective;
-        if entries.is_empty() {
-            debug!(
-                mod_name = %index.name,
-                mount = %mount,
-                "Nothing of this mount is merged (identical to the game)"
-            );
-            continue;
-        }
-
-        merged = true;
-        let base = clone_into(overlay, game, &base_name)?;
-        for (hash, entry) in &entries {
-            base.writer.insert(*hash, entry.clone());
-            if let Some(p) = content.paths.get(hash) {
-                base.paths.entry(*hash).or_insert_with(|| p.clone());
-            }
-        }
-        mounts.bases.insert(base_name.clone());
-
-        let base_is_tft = is_tft_mount(&base_name);
-        for (other_name, other) in game {
-            if *other_name == base_name || (!base_is_tft && is_tft_mount(other_name)) {
-                continue;
-            }
-            let shared: Vec<(&u64, &WriterEntry)> = entries
-                .iter()
-                .filter(|(hash, _)| other.contains(**hash))
-                .collect();
-            if shared.is_empty() {
-                continue;
-            }
-            debug!(
-                mod_name = %index.name,
-                mount = %other_name,
-                shared = shared.len(),
-                "Game WAD shares entries with the mod; copied into the overlay too"
-            );
-            let copy = clone_into(overlay, game, other_name)?;
-            for (hash, entry) in shared {
-                copy.writer.insert(*hash, entry.clone());
-                if let Some(p) = content.paths.get(hash) {
-                    copy.paths.entry(*hash).or_insert_with(|| p.clone());
-                }
-            }
-            mounts.shared.insert(other_name.clone());
-        }
-    }
-    Ok(merged)
-}
-
-fn clone_into<'a>(
-    overlay: &'a mut BTreeMap<String, OverlayWad>,
-    game: &BTreeMap<String, GameWad>,
-    name: &str,
-) -> Result<&'a mut OverlayWad, InjectError> {
-    if !overlay.contains_key(name) {
-        let source = game
-            .get(name)
-            .ok_or_else(|| InjectError::Overlay(format!("game mount '{name}' vanished")))?;
-        let wad = WadFile::open_toc_only(&source.path).map_err(|e| {
-            InjectError::Overlay(format!(
-                "could not read game WAD '{}': {e}",
-                source.path.display()
-            ))
-        })?;
-        let mut writer = WadWriter::rebased_on(&wad);
-        let index = writer.add_source(&source.path);
-        for entry in wad.toc() {
-            writer.insert(entry.path_hash, WriterEntry::from_wad(index, entry));
-        }
-        overlay.insert(
-            name.to_owned(),
-            OverlayWad {
-                relpath: source.relpath.clone(),
-                writer,
-                paths: BTreeMap::new(),
-            },
-        );
-    }
-    overlay
-        .get_mut(name)
-        .ok_or_else(|| InjectError::Overlay(format!("overlay mount '{name}' vanished")))
 }
 
 #[cfg(test)]

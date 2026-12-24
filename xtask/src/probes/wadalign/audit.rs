@@ -3,8 +3,9 @@ use bullet_classic::generator::StandardChampion;
 use bullet_classic::loading_name::{LoadingNamePick, build_loading_name_mod};
 use bullet_inject::overlay_builder::plan_entries;
 use bullet_inject::wadalign::borrow::scan_decoded;
-use bullet_inject::wadalign::{WadAlignInput, build_patch_with_stats};
+use bullet_inject::wadalign::{WadAlignInput, WadAlignPatch, build_patch_with_stats};
 use bullet_wad::CompressionType;
+use bullet_wad::hash::content_checksum;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -22,6 +23,37 @@ struct AuditTotals {
     with_dropped: usize,
     failed: usize,
     records: Vec<serde_json::Value>,
+    digests: Vec<String>,
+}
+
+struct Options {
+    with_loading_name: bool,
+    stride: usize,
+    digests: Option<PathBuf>,
+}
+
+fn patch_digest(alias: &str, skin: u32, patch: &WadAlignPatch) -> String {
+    let mut wads: Vec<String> = patch
+        .wads
+        .iter()
+        .map(|(path, slots)| {
+            let mut written = Vec::with_capacity(slots.len() * 16);
+            for slot in slots {
+                written.extend_from_slice(&slot.data_offset.to_le_bytes());
+                written.extend_from_slice(&content_checksum(&slot.chunk).to_le_bytes());
+            }
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            format!("{name}={}:{:016x}", slots.len(), content_checksum(&written))
+        })
+        .collect();
+    wads.sort();
+    format!(
+        "{alias}:{skin}\t{}\t{}",
+        patch.slot_count(),
+        wads.join("\t")
+    )
 }
 
 fn champion_aliases(game_dir: &Path, filters: &[String]) -> Vec<String> {
@@ -45,8 +77,8 @@ fn champion_aliases(game_dir: &Path, filters: &[String]) -> Vec<String> {
 fn audit_champion(
     game_dir: &Path,
     staging: &Path,
-    alias: &str,
-    with_loading_name: bool,
+    (position, alias): (usize, &str),
+    options: &Options,
 ) -> AuditTotals {
     let mut out = AuditTotals::default();
     let Ok(champion) = StandardChampion::open(game_dir, alias) else {
@@ -58,6 +90,9 @@ fn audit_champion(
         .skin_numbers(MAX_SKIN_NUMBER)
         .into_iter()
         .filter(|n| *n != 0)
+        .enumerate()
+        .filter(|(at, _)| (position + at) % options.stride == 0)
+        .map(|(_, skin)| skin)
         .collect();
     for skin in skins {
         out.total += 1;
@@ -74,7 +109,7 @@ fn audit_champion(
             }
         };
         let mut active_mods = vec![folder.clone()];
-        if with_loading_name {
+        if options.with_loading_name {
             let pick = LoadingNamePick {
                 mod_folder: staging.join(&folder),
                 skin_id: 1000 + skin,
@@ -125,6 +160,9 @@ fn audit_champion(
             .collect();
         match build_patch_with_stats(game_dir, &inputs, &cancel) {
             Ok((patch, stats)) => {
+                if options.digests.is_some() {
+                    out.digests.push(patch_digest(alias, skin, &patch));
+                }
                 let integrity_errors = integrity::verify_patch_bit_for_bit(game_dir, &patch);
                 let is_ok = !patch.is_empty()
                     && stats.dropped == 0
@@ -168,15 +206,24 @@ fn audit_champion(
 }
 
 pub(crate) fn run_wadalign_audit(args: &[String]) {
-    let mut with_loading_name = false;
+    let mut options = Options {
+        with_loading_name: false,
+        stride: 1,
+        digests: None,
+    };
     let mut cleaned = Vec::new();
-    for arg in args {
-        if arg == "--loading-name" {
-            with_loading_name = true;
-        } else {
-            cleaned.push(arg.clone());
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--loading-name" => options.with_loading_name = true,
+            "--stride" => {
+                options.stride = iter.next().and_then(|n| n.parse().ok()).unwrap_or(1).max(1);
+            }
+            "--digests" => options.digests = iter.next().map(PathBuf::from),
+            _ => cleaned.push(arg.clone()),
         }
     }
+    let options = &options;
     let (game_dir, out_arg, filters) = parse_root(&cleaned);
     let aliases = champion_aliases(&game_dir, &filters);
     if aliases.is_empty() {
@@ -213,7 +260,7 @@ pub(crate) fn run_wadalign_audit(args: &[String]) {
                     let Some(alias) = aliases.get(idx) else {
                         break;
                     };
-                    let part = audit_champion(game_dir, &worker_dir, alias, with_loading_name);
+                    let part = audit_champion(game_dir, &worker_dir, (idx, alias), options);
                     if let Ok(mut guard) = totals.lock() {
                         guard.done_champions += 1;
                         guard.total += part.total;
@@ -222,6 +269,7 @@ pub(crate) fn run_wadalign_audit(args: &[String]) {
                         guard.with_dropped += part.with_dropped;
                         guard.failed += part.failed;
                         guard.records.extend(part.records);
+                        guard.digests.extend(part.digests);
                         if guard.done_champions % 15 == 0 || guard.done_champions == champ_count {
                             println!(
                                 "  progress: {}/{champ_count} champions ({} skins, clean={}, unplaced={}, dropped={}, failed={})",
@@ -242,7 +290,12 @@ pub(crate) fn run_wadalign_audit(args: &[String]) {
 
     let _ = std::fs::remove_dir_all(&staging); // ignore-ok: scratch root cleanup
     let elapsed_s = started.elapsed().as_secs_f64();
-    let final_totals = totals.into_inner().expect("audit totals mutex");
+    let mut final_totals = totals.into_inner().expect("audit totals mutex");
+    if let Some(path) = &options.digests {
+        final_totals.digests.sort();
+        std::fs::write(path, final_totals.digests.join("\n")).expect("write digests");
+        println!("Digests written to {}", path.display());
+    }
     println!(
         "WadAlign audit complete in {elapsed_s:.1}s ({workers} threads): champions={champ_count} skins={} clean={} with_unplaced={} with_dropped={} failed={}",
         final_totals.total,

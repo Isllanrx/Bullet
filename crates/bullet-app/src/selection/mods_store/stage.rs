@@ -80,7 +80,38 @@ pub(crate) fn unpack_modpkg(path: &Path, name: &str, into: &Path) -> Result<usiz
     Ok(wads.len() + 1)
 }
 
-pub(super) fn stage_one(entry: &ModEntry, mods_dir: &Path) -> Result<String, String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Staging {
+    ForTheArm,
+    InBackground,
+}
+
+pub(super) fn make_room<E>(
+    mods_dir: &Path,
+    in_use: &[String],
+    staging: Staging,
+    needed: u64,
+    free_space: &dyn Fn() -> Result<u64, E>,
+) -> Result<u64, E> {
+    let mut free = free_space()?;
+    let recent = kept::kept_in(mods_dir, in_use, false);
+    let only_this_arm = (staging == Staging::ForTheArm).then(|| in_use.to_vec());
+    for keep in std::iter::once(recent).chain(only_this_arm) {
+        if free >= needed {
+            break;
+        }
+        remove_stale_staged(mods_dir, &keep);
+        free = free_space()?;
+    }
+    Ok(free)
+}
+
+pub(super) fn stage_one(
+    entry: &ModEntry,
+    mods_dir: &Path,
+    in_use: &[String],
+    staging: Staging,
+) -> Result<String, String> {
     match entry.package {
         ModPackage::Directory => {
             let name = staged_name(&entry.id, "dir");
@@ -106,8 +137,11 @@ pub(super) fn stage_one(entry: &ModEntry, mods_dir: &Path) -> Result<String, Str
                     "the archive declares {unpacked} bytes, more than a mod may unpack to"
                 ));
             }
-            match bullet_platform::fs::get_disk_free_space(mods_dir) {
-                Ok(free) if free < unpacked.saturating_add(STAGING_HEADROOM) => {
+            let needed = unpacked.saturating_add(STAGING_HEADROOM);
+            match make_room(mods_dir, in_use, staging, needed, &|| {
+                bullet_platform::fs::get_disk_free_space(mods_dir)
+            }) {
+                Ok(free) if free < needed => {
                     return Err(format!(
                         "not enough free disk space ({free} bytes) to unpack {unpacked} bytes"
                     ));
@@ -167,6 +201,8 @@ pub fn stage_selected_keep_existing(
     selection: &ModSelection,
     champion_id: Option<ChampionId>,
     mods_dir: &Path,
+    in_use: &[String],
+    staging: Staging,
 ) -> Vec<String> {
     let _guard = STAGING_LOCK
         .lock()
@@ -177,14 +213,17 @@ pub fn stage_selected_keep_existing(
     }
 
     let mut staged = Vec::new();
+    let mut held = in_use.to_vec();
     for id in selection.ordered_ids(champion_id) {
         let Some(entry) = catalog.find(id) else {
             warn!(mod_id = %id, "Selected custom mod is no longer on disk; skipping it");
             continue;
         };
         let started = std::time::Instant::now();
-        match stage_one(entry, mods_dir) {
+        match stage_one(entry, mods_dir, &held, staging) {
             Ok(name) => {
+                kept::note_used(&mods_dir.join(&name));
+                held.push(name.clone());
                 info!(
                     mod_id = %entry.id,
                     category = ?entry.category,
@@ -207,7 +246,16 @@ pub fn prune_stale_staged(mods_dir: &Path, keep: &[String]) {
     let _guard = STAGING_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    remove_stale_staged(mods_dir, keep);
+    let roomy = bullet_platform::fs::get_disk_free_space(mods_dir)
+        .is_ok_and(|free| free >= kept::ROOMY_FREE_BYTES);
+    let kept = kept::kept_in(mods_dir, keep, roomy);
+    if kept.len() > keep.len() {
+        debug!(
+            extra = kept.len() - keep.len(),
+            roomy, "Custom mod extractions used a moment ago stay on disk"
+        );
+    }
+    remove_stale_staged(mods_dir, &kept);
 }
 
 pub fn stage_selected(
@@ -216,7 +264,14 @@ pub fn stage_selected(
     champion_id: Option<ChampionId>,
     mods_dir: &Path,
 ) -> Vec<String> {
-    let staged = stage_selected_keep_existing(catalog, selection, champion_id, mods_dir);
+    let staged = stage_selected_keep_existing(
+        catalog,
+        selection,
+        champion_id,
+        mods_dir,
+        &[],
+        Staging::ForTheArm,
+    );
     prune_stale_staged(mods_dir, &staged);
     staged
 }

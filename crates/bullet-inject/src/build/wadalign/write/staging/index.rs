@@ -167,6 +167,8 @@ fn repair_recorded(full: &Path, cached: &Path, ranges: &[PatchedRange]) -> bool 
             offset: range.offset,
             len: range.len,
             bytes: None,
+            lead: &[],
+            tail: &[],
         })
         .collect();
     if let Err(e) = write_runs(&mut source, &mut file, pieces) {

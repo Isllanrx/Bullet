@@ -1,4 +1,5 @@
-use super::warm::{WarmOutcome, patched_under, plan_gate, warm_blocking};
+use super::plan::plan_or_load;
+use super::warm::{WarmOutcome, patched_under, plan_ahead, plan_gate, warm_blocking};
 use crate::build::wadalign;
 use crate::error::InjectError;
 use bullet_wad::writer::Payload;
@@ -46,8 +47,8 @@ fn seed() -> u128 {
         .unwrap_or(0)
 }
 
-fn noise(len: usize, salt: u128) -> Vec<u8> {
-    let mut state = (salt as u64) ^ 0x9E37_79B9_7F4A_7C15;
+fn noise(len: usize, stream: u128) -> Vec<u8> {
+    let mut state = (stream as u64) ^ 0x9E37_79B9_7F4A_7C15;
     (0..len)
         .map(|_| {
             state ^= state << 13;
@@ -82,8 +83,8 @@ fn wad_many(path: &Path, kind: u8, entries: Vec<(u64, Vec<u8>, usize)>) {
 }
 
 fn skin_setup(fixture: &Fixture) {
-    let salt = seed();
-    let original = noise(6000, salt);
+    let stream = seed();
+    let original = noise(6000, stream);
     let frame = zstd::bulk::compress(&original, 3).expect("compress");
     let game = fixture.game();
     wad(
@@ -96,7 +97,7 @@ fn skin_setup(fixture: &Fixture) {
     let skin = fixture.mods().join("zed_skin");
     std::fs::create_dir_all(skin.join("META")).expect("meta");
     std::fs::write(skin.join("META/info.json"), "{}").expect("info");
-    let mut replacement = noise(64, salt.wrapping_add(1));
+    let mut replacement = noise(64, stream.wrapping_add(1));
     replacement.resize(1500, 0x5A);
     let usz = replacement.len();
     wad(&skin.join("WAD/Zed.wad.client"), 0, replacement, usz);
@@ -202,16 +203,16 @@ fn only_a_patch_left_inside_this_game_folder_blocks_a_warm() {
 }
 
 fn many_entries_setup(fixture: &Fixture, count: u64) {
-    let salt = seed();
+    let stream = seed();
     let game = fixture.game();
     let mut originals = Vec::new();
     let mut replacements = Vec::new();
     for index in 0..count {
         let hash = HASH.wrapping_add(index);
-        let original = noise(6000, salt.wrapping_add(u128::from(index) * 2));
+        let original = noise(6000, stream.wrapping_add(u128::from(index) * 2));
         let frame = zstd::bulk::compress(&original, 3).expect("compress");
         originals.push((hash, frame, original.len()));
-        let mut replacement = noise(64, salt.wrapping_add(u128::from(index) * 2 + 1));
+        let mut replacement = noise(64, stream.wrapping_add(u128::from(index) * 2 + 1));
         replacement.resize(1500, 0x5A);
         let usz = replacement.len();
         replacements.push((hash, replacement, usz));
@@ -266,5 +267,125 @@ fn a_real_plan_waits_for_a_cancelled_warm_only_a_bounded_time() {
     assert!(
         waited < whole / 4,
         "the real plan waited {waited:?} for a cancelled warm whose whole run takes {whole:?}"
+    );
+}
+
+fn same_slots(left: &wadalign::WadAlignPatch, right: &wadalign::WadAlignPatch) -> bool {
+    left.key == right.key
+        && left.wads.len() == right.wads.len()
+        && left.wads.iter().all(|(wad, slots)| {
+            right.wads.get(wad).is_some_and(|other| {
+                slots.len() == other.len()
+                    && slots.iter().zip(other).all(|(a, b)| {
+                        (a.data_offset, a.checksum) == (b.data_offset, b.checksum)
+                            && (&a.chunk, &a.original) == (&b.chunk, &b.original)
+                            && (&a.lead, &a.tail) == (&b.lead, &b.tail)
+                    })
+            })
+        })
+}
+
+fn files_in(dir: &Path) -> usize {
+    std::fs::read_dir(dir).map_or(0, |items| items.flatten().count())
+}
+
+#[test]
+fn a_warm_keeps_its_plan_and_the_next_plan_is_read_instead_of_built() {
+    let fixture = Fixture::new("kept");
+    skin_setup(&fixture);
+    let (game, mods, store) = (fixture.game(), fixture.mods(), fixture.0.join("plans"));
+    let names = ["zed_skin".to_owned()];
+    let cancel = AtomicBool::new(false);
+    let before = snapshot(&game);
+
+    let (warmed, wads) = plan_ahead(Some(&store), &game, &mods, &names, &cancel).expect("warm");
+    assert!(
+        matches!(warmed, WarmOutcome::Done(r) if r.kept && !r.reused && r.placed >= 1),
+        "{warmed:?}"
+    );
+    assert_eq!((wads.len(), files_in(&store)), (1, 1));
+
+    wadalign::stats::begin();
+    let read = plan_or_load(Some(&store), &game, &mods, &names, &cancel).expect("read");
+    let reading = wadalign::stats::finish().align;
+    assert!(read.origin.kept, "the kept plan is used");
+    assert_eq!(
+        reading.misses + reading.mem_hits + reading.disk_hits,
+        0,
+        "a kept plan fits nothing again"
+    );
+    let built = plan_or_load(None, &game, &mods, &names, &cancel).expect("built");
+    assert!(!built.origin.kept);
+    assert!(
+        same_slots(&read.patch, &built.patch),
+        "the kept plan is the plan a new run builds"
+    );
+    assert_eq!(snapshot(&game), before);
+
+    let (again, _) = plan_ahead(Some(&store), &game, &mods, &names, &cancel).expect("again");
+    assert!(
+        matches!(again, WarmOutcome::Done(r) if r.kept && r.reused),
+        "{again:?}"
+    );
+
+    std::fs::write(mods.join("zed_skin/META/info.json"), "{\"v\":2}").expect("mod change");
+    let changed = plan_or_load(Some(&store), &game, &mods, &names, &cancel).expect("changed");
+    assert!(!changed.origin.kept, "a changed mod is planned again");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_plan_built_while_a_game_archive_was_locked_is_used_but_not_kept() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let fixture = Fixture::new("locked");
+    skin_setup(&fixture);
+    let (game, mods, store) = (fixture.game(), fixture.mods(), fixture.0.join("plans"));
+    let names = ["zed_skin".to_owned()];
+    let lender = game.join("DATA/FINAL/Global.wad.client");
+    wad(&lender, 0, noise(64, 1), 64);
+    let locked = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&lender)
+        .expect("lock");
+    let cancel = AtomicBool::new(false);
+    let (warmed, _) = plan_ahead(Some(&store), &game, &mods, &names, &cancel).expect("warm");
+    assert!(
+        matches!(warmed, WarmOutcome::Done(r) if !r.kept && r.placed >= 1),
+        "{warmed:?}"
+    );
+    drop(locked);
+    let (warmed, _) = plan_ahead(Some(&store), &game, &mods, &names, &cancel).expect("warm");
+    assert!(
+        matches!(warmed, WarmOutcome::Done(r) if r.kept),
+        "{warmed:?}"
+    );
+}
+
+#[test]
+fn an_arm_keeps_the_plan_it_built_and_drops_a_kept_plan_that_failed() {
+    let fixture = Fixture::new("arm_kept");
+    skin_setup(&fixture);
+    let (game, mods) = (fixture.game(), fixture.mods());
+    let names = ["zed_skin".to_owned()];
+    let cancel = AtomicBool::new(false);
+    wadalign::kept::keep_plans_in(&fixture.0.join("plans"));
+    let store = wadalign::kept::plans_folder().expect("plans folder");
+
+    let built = plan_or_load(Some(store), &game, &mods, &names, &cancel).expect("built");
+    assert!(!built.origin.kept);
+    built.origin.forget();
+    built.origin.keep_later(&Arc::new(built.patch));
+    assert_eq!(files_in(store), 1, "the arm keeps the plan it built");
+
+    let read = plan_or_load(Some(store), &game, &mods, &names, &cancel).expect("read");
+    assert!(read.origin.kept);
+    read.origin.keep_later(&Arc::new(read.patch));
+    assert_eq!(files_in(store), 1);
+    read.origin.forget();
+    assert_eq!(
+        files_in(store),
+        0,
+        "a kept plan whose arm failed is dropped"
     );
 }

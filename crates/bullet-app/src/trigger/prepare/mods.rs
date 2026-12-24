@@ -130,13 +130,14 @@ impl InjectionTrigger {
             let roots = self.paths.mod_roots.clone();
             let mods_dir = self.paths.mods_dir.clone();
             let game_dir = self.effective_game_dir(None);
+            let staging = super::Prep::current().staging();
             let staged = tokio::task::spawn_blocking(move || {
                 let mut staged: Vec<String> = Vec::new();
                 for champion in champions {
                     let champion = Some(champion);
                     let catalog = bullet_core::mods::scan_catalog(&roots, champion, &|_| true);
                     for name in bullet_app::mods_store::stage_selected_keep_existing(
-                        &catalog, &selection, champion, &mods_dir,
+                        &catalog, &selection, champion, &mods_dir, &staged, staging,
                     ) {
                         if !staged.contains(&name) {
                             staged.push(name);

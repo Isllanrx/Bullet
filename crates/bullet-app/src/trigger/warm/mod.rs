@@ -1,15 +1,18 @@
 use super::*;
 use bullet_inject::provider::on_disk::warm::{WarmOutcome, WarmReport, warm_plan};
+use bullet_inject::wadalign::borrow::banks::donor_map;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(test)]
+mod follow_tests;
 mod plan;
 #[cfg(test)]
 mod tests;
 
-use plan::{WARM_DEBOUNCE, WarmReason, WarmTracker, predicted_pick};
+use plan::{WARM_DEBOUNCE, WarmReason, WarmStep, WarmTracker, predicted_picks, settle_left};
 
 #[derive(Debug)]
 pub(super) enum WarmEnd {
@@ -23,10 +26,33 @@ const STOP_GRACE: Duration = Duration::from_millis(250);
 
 type WarmTask<'a> = Pin<Box<dyn Future<Output = WarmEnd> + Send + 'a>>;
 
-struct Running<'a> {
-    key: ArmKey,
+#[derive(Clone, Default)]
+struct Signals {
     token: CancellationToken,
     cancel: Arc<AtomicBool>,
+    planning: Arc<AtomicBool>,
+    hurry: CancellationToken,
+}
+
+impl Signals {
+    async fn wait(&self, settle: Duration) -> bool {
+        let ready = async {
+            tokio::select! {
+                () = self.hurry.cancelled() => {}
+                () = tokio::time::sleep(settle) => {}
+            }
+            tokio::time::sleep(WARM_DEBOUNCE).await;
+        };
+        tokio::select! {
+            () = self.token.cancelled() => false,
+            () = ready => true,
+        }
+    }
+}
+
+struct Running<'a> {
+    key: ArmKey,
+    signals: Signals,
     started: std::time::Instant,
     task: WarmTask<'a>,
 }
@@ -41,6 +67,9 @@ pub(super) struct Ahead<'a> {
     pub(super) prefetch: bullet_app::prefetch::WadPrefetcher,
     tracker: WarmTracker,
     running: Option<Running<'a>>,
+    taken_over: Option<(ArmKey, Arc<AtomicBool>)>,
+    map: u32,
+    connected: Option<std::time::Instant>,
 }
 
 impl<'a> Ahead<'a> {
@@ -49,30 +78,81 @@ impl<'a> Ahead<'a> {
             prefetch: bullet_app::prefetch::WadPrefetcher::new(),
             tracker: WarmTracker::default(),
             running: None,
+            taken_over: None,
+            map: donor_map(None),
+            connected: None,
         }
     }
 
-    fn launch(
+    pub(super) fn plan_again(&mut self) {
+        if self.tracker.plan_again() {
+            self.cancel_running();
+        }
+    }
+
+    fn follow_map(&mut self, map_id: Option<u32>) {
+        let map = donor_map(map_id);
+        if self.map == map {
+            return;
+        }
+        debug!(
+            from = self.map,
+            to = map,
+            "The next match loads another map; plans made ahead are made again under its rules"
+        );
+        self.map = map;
+        self.plan_again();
+    }
+
+    fn runs_for(&self, pending: Option<ArmKey>) -> bool {
+        let wanted = pending.map(|key| ArmKey {
+            lobby: false,
+            ..key
+        });
+        self.running.as_ref().is_some_and(|running| {
+            wanted == Some(running.key) && !running.signals.cancel.load(Ordering::SeqCst)
+        })
+    }
+
+    fn follow(
         &mut self,
-        key: ArmKey,
-        make: impl FnOnce(CancellationToken, Arc<AtomicBool>) -> WarmTask<'a>,
-    ) {
-        let token = CancellationToken::new();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let task = make(token.clone(), Arc::clone(&cancel));
+        predicted: Option<ArmKey>,
+        busy: bool,
+        pending: Option<ArmKey>,
+    ) -> WarmStep {
+        if self.runs_for(pending) {
+            return WarmStep::default();
+        }
+        let step = self.tracker.observe(predicted, busy);
+        if step.cancel_running {
+            self.cancel_running();
+        }
+        step
+    }
+
+    fn launch(&mut self, key: ArmKey, make: impl FnOnce(Signals) -> WarmTask<'a>) {
+        let signals = Signals::default();
+        let task = make(signals.clone());
         self.running = Some(Running {
             key,
-            token,
-            cancel,
+            signals,
             started: std::time::Instant::now(),
             task,
         });
     }
 
+    fn hurry(&self, wanted: Option<(ArmKey, WarmReason)>) {
+        if let Some(running) = &self.running
+            && wanted.is_some_and(|(key, reason)| key == running.key && reason != WarmReason::Idle)
+        {
+            running.signals.hurry.cancel();
+        }
+    }
+
     fn cancel_running(&self) {
         if let Some(running) = &self.running {
-            running.token.cancel();
-            running.cancel.store(true, Ordering::SeqCst);
+            running.signals.token.cancel();
+            running.signals.cancel.store(true, Ordering::SeqCst);
         }
     }
 
@@ -90,9 +170,29 @@ impl<'a> Ahead<'a> {
         finished
     }
 
-    pub(super) async fn stop(&mut self) {
+    pub(super) async fn stop(&mut self, arm: Option<ArmKey>) {
         self.prefetch.cancel();
+        let arm = arm.map(|key| ArmKey {
+            lobby: false,
+            ..key
+        });
+        if let Some((_, cancel)) = self.taken_over.take_if(|(key, _)| arm != Some(*key)) {
+            cancel.store(true, Ordering::SeqCst);
+        }
         if !self.tracker.stop() {
+            return;
+        }
+        if let Some(running) = self.running.take_if(|running| {
+            arm == Some(running.key) && running.signals.planning.load(Ordering::SeqCst)
+        }) {
+            info!(
+                champ_id = running.key.champ_id,
+                entry_id = ?running.key.entry_id,
+                elapsed_ms = running.started.elapsed().as_millis(),
+                "The arm wants the skin being warmed; the plan is finished for the arm instead of being started again"
+            );
+            self.tracker.finished(running.key, false);
+            self.taken_over = Some((running.key, running.signals.cancel));
             return;
         }
         self.cancel_running();
@@ -129,8 +229,12 @@ fn log_end(key: ArmKey, end: &WarmEnd, elapsed: Duration) {
             hits = report.hits,
             misses = report.misses,
             own_ms = report.own_ms,
+            reused = report.reused,
+            kept = report.kept,
+            staged = report.staged,
+            learned = report.learned,
             outcome = "done",
-            "Pick warm-up finished; the arm for this skin reuses its compressed payloads"
+            "Pick warm-up finished; the arm for this skin reuses its plan and its prepared game files"
         ),
         WarmEnd::Cancelled { started: true } => info!(
             champ_id,
@@ -144,7 +248,7 @@ fn log_end(key: ArmKey, end: &WarmEnd, elapsed: Duration) {
             entry_id = ?entry_id,
             "Pick warm-up dropped during its debounce"
         ),
-        WarmEnd::Skipped(reason @ ("already_warmed" | "patch_on_disk")) => info!(
+        WarmEnd::Skipped(reason @ "already_warmed") => info!(
             champ_id,
             entry_id = ?entry_id,
             elapsed_ms,
@@ -175,12 +279,18 @@ impl InjectionTrigger {
         ahead: &mut Ahead<'a>,
         state: &bullet_core::state::AppState,
         busy: bool,
+        pending: Option<ArmKey>,
     ) {
-        let predicted = predicted_pick(state);
-        let step = ahead.tracker.observe(predicted.map(|(key, _)| key), busy);
-        if step.cancel_running {
-            ahead.cancel_running();
+        ahead.follow_map(state.queue.as_ref().map(|queue| queue.map_id));
+        if state.lcu_connected {
+            ahead.connected.get_or_insert_with(std::time::Instant::now);
+        } else {
+            ahead.connected = None;
+            ahead.tracker.forget_warmed();
         }
+        let predicted = ahead.tracker.next_of(&predicted_picks(state));
+        let step = ahead.follow(predicted.map(|(key, _)| key), busy, pending);
+        ahead.hurry(predicted);
         if let Some(key) = step.skipped {
             log_end(key, &WarmEnd::Skipped("already_warmed"), Duration::ZERO);
         }
@@ -190,33 +300,47 @@ impl InjectionTrigger {
         }
     }
 
-    pub(super) fn warm_finished<'a>(&'a self, ahead: &mut Ahead<'a>, done: Finished) {
+    pub(super) fn warm_finished<'a>(&'a self, ahead: &mut Ahead<'a>, done: Finished, busy: bool) {
         log_end(done.key, &done.end, done.elapsed);
+        if matches!(done.end, WarmEnd::Failed(_)) {
+            ahead.tracker.gave_up(done.key);
+        }
         let warmed = matches!(done.end, WarmEnd::Done(_));
-        if let Some(next) = ahead.tracker.finished(done.key, warmed) {
-            let reason = predicted_pick(&self.state_rx.borrow())
-                .map_or(WarmReason::ChampSelect, |(_, reason)| reason);
-            self.launch_warm(ahead, next, reason);
+        let skipped = matches!(done.end, WarmEnd::Skipped(_));
+        let state = self.state_rx.borrow();
+        match ahead.tracker.finished(done.key, warmed) {
+            Some(next) => {
+                let reason = predicted_picks(&state)
+                    .into_iter()
+                    .find(|(key, _)| *key == next)
+                    .map_or(WarmReason::ChampSelect, |(_, reason)| reason);
+                self.launch_warm(ahead, next, reason);
+            }
+            None if skipped => ahead.tracker.retry_later(),
+            None => self.update_warm(ahead, &state, busy, None),
         }
     }
 
     fn launch_warm<'a>(&'a self, ahead: &mut Ahead<'a>, key: ArmKey, reason: WarmReason) {
-        ahead.launch(key, |token, cancel| {
-            Box::pin(self.warm_pick(key, reason, token, cancel))
+        let connected_for = ahead.connected.map(|since| since.elapsed());
+        let settle = settle_left(reason, connected_for.unwrap_or_default());
+        ahead.launch(key, |signals| {
+            Box::pin(async move {
+                if !signals.wait(settle).await {
+                    return WarmEnd::Cancelled { started: false };
+                }
+                self.warm_pick(key, reason, signals).await
+            })
         });
     }
 
-    async fn warm_pick(
-        &self,
-        key: ArmKey,
-        reason: WarmReason,
-        token: CancellationToken,
-        cancel: Arc<AtomicBool>,
-    ) -> WarmEnd {
-        tokio::select! {
-            () = token.cancelled() => return WarmEnd::Cancelled { started: false },
-            () = tokio::time::sleep(WARM_DEBOUNCE) => {}
-        }
+    async fn warm_pick(&self, key: ArmKey, reason: WarmReason, signals: Signals) -> WarmEnd {
+        let Signals {
+            token,
+            cancel,
+            planning,
+            ..
+        } = signals;
         if !bullet_platform::preferences::INJECTION.is_enabled() || !tools_ready(&self.paths) {
             return WarmEnd::Skipped("injection_unavailable");
         }
@@ -237,6 +361,7 @@ impl InjectionTrigger {
         let Some(mods) = collected else {
             return WarmEnd::Failed("nothing could be prepared".to_owned());
         };
+        planning.store(true, Ordering::SeqCst);
         let plan = warm_plan(&config, &mods, cancel);
         tokio::pin!(plan);
         let result = tokio::select! {
@@ -250,52 +375,6 @@ impl InjectionTrigger {
                 WarmEnd::Cancelled { started: true }
             }
             Err(e) => WarmEnd::Failed(e.to_string()),
-        }
-    }
-}
-
-impl InjectionTrigger {
-    pub(super) async fn stage_champions_ahead(&self, key: ArmKey) {
-        let game_dir = self.effective_game_dir(None);
-        if self.pipeline_config(game_dir.clone()).provider_kind
-            != bullet_inject::provider::ProviderKind::OnDisk
-        {
-            return;
-        }
-        let champions: Vec<u32> = std::iter::once(key.champ_id)
-            .chain(key.second.map(|(champion, _)| champion))
-            .collect();
-        let staged = tokio::task::spawn_blocking(move || {
-            let game_running =
-                ProcessFinder::find_any_process(&bullet_platform::game_version::GAME_EXES)
-                    .ok()
-                    .flatten()
-                    .is_some();
-            if game_running {
-                return 0;
-            }
-            let wads: Vec<PathBuf> = champions
-                .iter()
-                .filter_map(|champion| {
-                    bullet_classic::client_data::champion_alias(
-                        &game_dir,
-                        bullet_classic::builder::normalize_champion_id(*champion),
-                    )
-                })
-                .map(|alias| {
-                    game_dir
-                        .join("DATA")
-                        .join("FINAL")
-                        .join("Champions")
-                        .join(format!("{alias}.wad.client"))
-                })
-                .filter(|wad| wad.is_file())
-                .collect();
-            bullet_inject::wadalign::staging::stage_missing(&game_dir, &wads)
-        })
-        .await;
-        if let Err(e) = staged {
-            warn!(error = %e, "The champion's game file was not prepared ahead; the arm prepares it itself");
         }
     }
 }

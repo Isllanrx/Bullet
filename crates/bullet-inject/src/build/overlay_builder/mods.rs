@@ -296,6 +296,7 @@ pub(super) fn drop_entries_identical_to_game(
     let base_wad = match WadFile::open(&base.path) {
         Ok(wad) => wad,
         Err(e) => {
+            stats::failed(stats::Failure::GameRead);
             warn!(wad = %base.path.display(), error = %e, "Game WAD unreadable; mod entries are not compared against it");
             return entries.clone();
         }
@@ -310,8 +311,12 @@ pub(super) fn drop_entries_identical_to_game(
             let identical = same_size
                 && base_wad
                     .read(**hash)
-                    .ok()
-                    .flatten()
+                    .unwrap_or_else(|e| {
+                        if stats::failed(stats::Failure::GameRead) {
+                            warn!(wad = %base.path.display(), error = %e, "A game entry could not be read; the mod's copy of it is used without comparing");
+                        }
+                        None
+                    })
                     .is_some_and(|game_bytes| {
                         decoded_mod_entry(entry).is_some_and(|mod_bytes| mod_bytes == game_bytes)
                     });
@@ -350,7 +355,8 @@ pub fn plan_entries(
     mods: &[String],
     cancel: &AtomicBool,
 ) -> Result<Vec<OverlayEntry>, InjectError> {
-    let (_, overlay, (indexed, mods_time)) = plan(game_dir, mods_dir, mods, cancel)?;
+    let (_, overlay, (indexed, mods_time)) =
+        plan(game_dir, mods_dir, mods, cancel, Merge::EntriesOnly)?;
     stats::add_time(Step::GameIndex, indexed);
     stats::add_time(Step::Mods, mods_time);
     let mut out = Vec::new();
