@@ -1,6 +1,10 @@
 use super::tex::{TEX_BGRA8, TEX_DXT1, TEX_DXT5, TEX_HEADER, TEX_MAGIC};
 use crate::error::WadError;
 
+mod to_tex;
+
+pub use to_tex::{dds_to_tex, is_dds};
+
 const DDS_MAGIC: [u8; 4] = *b"DDS ";
 const DDS_HEADER: usize = 128;
 

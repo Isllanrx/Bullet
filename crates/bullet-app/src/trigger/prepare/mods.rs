@@ -1,3 +1,4 @@
+pub(crate) use super::compat::drop_incompatible_mods;
 #[cfg(test)]
 pub(crate) use super::extract::extracted_mod_is_complete;
 pub(crate) use super::extract::prepare_mod_directory;
@@ -276,99 +277,6 @@ pub(crate) fn generation_options() -> bullet_classic::generator::GenerationOptio
         info!(?options, "Skin generation test variant active");
     }
     options
-}
-
-pub(crate) fn drop_incompatible_mods(
-    staged: Vec<String>,
-    mods_dir: &Path,
-    game_dir: &Path,
-) -> Vec<String> {
-    let game = match bullet_inject::overlay_builder::get_or_index_game(game_dir) {
-        Ok(game) => game,
-        Err(e) => {
-            warn!(
-                error = %e,
-                mods = staged.len(),
-                "Custom mods not checked against the installed patch: the game could not be indexed"
-            );
-            return staged;
-        }
-    };
-    let game_hashes = bullet_inject::mod_compat::game_hash_set(&game);
-    let mut repairer = bullet_inject::mod_compat::Repairer::new(&game, &game_hashes);
-    let mut kept = Vec::with_capacity(staged.len());
-    for name in staged {
-        let wads = bullet_inject::mod_compat::mod_wads(&mods_dir.join(&name));
-        let own = bullet_inject::mod_compat::mod_hashes(&wads);
-        let mut dangling = Vec::new();
-        let mut unreadable = Vec::new();
-        let mut unchecked = 0usize;
-        let mut first_unchecked: Option<String> = None;
-        for wad in &wads {
-            let found = match bullet_inject::mod_compat::check(wad, &game_hashes, &own) {
-                Ok(compat) if compat.is_compatible() => continue,
-                Ok(compat) => compat.dangling,
-                Err(e) => {
-                    unchecked += 1;
-                    first_unchecked.get_or_insert_with(|| e.to_string());
-                    continue;
-                }
-            };
-            match repairer.repair(wad, &own) {
-                Ok(repair) if !repair.relinks.is_empty() => info!(
-                    mod_name = %name,
-                    wad = %wad.display(),
-                    relinks = repair.relinks.len(),
-                    "Custom mod relinked to the files of the installed patch"
-                ),
-                Ok(_) => {}
-                Err(e) => warn!(
-                    mod_name = %name,
-                    error = %e,
-                    "Custom mod could not be relinked to the installed patch"
-                ),
-            }
-            match bullet_inject::mod_compat::check(wad, &game_hashes, &own) {
-                Ok(compat) => {
-                    dangling.extend(compat.dangling);
-                    unreadable.extend(compat.unreadable);
-                }
-                Err(e) => {
-                    unchecked += 1;
-                    first_unchecked.get_or_insert_with(|| e.to_string());
-                    dangling.extend(found);
-                }
-            }
-        }
-        if let Some(first_error) = first_unchecked {
-            warn!(
-                mod_name = %name,
-                unchecked,
-                wads = wads.len(),
-                first_error,
-                "Custom mod WADs could not be checked against the installed patch; it is kept as it is"
-            );
-        }
-        if let Some(first) = unreadable.first() {
-            warn!(
-                mod_name = %name,
-                entries = unreadable.len(),
-                first,
-                "Custom mod has PROP entries that could not be read; it is kept as it is"
-            );
-        }
-        if dangling.is_empty() {
-            kept.push(name);
-        } else {
-            warn!(
-                mod_name = %name,
-                dangling = ?dangling,
-                "Custom mod is incompatible with the installed patch (its PROP links a .bin the \
-                 game no longer has); dropped so it does not crash the game on the loading screen"
-            );
-        }
-    }
-    kept
 }
 
 pub(crate) fn find_skin_archive(
