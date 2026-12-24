@@ -346,7 +346,8 @@ fn a_game_archive_that_cannot_be_compared_is_counted_as_unread() {
     let game = BTreeMap::from([("zed".to_owned(), wad)]);
     let entries = BTreeMap::from([(7, super::tests::raw(b"mod bytes"))]);
     begin();
-    let kept = drop_entries_identical_to_game(&game, "zed", &entries);
+    let (kept, equal) = drop_entries_identical_to_game(&game, "zed", &entries);
     assert_eq!(kept.len(), 1);
+    assert!(equal.is_empty());
     assert_eq!(failures_so_far(Failure::GameRead), 1);
 }

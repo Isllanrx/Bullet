@@ -3,34 +3,47 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::build::wadalign::stats::{Failure, failures_so_far};
-use crate::build::wadalign::{self, WadAlignPatch, kept};
+use crate::build::wadalign::{self, SlotKeys, WadAlignPatch, kept};
 use crate::error::InjectError;
 use crate::ltf;
 
-#[derive(Debug, Clone, Copy)]
+use super::compose;
+
+#[derive(Debug, Clone)]
+pub(super) struct Fresh {
+    pub(super) key: Option<kept::PlanKey>,
+    pub(super) patch: Arc<WadAlignPatch>,
+}
+
+#[derive(Debug, Clone, Default)]
 pub(super) struct Origin {
-    pub(super) kept: bool,
-    key: Option<kept::PlanKey>,
+    pub(super) read: Vec<kept::PlanKey>,
+    pub(super) fresh: Vec<Fresh>,
 }
 
 impl Origin {
-    pub(super) fn keep_now(&self, store: Option<&Path>, patch: &WadAlignPatch) -> bool {
-        match (store, self.key) {
-            (Some(dir), Some(key)) if !self.kept => matches!(
-                kept::store(dir, key, patch),
-                kept::Kept::Written(_) | kept::Kept::Present
-            ),
-            _ => self.kept,
-        }
+    pub(super) fn is_kept(&self) -> bool {
+        self.fresh.is_empty()
     }
 
-    pub(super) fn keep_later(&self, patch: &Arc<WadAlignPatch>) {
-        let (false, Some(key), Some(dir)) = (self.kept, self.key, kept::plans_folder()) else {
+    pub(super) fn keep_now(&self, store: Option<&Path>) -> bool {
+        let stored = |plan: &Fresh| match (store, plan.key) {
+            (Some(dir), Some(key)) => matches!(
+                kept::store(dir, key, &plan.patch),
+                kept::Kept::Written(_) | kept::Kept::Present
+            ),
+            _ => false,
+        };
+        self.fresh.iter().filter(|plan| !stored(plan)).count() == 0
+    }
+
+    pub(super) fn keep_later(&self) {
+        let Some(dir) = kept::plans_folder().filter(|_| !self.is_kept()) else {
             return;
         };
-        let patch = Arc::clone(patch);
+        let origin = self.clone();
         let write = move || {
-            kept::store(dir, key, &patch);
+            origin.keep_now(Some(dir));
         };
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => drop(runtime.spawn_blocking(write)),
@@ -39,23 +52,21 @@ impl Origin {
     }
 
     pub(super) fn forget(&self) {
-        if let (true, Some(key), Some(dir)) = (self.kept, self.key, kept::plans_folder()) {
-            kept::forget(dir, key);
+        if let Some(dir) = kept::plans_folder() {
+            self.read.iter().for_each(|key| kept::forget(dir, *key));
         }
     }
 }
 
 pub(super) struct KeepOnDrop {
     origin: Origin,
-    patch: Arc<WadAlignPatch>,
     at_fault: bool,
 }
 
 impl KeepOnDrop {
-    pub(super) fn new(origin: Origin, patch: &Arc<WadAlignPatch>) -> Self {
+    pub(super) fn new(origin: Origin) -> Self {
         Self {
             origin,
-            patch: Arc::clone(patch),
             at_fault: false,
         }
     }
@@ -69,18 +80,18 @@ impl KeepOnDrop {
 impl Drop for KeepOnDrop {
     fn drop(&mut self) {
         if !self.at_fault {
-            self.origin.keep_later(&self.patch);
+            self.origin.keep_later();
         }
     }
 }
 
 pub(super) struct Planned {
-    pub(super) patch: WadAlignPatch,
+    pub(super) patch: Arc<WadAlignPatch>,
     pub(super) entries: usize,
     pub(super) origin: Origin,
 }
 
-fn current_key(
+pub(super) fn current_key(
     game_dir: &Path,
     mods_dir: &Path,
     mods: &[String],
@@ -113,28 +124,47 @@ pub(super) fn plan_or_load(
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }
-    if let (Some(dir), Some(key)) = (store, key)
-        && let Some(patch) = kept::load(dir, key, game_dir)
-    {
-        return Ok(Planned {
-            patch,
-            entries: 0,
-            origin: Origin {
-                kept: true,
-                key: Some(key),
-            },
-        });
+    if let (Some(dir), Some(key)) = (store, key) {
+        if let Some(patch) = kept::load(dir, key, game_dir) {
+            return Ok(Planned {
+                patch: Arc::new(patch),
+                entries: 0,
+                origin: Origin {
+                    read: vec![key],
+                    fresh: Vec::new(),
+                },
+            });
+        }
+        if let Some(planned) = compose::from_parts(dir, key, game_dir, mods_dir, mods, cancel)? {
+            return Ok(planned);
+        }
     }
+    let (fresh, entries) = plan_now(game_dir, mods_dir, mods, key, &SlotKeys::new(), cancel)?;
+    Ok(Planned {
+        patch: Arc::clone(&fresh.patch),
+        entries,
+        origin: Origin {
+            read: Vec::new(),
+            fresh: vec![fresh],
+        },
+    })
+}
+
+pub(super) fn plan_now(
+    game_dir: &Path,
+    mods_dir: &Path,
+    mods: &[String],
+    key: Option<kept::PlanKey>,
+    taken: &SlotKeys,
+    cancel: &AtomicBool,
+) -> Result<(Fresh, usize), InjectError> {
     let unread = unread_so_far();
     let entries = super::collect_overlay_entries(game_dir, mods_dir, mods, cancel)?;
-    let patch = wadalign::build_patch(game_dir, &entries, cancel)?;
+    let patch = wadalign::build_patch(game_dir, &entries, taken, cancel)?;
     let whole = unread_so_far() == unread;
     let key = key.filter(|planned_for| {
         whole && current_key(game_dir, mods_dir, mods, cancel) == Some(*planned_for)
     });
-    Ok(Planned {
-        patch,
-        entries: entries.len(),
-        origin: Origin { kept: false, key },
-    })
+    let patch = Arc::new(patch);
+    Ok((Fresh { key, patch }, entries.len()))
 }

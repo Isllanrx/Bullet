@@ -1,3 +1,4 @@
+mod compose;
 mod plan;
 mod restore;
 pub mod warm;
@@ -45,8 +46,8 @@ pub async fn spawn_on_disk(
 
     let (signal_tx, signal_rx) = mpsc::unbounded_channel::<PatcherSignal>();
     let planned = plan_patch(game_dir.clone(), mods_dir, mods).await?;
-    let patch = Arc::new(planned.patch);
-    let mut keep = plan::KeepOnDrop::new(planned.origin, &patch);
+    let patch = planned.patch;
+    let mut keep = plan::KeepOnDrop::new(planned.origin);
     if patch.is_empty() {
         warn!(
             step = "plan_patch",
@@ -170,7 +171,7 @@ async fn plan_patch(
     .map_err(|e| InjectError::Process(format!("wadalign build task panicked: {e}")))?;
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match &result {
-        Ok(planned) if planned.origin.kept => info!(
+        Ok(planned) if planned.origin.is_kept() => info!(
             step = "plan_patch",
             kept = true,
             slots = planned.patch.slot_count(),

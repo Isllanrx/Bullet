@@ -11,10 +11,10 @@ use std::sync::atomic::AtomicBool;
 
 const HASH: u64 = 0x5EED_0000_0000_0042;
 
-struct Fixture(PathBuf);
+pub(super) struct Fixture(pub(super) PathBuf);
 
 impl Fixture {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let root = std::env::temp_dir().join(format!(
             "bullet_warm_{name}_{}_{}",
             std::process::id(),
@@ -25,11 +25,11 @@ impl Fixture {
         Self(root)
     }
 
-    fn game(&self) -> PathBuf {
+    pub(super) fn game(&self) -> PathBuf {
         self.0.join("Game")
     }
 
-    fn mods(&self) -> PathBuf {
+    pub(super) fn mods(&self) -> PathBuf {
         self.0.join("mods")
     }
 }
@@ -40,14 +40,14 @@ impl Drop for Fixture {
     }
 }
 
-fn seed() -> u128 {
+pub(super) fn seed() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0)
 }
 
-fn noise(len: usize, stream: u128) -> Vec<u8> {
+pub(super) fn noise(len: usize, stream: u128) -> Vec<u8> {
     let mut state = (stream as u64) ^ 0x9E37_79B9_7F4A_7C15;
     (0..len)
         .map(|_| {
@@ -59,11 +59,11 @@ fn noise(len: usize, stream: u128) -> Vec<u8> {
         .collect()
 }
 
-fn wad(path: &Path, kind: u8, stored: Vec<u8>, usz: usize) {
+pub(super) fn wad(path: &Path, kind: u8, stored: Vec<u8>, usz: usize) {
     wad_many(path, kind, vec![(HASH, stored, usz)]);
 }
 
-fn wad_many(path: &Path, kind: u8, entries: Vec<(u64, Vec<u8>, usize)>) {
+pub(super) fn wad_many(path: &Path, kind: u8, entries: Vec<(u64, Vec<u8>, usize)>) {
     let mut writer = WadWriter::default();
     for (hash, stored, usz) in entries {
         writer.insert(
@@ -82,7 +82,7 @@ fn wad_many(path: &Path, kind: u8, entries: Vec<(u64, Vec<u8>, usize)>) {
     std::fs::write(path, writer.to_bytes().expect("wad")).expect("write");
 }
 
-fn skin_setup(fixture: &Fixture) {
+pub(super) fn skin_setup(fixture: &Fixture) {
     let stream = seed();
     let original = noise(6000, stream);
     let frame = zstd::bulk::compress(&original, 3).expect("compress");
@@ -149,7 +149,8 @@ fn a_warm_leaves_the_game_folder_untouched_and_the_arm_plan_then_hits_its_fits()
     wadalign::stats::begin();
     let entries = super::collect_overlay_entries(&game, &mods, &["zed_skin".to_owned()], &cancel)
         .expect("entries");
-    let patch = wadalign::build_patch(&game, &entries, &cancel).expect("patch");
+    let patch =
+        wadalign::build_patch(&game, &entries, &wadalign::SlotKeys::new(), &cancel).expect("patch");
     let arm = wadalign::stats::finish();
     assert!(patch.slot_count() >= 1);
     assert_eq!(
@@ -270,7 +271,7 @@ fn a_real_plan_waits_for_a_cancelled_warm_only_a_bounded_time() {
     );
 }
 
-fn same_slots(left: &wadalign::WadAlignPatch, right: &wadalign::WadAlignPatch) -> bool {
+pub(super) fn same_slots(left: &wadalign::WadAlignPatch, right: &wadalign::WadAlignPatch) -> bool {
     left.key == right.key
         && left.wads.len() == right.wads.len()
         && left.wads.iter().all(|(wad, slots)| {
@@ -285,7 +286,7 @@ fn same_slots(left: &wadalign::WadAlignPatch, right: &wadalign::WadAlignPatch) -
         })
 }
 
-fn files_in(dir: &Path) -> usize {
+pub(super) fn files_in(dir: &Path) -> usize {
     std::fs::read_dir(dir).map_or(0, |items| items.flatten().count())
 }
 
@@ -308,14 +309,14 @@ fn a_warm_keeps_its_plan_and_the_next_plan_is_read_instead_of_built() {
     wadalign::stats::begin();
     let read = plan_or_load(Some(&store), &game, &mods, &names, &cancel).expect("read");
     let reading = wadalign::stats::finish().align;
-    assert!(read.origin.kept, "the kept plan is used");
+    assert!(read.origin.is_kept(), "the kept plan is used");
     assert_eq!(
         reading.misses + reading.mem_hits + reading.disk_hits,
         0,
         "a kept plan fits nothing again"
     );
     let built = plan_or_load(None, &game, &mods, &names, &cancel).expect("built");
-    assert!(!built.origin.kept);
+    assert!(!built.origin.is_kept());
     assert!(
         same_slots(&read.patch, &built.patch),
         "the kept plan is the plan a new run builds"
@@ -330,7 +331,7 @@ fn a_warm_keeps_its_plan_and_the_next_plan_is_read_instead_of_built() {
 
     std::fs::write(mods.join("zed_skin/META/info.json"), "{\"v\":2}").expect("mod change");
     let changed = plan_or_load(Some(&store), &game, &mods, &names, &cancel).expect("changed");
-    assert!(!changed.origin.kept, "a changed mod is planned again");
+    assert!(!changed.origin.is_kept(), "a changed mod is planned again");
 }
 
 #[cfg(windows)]
@@ -373,14 +374,14 @@ fn an_arm_keeps_the_plan_it_built_and_drops_a_kept_plan_that_failed() {
     let store = wadalign::kept::plans_folder().expect("plans folder");
 
     let built = plan_or_load(Some(store), &game, &mods, &names, &cancel).expect("built");
-    assert!(!built.origin.kept);
+    assert!(!built.origin.is_kept());
     built.origin.forget();
-    built.origin.keep_later(&Arc::new(built.patch));
+    built.origin.keep_later();
     assert_eq!(files_in(store), 1, "the arm keeps the plan it built");
 
     let read = plan_or_load(Some(store), &game, &mods, &names, &cancel).expect("read");
-    assert!(read.origin.kept);
-    read.origin.keep_later(&Arc::new(read.patch));
+    assert!(read.origin.is_kept());
+    read.origin.keep_later();
     assert_eq!(files_in(store), 1);
     read.origin.forget();
     assert_eq!(

@@ -1,5 +1,6 @@
 use super::super::tests::{TempDir, game, make_mod, write_wad};
 use super::*;
+use bullet_wad::prop::{PropFile, serialize_prop_file};
 
 fn zed_mod(mods: &Path) {
     let skin = make_mod(mods, "zed_skin");
@@ -109,4 +110,43 @@ fn a_cancelled_merge_stops_before_the_next_game_wad() {
         mounts.shared.is_empty(),
         "no other game WAD is visited once the plan was abandoned"
     );
+}
+
+#[test]
+fn an_on_disk_plan_keeps_the_bins_equal_to_the_game_because_they_name_the_mods_files() {
+    let root = TempDir::new("identical_bins");
+    let game = game(&root.0);
+    let mods = root.0.join("mods");
+    let bin = serialize_prop_file(&PropFile {
+        version: 3,
+        links: vec!["data/characters/zed/zed.bin".to_owned()],
+        entries: Vec::new(),
+    })
+    .expect("BIN");
+    let game_wad = game.join("DATA/FINAL/Champions/Zed.wad.client");
+    let entries: [(u64, &[u8]); 3] = [(1, &bin), (2, b"zed model"), (3, b"shadow skin0")];
+    write_wad(&game_wad, &entries);
+    let skin = make_mod(&mods, "zed_skin");
+    write_wad(
+        &skin.join("WAD").join("Zed.wad.client"),
+        &[entries[0], entries[1], (3, b"new shadow")],
+    );
+
+    let mut listed: Vec<(u64, u64)> =
+        plan_entries(&game, &mods, &["zed_skin".into()], &AtomicBool::new(false))
+            .expect("plan")
+            .into_iter()
+            .filter(|e| e.wad_relpath.ends_with("Zed.wad.client"))
+            .map(|e| (e.path_hash, e.checksum))
+            .collect();
+    listed.sort_unstable();
+    let in_game = WadFile::open(&game_wad).expect("game WAD");
+    let checksum = in_game.entry(1).expect("BIN in the game").checksum;
+    assert_eq!(listed.len(), 2, "the BIN and the changed file");
+    assert_eq!(
+        listed[0],
+        (1, checksum),
+        "the game's checksum marks it as already in place"
+    );
+    assert_eq!(listed[1].0, 3);
 }

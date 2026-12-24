@@ -212,3 +212,7 @@ impl StandardChampion {
 }
 
 mod build;
+mod own_graph;
+
+#[cfg(test)]
+mod installed_game_tests;

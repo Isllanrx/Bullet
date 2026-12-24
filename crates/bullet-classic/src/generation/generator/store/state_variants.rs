@@ -1,0 +1,265 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::*;
+use crate::bone_effects::{bone_effects, state_bone};
+use crate::camera_effects::{camera_effects, mentions};
+use crate::clip_family::clip_family;
+use crate::effects::{own_effects, system_names};
+use crate::form_marker::mesh_text;
+use crate::gear_toggle::bin_error;
+use crate::part_family::{part_family, shown_parts};
+use crate::variants::{SpellState, spell_states};
+
+impl StandardChampion {
+    fn game_file(&self, path: &str) -> Result<Vec<u8>, ClassicError> {
+        self.wad
+            .read(wad_path_hash(&path.to_ascii_lowercase()))?
+            .ok_or_else(|| ClassicError::Bin(format!("{path} is not in the game")))
+    }
+
+    fn graph_file(&self, path: &str, wad_root: &Path) -> Result<Vec<u8>, ClassicError> {
+        match std::fs::read(wad_root.join(path)) {
+            Ok(bytes) => Ok(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.game_file(path),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn state_clips(
+        &self,
+        skin: u32,
+        source: &[u8],
+        states: &[SpellState],
+        wad_root: &Path,
+    ) -> Result<Option<SpellState>, ClassicError> {
+        let main = self.alias.to_ascii_lowercase();
+        let base_key = prop_key_hash(&format!("Characters/{}/Animations/Skin0", self.alias));
+        let Some((path, graph)) = self.skin_graph(source)?.filter(|(_, key)| *key != base_key)
+        else {
+            debug!(alias = %self.alias, skin, "No animation graph of its own; no clip variants to look for");
+            return Ok(None);
+        };
+        let current = self.graph_file(&path, wad_root)?;
+        let base = self.game_file(&animation_bin(&main, 0))?;
+        match clip_family(&current, graph, &base, base_key, states)? {
+            Ok(family) => {
+                let target = wad_root.join(&path);
+                if let Some(dir) = target.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(&target, &family.graph)?;
+                info!(
+                    alias = %self.alias,
+                    skin,
+                    suffix = %family.suffix,
+                    buff = %family.state.script,
+                    clips = ?family
+                        .clips
+                        .iter()
+                        .map(|(clip, variant)| format!("{clip:08x}->{variant:08x}"))
+                        .collect::<Vec<_>>(),
+                    "Clip variants the game picks by skin id now follow the spell's buff"
+                );
+                Ok(Some(family.state))
+            }
+            Err(reason @ ("variant_state_unknown" | "variants_only_of_spells")) => {
+                warn!(alias = %self.alias, skin, reason, "Clip variants found but no spell state explains them; the skin keeps its default clips");
+                Ok(None)
+            }
+            Err(reason) => {
+                debug!(alias = %self.alias, skin, reason, "No clip variants to bring back");
+                Ok(None)
+            }
+        }
+    }
+
+    fn state_parts(
+        &self,
+        skin: u32,
+        source: &[u8],
+        generated: Vec<u8>,
+        states: &[SpellState],
+    ) -> Result<Vec<u8>, ClassicError> {
+        let (Some(mesh), Some(hidden)) = (
+            mesh_text(source, "simpleSkin")?,
+            mesh_text(source, "initialSubmeshToHide")?,
+        ) else {
+            debug!(alias = %self.alias, skin, "No parts hidden at the start; no second look to bring back");
+            return Ok(generated);
+        };
+        let parts = crate::forms::skn_submesh_names(&self.game_file(&mesh)?)?;
+        let mut shown: BTreeSet<u32> = shown_parts(source)?;
+        if let Some((graph, _)) = self.skin_graph(source)? {
+            shown.extend(shown_parts(&self.game_file(&graph)?)?);
+        }
+        match part_family(&generated, &parts, &hidden, &shown, states)? {
+            Ok(family) => {
+                info!(alias = %self.alias, skin, buff = %family.buff, show = ?family.show, hide = ?family.hide, "The skin's second look now follows the ultimate's buff");
+                Ok(family.skin)
+            }
+            Err(reason @ "second_look_state_unknown") => {
+                warn!(alias = %self.alias, skin, reason, "The skin has a second look but the ultimate has no buff of its own; the look is not shown");
+                Ok(generated)
+            }
+            Err(reason) => {
+                debug!(alias = %self.alias, skin, reason, "No second look to bring back");
+                Ok(generated)
+            }
+        }
+    }
+
+    fn state_effects(
+        &self,
+        skin: u32,
+        source: &[u8],
+        generated: Vec<u8>,
+        state: &SpellState,
+    ) -> Result<Vec<u8>, ClassicError> {
+        let default = self.game_file(&skin_bin(&self.alias.to_ascii_lowercase(), 0))?;
+        let bones = |bin: &[u8]| -> Result<Vec<String>, ClassicError> {
+            let path = mesh_text(bin, "skeleton")?
+                .ok_or_else(|| ClassicError::Bin("the skin names no skeleton".into()))?;
+            Ok(crate::skeleton::parse(&self.game_file(&path)?)?
+                .joints
+                .into_iter()
+                .map(|joint| joint.name)
+                .collect())
+        };
+        let Some(bone) = state_bone(&bones(source)?, &bones(&default)?, &state.script) else {
+            debug!(alias = %self.alias, skin, spell = %state.script, "No bone of its own for the spell; its effects stay where the game puts them");
+            return Ok(generated);
+        };
+        match bone_effects(&generated, source, &default, &bone, state)? {
+            Ok(effects) => {
+                info!(alias = %self.alias, skin, bone = %effects.bone, buff = %state.script, empowered = ?state.empowered, effects = ?effects.effects, "The spell's effects now play on the skin's own bone");
+                Ok(effects.skin)
+            }
+            Err(reason) => {
+                warn!(alias = %self.alias, skin, bone = %bone, reason, "The spell's effects could not be moved to the skin's own bone");
+                Ok(generated)
+            }
+        }
+    }
+
+    fn unused_effects(
+        &self,
+        source: &[u8],
+        generated: &[u8],
+    ) -> Result<BTreeMap<String, u32>, ClassicError> {
+        let default = self.game_file(&skin_bin(&self.alias.to_ascii_lowercase(), 0))?;
+        let mut own = own_effects(generated, &default)?;
+        if own.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let graph = match self.skin_graph(source)? {
+            Some((path, _)) => self.game_file(&path)?,
+            None => Vec::new(),
+        };
+        let generated = parse_prop_file(generated).map_err(bin_error)?;
+        own.retain(|key, _| {
+            !mentions(&graph, *key)
+                && !generated
+                    .entries
+                    .iter()
+                    .any(|e| e.class_hash == SKIN_DATA_CLASS && mentions(&e.body, *key))
+        });
+        let mut wanted: BTreeSet<u32> = own.values().copied().collect();
+        let source = parse_prop_file(source).map_err(bin_error)?;
+        let mut found = system_names(&source, &wanted)?;
+        for link in &source.links {
+            wanted.retain(|system| !found.contains_key(system));
+            if wanted.is_empty() {
+                break;
+            }
+            if link.to_ascii_lowercase().contains("/animations/") {
+                continue;
+            }
+            if let Some(bytes) = self.wad.read(wad_path_hash(&link.to_ascii_lowercase()))? {
+                let linked = parse_prop_file(&bytes).map_err(bin_error)?;
+                found.extend(system_names(&linked, &wanted)?);
+            }
+        }
+        Ok(own
+            .into_iter()
+            .filter_map(|(key, system)| found.get(&system).map(|name| (name.clone(), key)))
+            .collect())
+    }
+
+    fn state_camera(
+        &self,
+        skin: u32,
+        source: &[u8],
+        generated: Vec<u8>,
+        states: &[SpellState],
+    ) -> Result<Vec<u8>, ClassicError> {
+        let unused = self.unused_effects(source, &generated)?;
+        match camera_effects(&generated, &unused, states)? {
+            Ok(shown) => {
+                info!(alias = %self.alias, skin, effects = ?shown.effects, "Screen effects the game picks by skin id now play while their spell lasts");
+                Ok(shown.skin)
+            }
+            Err(reason @ "no_camera_effect") => {
+                debug!(alias = %self.alias, skin, reason, unused = unused.len(), "No screen effect to bring back");
+                Ok(generated)
+            }
+            Err(reason) => {
+                warn!(alias = %self.alias, skin, reason, "Screen effects found but not brought back");
+                Ok(generated)
+            }
+        }
+    }
+
+    pub(crate) fn with_state_variants(
+        &self,
+        source: &[u8],
+        skin: u32,
+        generated: Vec<u8>,
+        wad_root: &Path,
+        second_look: bool,
+    ) -> Vec<u8> {
+        let main = self.alias.to_ascii_lowercase();
+        let states = match self
+            .game_file(&character_bin(&main))
+            .and_then(|record| spell_states(&record, &self.alias))
+        {
+            Ok(states) => states,
+            Err(e) => {
+                warn!(alias = %self.alias, skin, error = %e, "Spell states unreadable; looks tied to spells are not brought back");
+                return generated;
+            }
+        };
+        let state = self
+            .state_clips(skin, source, &states, wad_root)
+            .unwrap_or_else(|e| {
+                warn!(alias = %self.alias, skin, error = %e, "Clip variants not checked; the skin keeps its default clips");
+                None
+            });
+        let mut skin_bin = generated;
+        if second_look {
+            skin_bin = match self.state_parts(skin, source, skin_bin.clone(), &states) {
+                Ok(next) => next,
+                Err(e) => {
+                    warn!(alias = %self.alias, skin, error = %e, "Second look not checked; the skin keeps its default parts");
+                    skin_bin
+                }
+            };
+        }
+        skin_bin = match self.state_camera(skin, source, skin_bin.clone(), &states) {
+            Ok(next) => next,
+            Err(e) => {
+                warn!(alias = %self.alias, skin, error = %e, "Screen effects not checked; the skin goes without them");
+                skin_bin
+            }
+        };
+        let Some(state) = state else {
+            return skin_bin;
+        };
+        match self.state_effects(skin, source, skin_bin.clone(), &state) {
+            Ok(next) => next,
+            Err(e) => {
+                warn!(alias = %self.alias, skin, error = %e, "Spell effects not checked; they stay where the game puts them");
+                skin_bin
+            }
+        }
+    }
+}

@@ -34,7 +34,7 @@ pub(super) fn custom(champions: &[u32]) -> bullet_core::mods::ModSelection {
     }
 }
 
-fn mods_key(champ_id: u32, mods: &bullet_core::mods::ModSelection) -> ArmKey {
+pub(super) fn mods_key(champ_id: u32, mods: &bullet_core::mods::ModSelection) -> ArmKey {
     build_key(champ_id, None, mods, None, 0).expect("a custom skin has a key")
 }
 
@@ -144,10 +144,10 @@ fn champions_with_a_custom_skin_are_planned_ahead_while_the_client_idles() {
     );
     state.mods = custom(&[60_081]);
     assert!(predicted_picks(&state).is_empty());
-    state.mods = custom(&[7, 22, 81, 103, 238]);
+    state.mods = custom(&[7, 22, 54, 64, 68, 81, 103, 119, 238]);
     let picks = predicted_picks(&state);
     let champions: Vec<u32> = picks.iter().map(|(key, _)| key.champ_id).collect();
-    assert_eq!(champions, [81, 7, 22, 103], "the champion on screen first");
+    assert_eq!(champions, [81, 7, 22, 54, 64, 68, 103, 119]);
     assert!(
         picks
             .iter()
@@ -164,7 +164,7 @@ fn champions_with_a_custom_skin_are_planned_ahead_while_the_client_idles() {
         ))
     );
     let champions: Vec<u32> = lobby.iter().map(|(key, _)| key.champ_id).collect();
-    assert_eq!(champions, [81, 7, 22, 103, 238]);
+    assert_eq!(champions, [81, 7, 22, 54, 64, 68, 103, 119, 238]);
     state.phase = GamePhase::Reconnect;
     assert_eq!(predicted_picks(&state).len(), 1);
     state.phase = GamePhase::InProgress;

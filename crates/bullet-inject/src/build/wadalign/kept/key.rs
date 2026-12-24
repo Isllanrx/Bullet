@@ -9,9 +9,9 @@ use xxhash_rust::xxh3::Xxh3;
 use crate::build::overlay_builder::{OVERLAY_BUILDER_REVISION, game_identity};
 use crate::build::wadalign::active_map_id;
 use crate::build::wadalign::borrow::banks::donor_map;
-use crate::build::wadalign::borrow::pool::skips_unloaded_donors;
+use crate::build::wadalign::borrow::skips_unloaded_donors;
 
-const FORMAT_REVISION: u32 = 1;
+const FORMAT_REVISION: u32 = 3;
 const READ_BYTES: usize = 1 << 20;
 const REMEMBERED_FILES: usize = 16_384;
 
