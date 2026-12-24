@@ -109,7 +109,8 @@ pub(super) fn enough_free_space(root: &Path, needed: u64, margin: u64) -> bool {
     let mut shortage = SHORTAGE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let before = std::mem::replace(&mut *shortage, shortage.after(free, wanted));
+    let before = *shortage;
+    *shortage = before.after(free, wanted);
     if before.missing == 0 && shortage.missing > 0 {
         warn!(
             root = %root.display(),
