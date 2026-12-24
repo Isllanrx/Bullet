@@ -7,6 +7,7 @@ use crate::gear_toggle::{bin_error, h, hash_list, named, pointer};
 use crate::vfx_markers::{FIELD_LIST, FIELD_LIST2, FIELD_POINTER, raw_text, text};
 
 pub mod clip_family;
+pub mod clip_looks;
 pub mod effects;
 pub mod part_family;
 

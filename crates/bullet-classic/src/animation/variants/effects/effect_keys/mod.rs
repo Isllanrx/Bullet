@@ -46,7 +46,7 @@ fn look_of(
     Ok(Look { keys, names })
 }
 
-fn part_of(name: &str) -> Option<String> {
+pub(super) fn part_of(name: &str) -> Option<String> {
     name.splitn(3, '_').nth(2).map(str::to_ascii_lowercase)
 }
 

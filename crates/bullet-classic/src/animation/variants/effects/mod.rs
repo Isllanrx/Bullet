@@ -11,7 +11,9 @@ use crate::vfx_markers::{FIELD_EMBED, FIELD_LIST2, embed, raw_text};
 pub mod bone_effects;
 pub mod camera_effects;
 pub mod effect_keys;
+pub mod fixed_looks;
 pub mod paired_effects;
+pub mod special_looks;
 
 const SKIN_CLASS: &str = "SkinCharacterDataProperties";
 const SLOT_LETTERS: [&str; 4] = ["q", "w", "e", "r"];
@@ -55,6 +57,13 @@ fn resolver_of(file: &PropFile) -> Result<Option<(usize, EffectKeys)>, ClassicEr
         }
     }
     Ok(None)
+}
+
+pub fn effect_systems(skin_bin: &[u8]) -> Result<BTreeSet<u32>, ClassicError> {
+    let file = parse_prop_file(skin_bin).map_err(bin_error)?;
+    Ok(resolver_of(&file)?
+        .map(|(_, keys)| keys.into_values().filter(|system| *system != 0).collect())
+        .unwrap_or_default())
 }
 
 pub fn own_effects(skin_bin: &[u8], default_bin: &[u8]) -> Result<EffectKeys, ClassicError> {

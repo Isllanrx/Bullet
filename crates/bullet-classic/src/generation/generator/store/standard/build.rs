@@ -58,7 +58,7 @@ impl StandardChampion {
             "generator": reuse::generator_stamp(),
             "options": format!("{:?}", self.options),
             "baseskin_rebase": 12,
-            "state_variants": 3,
+            "state_variants": 5,
         });
         let claim = reuse::Claim::wait_for(&final_dir);
         let Some(rebuild) = reuse::stale_reason(&final_dir, &key) else {
@@ -108,6 +108,17 @@ impl StandardChampion {
             let stage = Instant::now();
             let cycled =
                 self.with_state_variants(&source, skin, cycled, &wad_root, form_cycle != "added");
+            let cycled = match self.with_fixed_look(&source, skin, cycled.clone()) {
+                Ok(fixed) => fixed,
+                Err(e) => {
+                    warn!(alias = %self.alias, skin, error = %e, "Parts and effects given by the skin id not checked; the skin goes without them");
+                    cycled
+                }
+            };
+            let cycled = self.with_special_look(&source, skin, cycled);
+            if let Err(e) = self.with_clip_looks(&source, skin, &wad_root) {
+                warn!(alias = %self.alias, skin, error = %e, "Special clips not checked; the skin goes without them");
+            }
             let cycled = self.with_own_graph(&source, skin, cycled, &wad_root)?;
             state_variants_ms = ms_since(stage);
             (cycled, form_cycle)

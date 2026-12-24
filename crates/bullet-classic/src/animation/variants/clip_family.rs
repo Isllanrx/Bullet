@@ -92,17 +92,18 @@ fn suffixes(unused: &BTreeSet<u32>, spells: &[u32], states: &[SpellState]) -> BT
     search.found
 }
 
-fn conditional(buff: &str, during: u32, otherwise: u32) -> Value {
+pub(super) fn while_buff(buff: &str) -> Value {
+    pointer(
+        "LogicDriverBoolParametricUpdater",
+        vec![named("driver", has_buff(buff))],
+    )
+}
+
+pub(super) fn conditional(updater: Value, during: u32, otherwise: u32) -> Value {
     pointer(
         "ConditionBoolClipData",
         vec![
-            named(
-                "Updater",
-                pointer(
-                    "LogicDriverBoolParametricUpdater",
-                    vec![named("driver", has_buff(buff))],
-                ),
-            ),
+            named("Updater", updater),
             named("mTrueConditionClipName", hash_value(during)),
             named("mFalseConditionClipName", hash_value(otherwise)),
         ],
@@ -197,7 +198,7 @@ pub fn clip_family(
         let kept = h(&format!("Bullet/Resting_{clip:08x}"));
         let original = std::mem::replace(
             &mut entries[at].1,
-            conditional(&state.script, variant, kept),
+            conditional(while_buff(&state.script), variant, kept),
         );
         entries.push((hash_value(kept), original));
         clips.push((clip, variant));

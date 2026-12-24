@@ -5,6 +5,7 @@ use bullet_wad::prop::tree::{self, Value};
 
 use super::*;
 use crate::gear_toggle::h;
+use crate::special_looks::special_looks_of;
 use crate::vfx_markers::raw_text;
 
 const DEFAULT_GAME: &str = r"D:\Riot Games\League of Legends\Game";
@@ -172,6 +173,100 @@ fn the_installed_garen_skins_light_both_jets_while_the_q_lasts() {
         held.iter().for_each(|c| scripts(c, &mut spells));
         assert!(spells.contains(&"GarenQ".to_owned()), "{skin}: {spells:?}");
     }
+}
+
+#[test]
+fn installed_skins_get_the_parts_and_effects_of_their_id() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    let mut untouched = Vec::new();
+    for (alias, skin) in [("Chogath", 7), ("DrMundo", 9), ("Vladimir", 5), ("Jax", 14)] {
+        let champion = StandardChampion::open(&game, alias).expect("open the champion's archive");
+        let source = champion
+            .game_file(&skin_bin(&alias.to_ascii_lowercase(), skin))
+            .expect("skin");
+        let fixed = champion
+            .with_fixed_look(&source, skin, source.clone())
+            .expect("read the skin");
+        if fixed == source {
+            untouched.push((alias, skin));
+        }
+    }
+    assert_eq!(untouched, Vec::new());
+}
+
+#[test]
+fn installed_skins_with_special_clips_follow_their_state() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    for (alias, skin, conditions) in [
+        ("Darius", 15, 2),
+        ("Darius", 64, 2),
+        ("Lucian", 8, 2),
+        ("MasterYi", 11, 2),
+    ] {
+        let ours = generated(&game, alias, skin)
+            .into_iter()
+            .find(|(path, _)| path.to_string_lossy().ends_with("_bullet.bin"))
+            .unwrap_or_else(|| panic!("{alias} {skin} keeps the game's graph"));
+        let file = parse_prop_file(&ours.1).expect("parse the graph");
+        let mut found = 0;
+        for entry in &file.entries {
+            let mut fields = tree::parse_fields(&entry.body).expect("graph fields");
+            for (key, clip) in crate::clip_alias::clip_entries(&mut fields)
+                .into_iter()
+                .flatten()
+            {
+                let changed = [0xd991_9b4c, 0x160b_54db, 0xa6f6_7bd9, 0x26aa_b29a]
+                    .into_iter()
+                    .chain([h("Bullet/Look1_26aab29a")])
+                    .any(|wanted| key.as_u32() == Some(wanted));
+                if changed && clip.class() == Some(h("ConditionBoolClipData")) {
+                    found += 1;
+                }
+            }
+        }
+        assert_eq!(found, conditions, "{alias} {skin}");
+    }
+}
+
+#[test]
+fn installed_skins_with_a_special_look_follow_its_state() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    let mut refused = Vec::new();
+    for (alias, skin) in [
+        ("MasterYi", 9),
+        ("Kaisa", 40),
+        ("Kaisa", 41),
+        ("Evelynn", 7),
+        ("Evelynn", 15),
+        ("Evelynn", 31),
+        ("Irelia", 37),
+        ("Samira", 30),
+        ("Lillia", 46),
+        ("Senna", 56),
+        ("Ashe", 17),
+        ("Riven", 16),
+    ] {
+        let champion = StandardChampion::open(&game, alias).expect("open the champion's archive");
+        let source = champion
+            .game_file(&skin_bin(&alias.to_ascii_lowercase(), skin))
+            .expect("skin");
+        let parent = slot_identity(&source).expect("identity").parent;
+        let looks = special_looks_of(alias, &[skin, parent]);
+        assert!(!looks.is_empty(), "{alias} {skin}");
+        for look in looks {
+            let shown = champion.shown_special_look(&source, &source, look);
+            if let Err(reason) = shown.expect("read the skin") {
+                refused.push((alias, skin, parent, reason));
+            }
+        }
+    }
+    assert_eq!(refused, Vec::new());
 }
 
 #[test]

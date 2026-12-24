@@ -74,11 +74,14 @@ find the characters.
 | `animation/clips/clip_alias/mod.rs` | Gives a skin's graph the spell clip the default skin's animations ask for, when the skin only has its own variants |
 | `animation/variants/mod.rs` | Reads each spell's script, its buff and its empowered buff from the character record; builds the buff conditions |
 | `animation/variants/clip_family.rs` | Finds a skin's unused clips that are variants of the spells' clips and plays them while the buff of the one spell without a variant lasts |
+| `animation/variants/clip_looks/` | Table of clips that follow a buff or the homeguard and that no file of the game links to it; applied only when the installed graph has every clip |
 | `animation/variants/part_family.rs` | Finds the hidden parts that are a second look of the visible ones and shows them while the ultimate's buff lasts |
 | `animation/variants/effects/mod.rs` | Finds the effects only the skin has, reads their names and holds an effect with a condition |
 | `animation/variants/effects/camera_effects.rs` | Plays a spell's screen effect, which the game picks by skin id, while that spell's buff or clip lasts |
 | `animation/variants/effects/effect_keys/` | Points a name the default skin uses at the skin's own effect: when the skin emptied it and one spell names both keys, or when it leads to the version made for allies |
 | `animation/variants/effects/paired_effects.rs` | Plays an effect named for a side (`…_Q_LeftJet`) on the pair of attachment bones only that skin has, while the spell's buff lasts |
+| `animation/variants/effects/fixed_looks/` | Table of parts and effects the game gives a skin by its id alone, with no state behind them |
+| `animation/variants/effects/special_looks/` | Table of the looks no file of the game explains (`table.rs`: state, effects, bones, parts), each applied only when the installed skin still has every name it uses |
 | `animation/variants/effects/bone_effects.rs` | Holds a spell's cast effects on the bone the skin adds for that spell |
 | `binary.rs` | Bounds-checked little-endian reads shared by the mesh and sound bank parsers |
 | `error.rs` | Error type |

@@ -13,13 +13,13 @@ use crate::part_family::{part_family, shown_parts};
 use crate::variants::{SpellState, spell_states};
 
 impl StandardChampion {
-    fn game_file(&self, path: &str) -> Result<Vec<u8>, ClassicError> {
+    pub(super) fn game_file(&self, path: &str) -> Result<Vec<u8>, ClassicError> {
         self.wad
             .read(wad_path_hash(&path.to_ascii_lowercase()))?
             .ok_or_else(|| ClassicError::Bin(format!("{path} is not in the game")))
     }
 
-    fn graph_file(&self, path: &str, wad_root: &Path) -> Result<Vec<u8>, ClassicError> {
+    pub(super) fn graph_file(&self, path: &str, wad_root: &Path) -> Result<Vec<u8>, ClassicError> {
         match std::fs::read(wad_root.join(path)) {
             Ok(bytes) => Ok(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.game_file(path),
@@ -110,7 +110,7 @@ impl StandardChampion {
         }
     }
 
-    fn bone_names(&self, bin: &[u8]) -> Result<Vec<String>, ClassicError> {
+    pub(super) fn bone_names(&self, bin: &[u8]) -> Result<Vec<String>, ClassicError> {
         let path = mesh_text(bin, "skeleton")?
             .ok_or_else(|| ClassicError::Bin("the skin names no skeleton".into()))?;
         Ok(crate::skeleton::parse(&self.game_file(&path)?)?
@@ -148,7 +148,7 @@ impl StandardChampion {
         }
     }
 
-    fn effect_names(
+    pub(super) fn effect_names(
         &self,
         source: &[u8],
         wanted: &BTreeSet<u32>,
