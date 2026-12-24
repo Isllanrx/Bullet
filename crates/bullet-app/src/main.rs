@@ -83,6 +83,7 @@ async fn run() -> Result<()> {
 
     info!(
         version = env!("CARGO_PKG_VERSION"),
+        build = option_env!("BULLET_BUILD").unwrap_or("local"),
         logs_dir = %logs_dir_path.display(),
         single_instance = instance_guard.is_some(),
         elevated,
