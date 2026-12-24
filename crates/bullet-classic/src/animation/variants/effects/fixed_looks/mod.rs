@@ -16,7 +16,14 @@ pub struct FixedLook {
     shown: &'static [&'static str],
 }
 
-const LOOKS: [FixedLook; 5] = [
+const LOOKS: [FixedLook; 6] = [
+    FixedLook {
+        alias: "Pyke",
+        skin: 45,
+        answers: &[(0x3f9f_85c6, "Pyke_Skin45_R_AOE_5")],
+        worn: &[],
+        shown: &[],
+    },
     FixedLook {
         alias: "Rumble",
         skin: 3,

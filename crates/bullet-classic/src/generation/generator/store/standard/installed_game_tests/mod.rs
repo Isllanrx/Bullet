@@ -9,6 +9,8 @@ use crate::gear_toggle::h;
 use crate::special_looks::special_looks_of;
 use crate::vfx_markers::raw_text;
 
+mod forms;
+
 const DEFAULT_GAME: &str = r"D:\Riot Games\League of Legends\Game";
 
 fn installed_game() -> Option<PathBuf> {
@@ -139,20 +141,6 @@ fn screen_effect_spells(conditions: &[Value]) -> Vec<String> {
 }
 
 #[test]
-fn installed_skins_with_three_forms_cycle_all_of_them() {
-    let Some(game) = installed_game() else {
-        return;
-    };
-    let last_form = h("BulletSwap2").to_le_bytes();
-    for (alias, skin) in [("Jinx", 60), ("Kaisa", 71), ("Ahri", 86)] {
-        let cycles = generated(&game, alias, skin)
-            .iter()
-            .any(|(_, bytes)| bytes.windows(4).any(|w| w == last_form));
-        assert!(cycles, "{alias} {skin}");
-    }
-}
-
-#[test]
 fn installed_skins_get_the_screen_effect_of_their_spell() {
     let Some(game) = installed_game() else {
         return;
@@ -198,6 +186,8 @@ fn installed_skins_get_the_parts_and_effects_of_their_id() {
     let mut untouched = Vec::new();
     for (alias, skin) in [
         ("Rumble", 3),
+        ("Pyke", 45),
+        ("Pyke", 47),
         ("Chogath", 7),
         ("DrMundo", 9),
         ("Vladimir", 5),
