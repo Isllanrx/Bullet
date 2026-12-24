@@ -169,11 +169,21 @@ impl Game {
         self.replacing(JAX, path, noise(FILE_LEN, 77 + wad_path_hash(path)))
     }
 
-    fn plan(&self, hosts: &HostIndex, mut entries: Vec<ModEntry>) -> Planned {
+    fn plan(&self, hosts: &HostIndex, entries: Vec<ModEntry>) -> Planned {
+        self.plan_around(hosts, entries, &[])
+    }
+
+    fn plan_around(
+        &self,
+        hosts: &HostIndex,
+        mut entries: Vec<ModEntry>,
+        taken: &[(PathBuf, u64)],
+    ) -> Planned {
         stats::begin();
         let count = entries.len();
         let cancel = AtomicBool::new(false);
-        let first = plan::compute(hosts, &entries, &cancel).expect("plan");
+        let mut first = plan::compute(hosts, &entries, &cancel).expect("plan");
+        first.used.extend(taken.iter().cloned());
         let (pass, outcome) =
             plan_with_game_bins(&self.root, hosts, &mut entries, first, &cancel).expect("pass");
         assert_eq!(
