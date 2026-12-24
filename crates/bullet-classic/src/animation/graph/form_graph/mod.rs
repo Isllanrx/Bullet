@@ -233,10 +233,10 @@ pub fn build_form_graph(
         );
         return Ok(None);
     }
-    if originals.len() != clips.len() || originals.contains_key(&h("Toggle")) {
+    if originals.len() != clips.len() {
         debug!(
             graph = format!("{graph_key:08x}"),
-            "Form graph skipped: duplicate clip keys or a Toggle clip already exists"
+            "Form graph skipped: duplicate clip keys"
         );
         return Ok(None);
     }
@@ -259,7 +259,8 @@ pub fn build_form_graph(
         }
     }
     specialize_gear_choices(&mut entries, &originals, count, copy_key);
-    for key in originals.keys() {
+    let own_toggle = h("Toggle");
+    for key in originals.keys().filter(|key| **key != own_toggle) {
         let mut next = copy_key(0, *key);
         for form in (1..count).rev() {
             let at_key = if form == 1 {
@@ -282,6 +283,7 @@ pub fn build_form_graph(
             .map(h)
             .into_iter()
             .chain(swap.transition)
+            .chain([own_toggle])
             .chain(CARRIER_FALLBACKS.iter().map(|name| h(name)))
             .find(|key| originals.contains_key(key));
         let Some(carrier) = carrier else {

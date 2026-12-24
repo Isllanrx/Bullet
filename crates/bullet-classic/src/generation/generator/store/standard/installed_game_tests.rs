@@ -138,6 +138,20 @@ fn screen_effect_spells(conditions: &[Value]) -> Vec<String> {
 }
 
 #[test]
+fn installed_skins_with_three_forms_cycle_all_of_them() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    let last_form = h("BulletSwap2").to_le_bytes();
+    for (alias, skin) in [("Jinx", 60), ("Kaisa", 71), ("Ahri", 86)] {
+        let cycles = generated(&game, alias, skin)
+            .iter()
+            .any(|(_, bytes)| bytes.windows(4).any(|w| w == last_form));
+        assert!(cycles, "{alias} {skin}");
+    }
+}
+
+#[test]
 fn installed_skins_get_the_screen_effect_of_their_spell() {
     let Some(game) = installed_game() else {
         return;
