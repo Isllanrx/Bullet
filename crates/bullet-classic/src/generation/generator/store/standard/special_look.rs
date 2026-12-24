@@ -3,7 +3,7 @@ use crate::clip_looks::{clip_looks, clip_looks_of};
 use crate::effects::effect_systems;
 use crate::fixed_looks::{fixed_look, fixed_look_of};
 use crate::form_marker::mesh_text;
-use crate::special_looks::{Model, SpecialLook, special_look, special_looks_of};
+use crate::special_looks::{Model, Shown, SpecialLook, special_look, special_looks_of};
 
 impl StandardChampion {
     pub(super) fn shown_special_look(
@@ -11,7 +11,7 @@ impl StandardChampion {
         source: &[u8],
         generated: &[u8],
         look: &SpecialLook,
-    ) -> Result<Result<(Vec<u8>, Vec<String>), &'static str>, ClassicError> {
+    ) -> Result<Shown, ClassicError> {
         self.with_model(source, generated, |model| {
             special_look(generated, look, model)
         })

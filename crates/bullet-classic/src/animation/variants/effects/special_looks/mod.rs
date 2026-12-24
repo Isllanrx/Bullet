@@ -23,6 +23,8 @@ const SPELL_CAST_DRIVER: u32 = 0x9c2f_9660;
 const HELD_FOR_DRIVER: u32 = 0x03b2_a48c;
 const HELD_FOR_SECONDS: u32 = 0x79fa_bd67;
 
+pub type Shown = Result<(Vec<u8>, Vec<String>), &'static str>;
+
 pub struct Model<'a> {
     pub names: &'a BTreeMap<u32, String>,
     pub bones: &'a [String],
@@ -148,7 +150,7 @@ pub fn special_look(
     skin_bin: &[u8],
     look: &SpecialLook,
     model: &Model<'_>,
-) -> Result<Result<(Vec<u8>, Vec<String>), &'static str>, ClassicError> {
+) -> Result<Shown, ClassicError> {
     if let Some(reason) = missing_from_model(look, model)? {
         return Ok(Err(reason));
     }
