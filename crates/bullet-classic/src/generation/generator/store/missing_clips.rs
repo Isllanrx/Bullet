@@ -1,8 +1,8 @@
 use super::*;
 
 impl StandardChampion {
-    pub(crate) fn skin_graph(&self, source: &[u8]) -> Result<Option<(String, u32)>, ClassicError> {
-        let parsed = parse_prop_file(source).map_err(|e| ClassicError::Bin(e.to_string()))?;
+    pub(crate) fn skin_graph_key(&self, skin_bin: &[u8]) -> Result<Option<u32>, ClassicError> {
+        let parsed = parse_prop_file(skin_bin).map_err(|e| ClassicError::Bin(e.to_string()))?;
         let Some(skin) = parsed
             .entries
             .iter()
@@ -17,11 +17,15 @@ impl StandardChampion {
                 prop_key_hash("animationGraphData"),
             ],
         )
-        .map_err(|e| ClassicError::Bin(e.to_string()))?
-        .and_then(|v| v.as_u32());
-        let Some(graph) = graph else {
+        .map_err(|e| ClassicError::Bin(e.to_string()))?;
+        Ok(graph.and_then(|v| v.as_u32()))
+    }
+
+    pub(crate) fn skin_graph(&self, source: &[u8]) -> Result<Option<(String, u32)>, ClassicError> {
+        let Some(graph) = self.skin_graph_key(source)? else {
             return Ok(None);
         };
+        let parsed = parse_prop_file(source).map_err(|e| ClassicError::Bin(e.to_string()))?;
         for link in parsed
             .links
             .iter()

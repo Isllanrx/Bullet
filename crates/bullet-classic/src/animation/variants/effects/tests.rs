@@ -98,7 +98,7 @@ fn cast_effects_are_held_on_the_bone_by_the_spell_state() {
 #[test]
 fn two_cast_effects_without_an_empowered_state_are_refused() {
     let mut state = states(&["AbcFlameThrower"]).remove(0);
-    state.empowered = None;
+    state.empowered.clear();
     let result = bone_effects(
         &generated("Abc_Skin03"),
         &effects_bin("Abc_Skin03"),
