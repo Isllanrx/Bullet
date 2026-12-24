@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bullet_wad::prop::parse_prop_file;
 use bullet_wad::prop::tree::{self, Value};
@@ -59,11 +60,14 @@ fn scripts(value: &Value, out: &mut Vec<String>) {
     }
 }
 
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+
 fn generated(game: &Path, alias: &str, skin: u32) -> Vec<(PathBuf, Vec<u8>)> {
     let champion = StandardChampion::open(game, alias).expect("open the champion's archive");
     let dir = std::env::temp_dir().join(format!(
-        "bullet_state_{alias}_{skin}_{}",
-        std::process::id()
+        "bullet_state_{alias}_{skin}_{}_{}",
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
     ));
     let folder = champion
         .build_mod(skin, None, &dir)

@@ -48,7 +48,7 @@ impl StandardChampion {
             return Ok(generated);
         };
         match self.with_model(source, &generated, |model| {
-            fixed_look(&generated, look, model)
+            fixed_look(source, &generated, look, model)
         })? {
             Ok(fixed) => {
                 info!(alias = %self.alias, skin, "Parts and effects the game gives this skin by its id are now in the skin itself");

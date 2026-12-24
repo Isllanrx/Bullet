@@ -1,10 +1,11 @@
 use bullet_wad::prop::tree::{self, Value};
-use bullet_wad::prop::{PropFile, parse_prop_file, serialize_prop_file};
+use bullet_wad::prop::{PropEntry, parse_prop_file, serialize_prop_file};
 
 use super::special_looks::Model;
 use super::{SKIN_CLASS, resolver_of};
 use crate::error::ClassicError;
 use crate::form_marker::show_at_start;
+use crate::form_vfx::rename;
 use crate::gear_toggle::{bin_error, h, hash_value, named};
 use crate::vfx_markers::{FIELD_EMBED, FIELD_LINK, FIELD_LIST, embed, raw, text};
 
@@ -87,17 +88,6 @@ const LOOKS: [FixedLook; 6] = [
     },
 ];
 
-fn emitters_of(file: &PropFile, system: u32) -> Result<Vec<Value>, ClassicError> {
-    let Some(entry) = file.entries.iter().find(|e| e.key_hash == system) else {
-        return Ok(Vec::new());
-    };
-    let fields = tree::parse_fields(&entry.body).map_err(bin_error)?;
-    Ok(tree::field(&fields, h(EMITTERS))
-        .and_then(Value::items)
-        .map(<[Value]>::to_vec)
-        .unwrap_or_default())
-}
-
 #[must_use]
 pub fn fixed_look_of(alias: &str, family: &[u32]) -> Option<&'static FixedLook> {
     LOOKS
@@ -106,6 +96,7 @@ pub fn fixed_look_of(alias: &str, family: &[u32]) -> Option<&'static FixedLook> 
 }
 
 pub fn fixed_look(
+    source: &[u8],
     skin_bin: &[u8],
     look: &FixedLook,
     model: &Model<'_>,
@@ -138,25 +129,40 @@ pub fn fixed_look(
         };
         answers.push((*key, raw(FIELD_LINK, system.to_le_bytes().to_vec())));
     }
+    let effects = parse_prop_file(source).map_err(bin_error)?.entries;
     for (target, sources) in look.joined {
-        let mut added = Vec::new();
-        for name in *sources {
-            let Some((_, system)) = link_to(name) else {
-                return Ok(Err("fixed_look_effect_missing"));
-            };
-            added.extend(emitters_of(&file, system)?);
-        }
-        let system = link_to(target).map(|(_, system)| system);
-        let Some(entry) = file.entries.iter_mut().find(|e| Some(e.key_hash) == system) else {
+        let systems: Vec<&PropEntry> = std::iter::once(target)
+            .chain(*sources)
+            .filter_map(|name| {
+                let (_, system) = link_to(name)?;
+                effects.iter().find(|e| e.key_hash == system)
+            })
+            .collect();
+        if systems.len() != sources.len() + 1 {
             return Ok(Err("fixed_look_effect_missing"));
-        };
-        let mut fields = tree::parse_fields(&entry.body).map_err(bin_error)?;
-        let Some(emitters) = tree::field_mut(&mut fields, h(EMITTERS)).and_then(Value::items_mut)
+        }
+        let mut joined = tree::parse_fields(&systems[0].body).map_err(bin_error)?;
+        let Some(emitters) = tree::field_mut(&mut joined, h(EMITTERS)).and_then(Value::items_mut)
         else {
             return Ok(Err("fixed_look_effect_empty"));
         };
-        emitters.extend(added);
-        entry.body = tree::write_fields(&fields).map_err(bin_error)?;
+        for system in &systems[1..] {
+            let fields = tree::parse_fields(&system.body).map_err(bin_error)?;
+            let own = tree::field(&fields, h(EMITTERS)).and_then(Value::items);
+            emitters.extend(own.unwrap_or_default().iter().cloned());
+        }
+        let key_hash = h(&format!("Bullet/{target}"));
+        rename(&mut joined, key_hash);
+        for (key, name) in look.answers {
+            if name == target {
+                answers.push((*key, raw(FIELD_LINK, key_hash.to_le_bytes().to_vec())));
+            }
+        }
+        file.entries.push(PropEntry {
+            class_hash: systems[0].class_hash,
+            key_hash,
+            body: tree::write_fields(&joined).map_err(bin_error)?,
+        });
     }
     let mut worn = Vec::new();
     for (bone, name) in look.worn {
