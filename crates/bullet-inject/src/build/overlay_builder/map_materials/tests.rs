@@ -2,6 +2,8 @@ use super::super::tests::{TempDir, make_mod};
 use super::*;
 use bullet_wad::prop::PropEntry;
 
+type Files = Vec<(String, Vec<u8>)>;
+
 const MATERIAL: &str = "StaticMaterialDef";
 const CONTAINER: &str = "MapContainer";
 const LIST: &str = "data/maps/shipping/map11/map11.bin";
@@ -166,14 +168,14 @@ fn game(root: &Path, geometry: &[u8]) -> PathBuf {
     game
 }
 
-fn planned(name: &str, mods: &[(&str, Vec<(String, Vec<u8>)>)]) -> BTreeMap<u64, Vec<u8>> {
+fn planned(name: &str, mods: &[(&str, Files)]) -> BTreeMap<u64, Vec<u8>> {
     planned_over(name, &winter_geometry(), mods)
 }
 
 fn planned_over(
     name: &str,
     game_geometry: &[u8],
-    mods: &[(&str, Vec<(String, Vec<u8>)>)],
+    mods: &[(&str, Files)],
 ) -> BTreeMap<u64, Vec<u8>> {
     let root = TempDir::new(name);
     let game = game(&root.0, game_geometry);
