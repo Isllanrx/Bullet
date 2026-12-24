@@ -77,6 +77,50 @@ fn a_lobby_left_over_in_champion_select_never_replaces_the_locked_champion() {
 }
 
 #[test]
+fn the_champion_select_of_a_lobby_pick_mode_keeps_the_patcher_armed_in_the_lobby() {
+    use bullet_core::phase::GamePhase;
+    let lobby = swiftplay_state(GamePhase::ReadyCheck, vec![target(238, 238_012)]);
+    let WantedSkin::Skin(armed) = wanted_skin(&lobby) else {
+        panic!("the lobby skin must be armed");
+    };
+
+    let mut select = swiftplay_state(GamePhase::ChampSelect, vec![target(238, 238_012)]);
+    select.overlay_target = Some(target(238, 238_012));
+    let wanted = wanted_skin(&select);
+    assert_eq!(wanted, WantedSkin::Skin(armed));
+    assert!(!should_disarm(wanted, armed));
+    assert!(matches!(
+        arm_decision(wanted, Some(armed)),
+        ArmDecision::Settled
+    ));
+
+    select.overlay_target = Some(target(238, 238_013));
+    let WantedSkin::Skin(changed) = wanted_skin(&select) else {
+        panic!("a skin changed in champion select must be armed");
+    };
+    assert_eq!((changed.entry_id, changed.lobby), (Some(238_013), false));
+    assert!(should_disarm(WantedSkin::Skin(changed), armed));
+}
+
+#[test]
+fn the_match_giving_the_second_lobby_champion_keeps_the_patcher_armed_for_both() {
+    use bullet_core::phase::GamePhase;
+    let picks = vec![target(238, 238_012), target(103, 103_015)];
+    let lobby = swiftplay_state(GamePhase::ReadyCheck, picks.clone());
+    let WantedSkin::Skin(armed) = wanted_skin(&lobby) else {
+        panic!("both lobby skins must be armed");
+    };
+
+    let mut select = swiftplay_state(GamePhase::ChampSelect, picks);
+    select.champion_id = Some(103);
+    select.overlay_target = Some(target(238, 238_012));
+    assert_eq!(wanted_skin(&select), WantedSkin::Skin(armed));
+
+    select.overlay_target = Some(target(103, 103_000));
+    assert!(should_disarm(wanted_skin(&select), armed));
+}
+
+#[test]
 fn a_lobby_key_knows_each_champions_skin_and_the_other_champions_mods() {
     use bullet_core::phase::GamePhase;
     let state = swiftplay_state(
