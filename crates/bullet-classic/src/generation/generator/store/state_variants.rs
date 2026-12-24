@@ -4,6 +4,7 @@ use super::*;
 use crate::bone_effects::{bone_effects, state_bone};
 use crate::camera_effects::{camera_effects, mentions};
 use crate::clip_family::clip_family;
+use crate::effect_keys::effect_keys;
 use crate::effects::{own_effects, system_names};
 use crate::form_marker::mesh_text;
 use crate::gear_toggle::bin_error;
@@ -147,6 +148,30 @@ impl StandardChampion {
         }
     }
 
+    fn effect_names(
+        &self,
+        source: &[u8],
+        wanted: &BTreeSet<u32>,
+    ) -> Result<BTreeMap<u32, String>, ClassicError> {
+        let mut wanted = wanted.clone();
+        let source = parse_prop_file(source).map_err(bin_error)?;
+        let mut found = system_names(&source, &wanted)?;
+        for link in &source.links {
+            wanted.retain(|system| !found.contains_key(system));
+            if wanted.is_empty() {
+                break;
+            }
+            if link.to_ascii_lowercase().contains("/animations/") {
+                continue;
+            }
+            if let Some(bytes) = self.wad.read(wad_path_hash(&link.to_ascii_lowercase()))? {
+                let linked = parse_prop_file(&bytes).map_err(bin_error)?;
+                found.extend(system_names(&linked, &wanted)?);
+            }
+        }
+        Ok(found)
+    }
+
     fn unused_effects(
         &self,
         source: &[u8],
@@ -169,26 +194,33 @@ impl StandardChampion {
                     .iter()
                     .any(|e| e.class_hash == SKIN_DATA_CLASS && mentions(&e.body, *key))
         });
-        let mut wanted: BTreeSet<u32> = own.values().copied().collect();
-        let source = parse_prop_file(source).map_err(bin_error)?;
-        let mut found = system_names(&source, &wanted)?;
-        for link in &source.links {
-            wanted.retain(|system| !found.contains_key(system));
-            if wanted.is_empty() {
-                break;
-            }
-            if link.to_ascii_lowercase().contains("/animations/") {
-                continue;
-            }
-            if let Some(bytes) = self.wad.read(wad_path_hash(&link.to_ascii_lowercase()))? {
-                let linked = parse_prop_file(&bytes).map_err(bin_error)?;
-                found.extend(system_names(&linked, &wanted)?);
-            }
-        }
+        let found = self.effect_names(source, &own.values().copied().collect())?;
         Ok(own
             .into_iter()
             .filter_map(|(key, system)| found.get(&system).map(|name| (name.clone(), key)))
             .collect())
+    }
+
+    fn state_keys(
+        &self,
+        skin: u32,
+        source: &[u8],
+        generated: Vec<u8>,
+        record: &[u8],
+    ) -> Result<Vec<u8>, ClassicError> {
+        let default = self.game_file(&skin_bin(&self.alias.to_ascii_lowercase(), 0))?;
+        match effect_keys(&generated, source, &default, record, &|bin, wanted| {
+            self.effect_names(bin, wanted)
+        })? {
+            Ok(repair) => {
+                info!(alias = %self.alias, skin, effects = ?repair.effects, "Effects the game picks by skin id now answer to the default skin's names");
+                Ok(repair.skin)
+            }
+            Err(reason) => {
+                debug!(alias = %self.alias, skin, reason, "Every effect name of the default skin already leads to the skin's effect");
+                Ok(generated)
+            }
+        }
     }
 
     fn state_unused(
@@ -270,11 +302,11 @@ impl StandardChampion {
         second_look: bool,
     ) -> Vec<u8> {
         let main = self.alias.to_ascii_lowercase();
-        let states = match self
-            .game_file(&character_bin(&main))
-            .and_then(|record| spell_states(&record, &self.alias))
-        {
-            Ok(states) => states,
+        let (record, states) = match self.game_file(&character_bin(&main)).and_then(|record| {
+            let states = spell_states(&record, &self.alias)?;
+            Ok((record, states))
+        }) {
+            Ok(found) => found,
             Err(e) => {
                 warn!(alias = %self.alias, skin, error = %e, "Spell states unreadable; looks tied to spells are not brought back");
                 return generated;
@@ -286,7 +318,13 @@ impl StandardChampion {
                 warn!(alias = %self.alias, skin, error = %e, "Clip variants not checked; the skin keeps its default clips");
                 None
             });
-        let mut skin_bin = generated;
+        let mut skin_bin = match self.state_keys(skin, source, generated.clone(), &record) {
+            Ok(next) => next,
+            Err(e) => {
+                warn!(alias = %self.alias, skin, error = %e, "Effect names not checked; the skin keeps the ones it came with");
+                generated
+            }
+        };
         if second_look {
             skin_bin = match self.state_parts(skin, source, skin_bin.clone(), &states) {
                 Ok(next) => next,

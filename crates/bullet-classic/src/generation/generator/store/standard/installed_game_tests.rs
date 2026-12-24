@@ -17,6 +17,21 @@ fn installed_game() -> Option<PathBuf> {
         .then_some(game)
 }
 
+fn effect_behind(bytes: &[u8], key: u32) -> Option<u32> {
+    let file = parse_prop_file(bytes).expect("parse the skin");
+    file.entries
+        .iter()
+        .filter(|e| e.class_hash == h("ResourceResolver"))
+        .flat_map(|e| tree::parse_fields(&e.body).expect("table fields"))
+        .find_map(|field| match field.value {
+            Value::Map { entries, .. } => entries
+                .iter()
+                .find(|(k, _)| k.as_u32() == Some(key))
+                .and_then(|(_, system)| system.as_u32()),
+            _ => None,
+        })
+}
+
 fn mentions_field(value: &Value, name: &str) -> bool {
     match value {
         Value::Struct { fields, .. } => fields
@@ -156,6 +171,28 @@ fn the_installed_garen_skins_light_both_jets_while_the_q_lasts() {
         let mut spells = Vec::new();
         held.iter().for_each(|c| scripts(c, &mut spells));
         assert!(spells.contains(&"GarenQ".to_owned()), "{skin}: {spells:?}");
+    }
+}
+
+#[test]
+fn installed_skins_answer_to_the_default_names_of_their_effects() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    for (alias, skin, key, system) in [
+        ("Karma", 54, 0x0e3d_0d19, 0xc930_f3b4),
+        ("Karma", 54, 0x7be9_e3c0, 0x3527_5c39),
+        ("Karma", 70, 0x0e3d_0d19, 0xe2c0_99bc),
+        ("Karma", 70, 0x7be9_e3c0, 0x87b3_93ed),
+        ("Jhin", 5, 0x5f46_ff9c, 0x0c11_c355),
+        ("Jhin", 37, 0x5f46_ff9c, 0x7dd7_2f89),
+    ] {
+        let main = PathBuf::from(skin_bin(&alias.to_ascii_lowercase(), 0));
+        let (_, bytes) = generated(&game, alias, skin)
+            .into_iter()
+            .find(|(path, _)| *path == main)
+            .expect("skin0.bin");
+        assert_eq!(effect_behind(&bytes, key), Some(system), "{alias} {skin}");
     }
 }
 

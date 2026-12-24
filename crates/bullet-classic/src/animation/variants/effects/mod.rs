@@ -10,6 +10,7 @@ use crate::vfx_markers::{FIELD_EMBED, FIELD_LIST2, embed, raw_text};
 
 pub mod bone_effects;
 pub mod camera_effects;
+pub mod effect_keys;
 pub mod paired_effects;
 
 const SKIN_CLASS: &str = "SkinCharacterDataProperties";
