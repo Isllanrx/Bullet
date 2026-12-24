@@ -7,6 +7,16 @@ pub(super) enum When {
         seconds: f32,
     },
     ClipPlays(u32),
+    PlayingWithout {
+        clips: &'static [u32],
+        without: &'static [u32],
+    },
+    Form(u8),
+    FormWithBuff {
+        form: u8,
+        buff: &'static str,
+        after: f32,
+    },
     Stacks {
         script: &'static str,
         at_least: f32,
@@ -53,7 +63,7 @@ const fn effects_only(
     }
 }
 
-pub(super) const LOOKS: [SpecialLook; 13] = [
+pub(super) const LOOKS: [SpecialLook; 18] = [
     effects_only(
         "MasterYi",
         9,
@@ -243,4 +253,81 @@ pub(super) const LOOKS: [SpecialLook; 13] = [
         When::AnyBuff(&["RivenPassiveAABoost", "RivenFeint"]),
         &[("p_ult", RIVEN_WEAPON)],
     ),
+    effects_only(
+        "Kayn",
+        2,
+        When::Form(2),
+        &[
+            ("z_idle_chest", Place::Bones(&["C_Buffbone_Glb_Chest_Loc"])),
+            ("z_idle_scythe", Place::Bones(&["C_Scythe_Eyeball"])),
+            ("z_idle_shoulder_r", Place::Bones(&["R_ShoulderPad"])),
+            ("z_idle_shoulder_l", Place::Bones(&["L_ShoulderPad"])),
+        ],
+    ),
+    effects_only(
+        "Kayn",
+        2,
+        When::FormWithBuff {
+            form: 0,
+            buff: "KaynR",
+            after: 0.3789,
+        },
+        &[("primary_r_playeronly", Place::Bones(&["True_World"]))],
+    ),
+    effects_only(
+        "Kayn",
+        2,
+        When::FormWithBuff {
+            form: 1,
+            buff: "KaynR",
+            after: 0.3789,
+        },
+        &[("assassin_r_playeronly", Place::Bones(&["True_World"]))],
+    ),
+    effects_only(
+        "Kayn",
+        2,
+        When::FormWithBuff {
+            form: 2,
+            buff: "KaynR",
+            after: 0.3789,
+        },
+        &[("slayer_r_playeronly", Place::Bones(&["True_World"]))],
+    ),
+    SpecialLook {
+        alias: "Lucian",
+        skin: 72,
+        when: When::PlayingWithout {
+            clips: &[
+                0xa75d_185e,
+                0xac82_079e,
+                0x8ba4_0955,
+                0x6508_b51a,
+                0x6e7b_313d,
+                0x424c_22de,
+                0x37c3_6f8f,
+                0xc8a9_aef5,
+                0x29e7_7a89,
+                0xedf7_a97b,
+                0x68a1_6b99,
+                0x8652_389e,
+                0xe095_d601,
+                0x692d_d3ea,
+                0x6d19_5b8b,
+            ],
+            without: &[
+                0x56b1_e924,
+                0x59b1_eddd,
+                0x9654_058d,
+                0x6545_0bad,
+                0xb2f6_3868,
+                0xb5f6_3d21,
+                0xb4f6_3b8e,
+            ],
+        },
+        effects: &[("p_buff01", Place::Bones(&["root"]))],
+        shows: &["HalfAlt_Body"],
+        hides: &[],
+        rest_hides: &[],
+    },
 ];

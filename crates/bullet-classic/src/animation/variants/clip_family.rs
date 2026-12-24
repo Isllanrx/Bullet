@@ -92,11 +92,15 @@ fn suffixes(unused: &BTreeSet<u32>, spells: &[u32], states: &[SpellState]) -> BT
     search.found
 }
 
-pub(super) fn while_buff(buff: &str) -> Value {
+pub(super) fn while_true(driver: Value) -> Value {
     pointer(
         "LogicDriverBoolParametricUpdater",
-        vec![named("driver", has_buff(buff))],
+        vec![named("driver", driver)],
     )
+}
+
+pub(super) fn while_buff(buff: &str) -> Value {
+    while_true(has_buff(buff))
 }
 
 pub(super) fn conditional(updater: Value, during: u32, otherwise: u32) -> Value {

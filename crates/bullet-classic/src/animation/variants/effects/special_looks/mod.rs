@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bullet_wad::prop::tree::{Field, Value};
 use bullet_wad::prop::{parse_prop_file, serialize_prop_file};
 
+use super::super::clip_looks::{form_is, plays};
 use super::super::{all_true, has_buff, not, scripts};
 use super::camera_effects::yes;
 use super::effect_keys::part_of;
@@ -19,6 +20,8 @@ use table::{LOOKS, Place, When};
 
 const FIELD_U8: u8 = 3;
 const FIELD_F32: u8 = 10;
+const DELAYED_DRIVER: u32 = 0x14b1_201a;
+const DELAY_ON: u32 = 0xdec9_0f12;
 const SPELL_CAST_DRIVER: u32 = 0x9c2f_9660;
 const HELD_FOR_DRIVER: u32 = 0x03b2_a48c;
 const HELD_FOR_SECONDS: u32 = 0x79fa_bd67;
@@ -80,9 +83,20 @@ fn condition(when: &When) -> Value {
             "LearnedSpellDynamicMaterialBoolDriver",
             vec![named("mSlot", raw(FIELD_U8, vec![*slot]))],
         ),
-        When::ClipPlays(clip) => pointer(
-            "IsAnimationPlayingDynamicMaterialBoolDriver",
-            vec![named("mAnimationNames", hash_list(&[*clip]))],
+        When::ClipPlays(clip) => plays(&[*clip]),
+        When::PlayingWithout { clips, without } => {
+            all_true(vec![plays(clips), not(plays(without))])
+        }
+        When::Form(form) => form_is(*form),
+        When::FormWithBuff { form, buff, after } => driver(
+            DELAYED_DRIVER,
+            vec![
+                Field {
+                    name: DELAY_ON,
+                    value: number(*after),
+                },
+                named("mDriver", all_true(vec![form_is(*form), has_buff(buff)])),
+            ],
         ),
         When::Stacks {
             script,
@@ -134,14 +148,15 @@ fn missing_from_model(
     }
     let buffs = match &look.when {
         When::AnyBuff(buffs) => *buffs,
-        When::WithoutBuff(buff) => std::slice::from_ref(buff),
+        When::WithoutBuff(buff) | When::FormWithBuff { buff, .. } => std::slice::from_ref(buff),
         _ => return Ok(None),
     };
+    let declared = !matches!(look.when, When::FormWithBuff { .. });
     let known = scripts(model.record)?;
     let all_known = buffs.iter().all(|buff| {
         known
             .iter()
-            .any(|s| s.buff && s.name.eq_ignore_ascii_case(buff))
+            .any(|s| (s.buff || !declared) && s.name.eq_ignore_ascii_case(buff))
     });
     Ok((!all_known).then_some("special_look_state_missing"))
 }

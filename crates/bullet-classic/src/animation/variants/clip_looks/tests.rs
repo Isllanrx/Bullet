@@ -1,6 +1,7 @@
 use bullet_wad::prop::tree::Value;
 
 use super::super::tests::{bin, entry};
+use super::table::{RUN_HASTE, RUN_HOMEGUARD, RUN_PASSIVE, RUN_ULT};
 use super::*;
 use crate::gear_toggle::FIELD_HASH;
 use crate::vfx_markers::{FIELD_POINTER, text};
@@ -85,4 +86,55 @@ fn a_missing_clip_or_buff_leaves_the_graph_alone() {
     );
     assert_eq!(changed(&clips, &[]), Err("clip_look_state_missing"));
     assert!(clip_looks_of("Darius", &[1]).is_empty());
+}
+
+#[test]
+fn a_clip_that_leads_back_to_the_changed_one_never_loops() {
+    let mut bytes = parse_prop_file(&graph(&[RUN_HASTE, RUN_PASSIVE, 0xbc1e_f3fb])).expect("bin");
+    let mut fields = tree::parse_fields(&bytes.entries[0].body).expect("graph");
+    let entries = clip_entries(&mut fields).expect("clips");
+    let at = clip_at(entries, RUN_PASSIVE).expect("clip");
+    entries[at].1 = conditional(while_buff("Other"), RUN_PASSIVE, RUN_HASTE);
+    bytes.entries[0].body = tree::write_fields(&fields).expect("graph");
+    let bytes = serialize_prop_file(&bytes).expect("bin");
+    let looks = clip_looks_of("Ekko", &[19]);
+    let bytes = clip_looks(&bytes, GRAPH, &record(&["EkkoPassiveSpeed"]), &looks)
+        .expect("parses")
+        .expect("changed");
+    let run = clip_of(&bytes, RUN_HASTE);
+    assert_eq!(target(&run, "mTrueConditionClipName"), RUN_PASSIVE);
+    let kept = target(&run, "mFalseConditionClipName");
+    let passive = clip_of(&bytes, RUN_PASSIVE);
+    assert_eq!(target(&passive, "mFalseConditionClipName"), kept);
+}
+
+#[test]
+fn a_form_has_its_own_clips() {
+    let looks = clip_looks_of("Kayn", &[20]);
+    let mut clips: Vec<u32> = Vec::new();
+    for look in &looks {
+        for change in look.changes {
+            clips.push(change.clip);
+            if let Plays::Clip(clip) = change.during {
+                clips.push(clip);
+            }
+        }
+    }
+    clips.sort_unstable();
+    clips.dedup();
+    let bytes = clip_looks(&graph(&clips), GRAPH, &record(&[]), &looks)
+        .expect("parses")
+        .expect("changed");
+    let attack = clip_of(&bytes, 0x56b1_e924);
+    assert_eq!(target(&attack, "mTrueConditionClipName"), 0x5c92_74a8);
+    let others = clip_of(&bytes, target(&attack, "mFalseConditionClipName"));
+    assert_eq!(target(&others, "mTrueConditionClipName"), 0x2df4_c6bb);
+}
+
+#[test]
+fn a_clip_without_the_named_event_is_refused() {
+    let looks = clip_looks_of("Yasuo", &[9]);
+    let clips: Vec<u32> = looks[0].changes.iter().map(|change| change.clip).collect();
+    let result = clip_looks(&graph(&clips), GRAPH, &record(&["YasuoQ1"]), &looks).expect("parses");
+    assert_eq!(result, Err("clip_look_event_missing"));
 }
