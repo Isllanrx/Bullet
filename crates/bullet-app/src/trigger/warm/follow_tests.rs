@@ -1,4 +1,4 @@
-use super::plan::predicted_picks;
+use super::plan::{predicted_picks, settle_left};
 use super::tests::{custom, key, picked};
 use super::*;
 
@@ -92,4 +92,45 @@ fn the_pick_planned_ahead_is_the_one_the_arm_asks_for() {
         WantedSkin::Skin(wanted) => assert_eq!(planned, wanted),
         _ => panic!("the locked champion has a skin to arm"),
     }
+}
+
+#[test]
+fn only_a_plan_made_while_idle_waits_for_the_client_to_finish_opening() {
+    let secs = Duration::from_secs;
+    assert_eq!(settle_left(WarmReason::Idle, secs(0)), secs(120));
+    assert_eq!(settle_left(WarmReason::Idle, secs(100)), secs(20));
+    assert_eq!(settle_left(WarmReason::Idle, secs(500)), secs(0));
+    for reason in [
+        WarmReason::Lobby,
+        WarmReason::ChampSelect,
+        WarmReason::Reconnect,
+    ] {
+        assert_eq!(settle_left(reason, secs(0)), secs(0));
+    }
+}
+
+#[tokio::test]
+async fn a_waiting_plan_starts_at_once_when_its_skin_is_picked() {
+    let mut ahead = Ahead::new();
+    let pick = key(81_005);
+    let mut signals = None;
+    ahead.launch(pick, |given| {
+        signals = Some(given);
+        Box::pin(std::future::pending())
+    });
+    let signals = signals.expect("the warm-up got its signals");
+    let day = Duration::from_secs(86_400);
+    let past_debounce = WARM_DEBOUNCE + Duration::from_millis(400);
+
+    ahead.hurry(Some((pick, WarmReason::Idle)));
+    ahead.hurry(Some((key(81_009), WarmReason::ChampSelect)));
+    let waited = tokio::time::timeout(past_debounce, signals.wait(day)).await;
+    assert!(waited.is_err(), "an idle plan keeps waiting");
+
+    ahead.hurry(Some((pick, WarmReason::ChampSelect)));
+    let waited = tokio::time::timeout(Duration::from_secs(30), signals.wait(day)).await;
+    assert_eq!(waited, Ok(true));
+
+    ahead.cancel_running();
+    assert!(!signals.wait(day).await);
 }
