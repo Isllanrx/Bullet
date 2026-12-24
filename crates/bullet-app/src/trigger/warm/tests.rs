@@ -34,7 +34,7 @@ pub(super) fn custom(champions: &[u32]) -> bullet_core::mods::ModSelection {
     }
 }
 
-fn mods_key(champ_id: u32, mods: &bullet_core::mods::ModSelection) -> ArmKey {
+pub(super) fn mods_key(champ_id: u32, mods: &bullet_core::mods::ModSelection) -> ArmKey {
     build_key(champ_id, None, mods, None, 0).expect("a custom skin has a key")
 }
 

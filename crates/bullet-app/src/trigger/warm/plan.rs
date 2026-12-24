@@ -3,6 +3,7 @@ use super::*;
 pub(crate) const WARM_DEBOUNCE: Duration = Duration::from_millis(1200);
 const REMEMBERED: usize = 8;
 const IDLE_CHAMPIONS: usize = 4;
+const ANY_CHAMPION: u32 = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WarmReason {
@@ -57,7 +58,10 @@ pub(crate) fn predicted_picks(state: &bullet_core::state::AppState) -> Vec<(ArmK
     }
     let looked_at = target
         .map(|(champ_id, _)| champ_id)
-        .filter(|champ_id| custom(*champ_id));
+        .filter(|champ_id| custom(*champ_id) && !is_classic(*champ_id));
+    if looked_at.is_none() {
+        plan_globals(&mut picks, &state.mods);
+    }
     let mut idle = 0usize;
     for champ_id in looked_at.into_iter().chain(state.mods.skin.keys().copied()) {
         if idle == IDLE_CHAMPIONS {
@@ -70,8 +74,32 @@ pub(crate) fn predicted_picks(state: &bullet_core::state::AppState) -> Vec<(ArmK
             picks.push((key, WarmReason::Idle));
             idle += 1;
         }
+        if looked_at == Some(champ_id) {
+            plan_globals(&mut picks, &state.mods);
+        }
     }
     picks
+}
+
+fn plan_globals(picks: &mut Vec<(ArmKey, WarmReason)>, mods: &bullet_core::mods::ModSelection) {
+    let Some(key) = build_key(ANY_CHAMPION, None, mods, None, 0) else {
+        return;
+    };
+    if !picks.iter().any(|(seen, _)| same_build(seen, &key)) {
+        picks.push((key, WarmReason::Idle));
+    }
+}
+
+pub(super) fn same_build(a: &ArmKey, b: &ArmKey) -> bool {
+    a == b
+        || a.entry_id.is_none()
+            && !is_classic(a.champ_id)
+            && !is_classic(b.champ_id)
+            && *a
+                == ArmKey {
+                    champ_id: a.champ_id,
+                    ..*b
+                }
 }
 
 fn remember(keys: &mut Vec<ArmKey>, key: ArmKey) {

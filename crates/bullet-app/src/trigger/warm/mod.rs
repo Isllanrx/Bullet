@@ -9,10 +9,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(test)]
 mod follow_tests;
 mod plan;
+
+#[cfg(test)]
+mod global_tests;
 #[cfg(test)]
 mod tests;
 
-use plan::{WARM_DEBOUNCE, WarmReason, WarmStep, WarmTracker, predicted_picks};
+use plan::{WARM_DEBOUNCE, WarmReason, WarmStep, WarmTracker, predicted_picks, same_build};
 
 #[derive(Debug)]
 pub(super) enum WarmEnd {
@@ -91,7 +94,8 @@ impl<'a> Ahead<'a> {
             ..key
         });
         self.running.as_ref().is_some_and(|running| {
-            wanted == Some(running.key) && !running.signals.cancel.load(Ordering::SeqCst)
+            wanted.is_some_and(|wanted| same_build(&wanted, &running.key))
+                && !running.signals.cancel.load(Ordering::SeqCst)
         })
     }
 
@@ -149,14 +153,18 @@ impl<'a> Ahead<'a> {
             lobby: false,
             ..key
         });
-        if let Some((_, cancel)) = self.taken_over.take_if(|(key, _)| arm != Some(*key)) {
+        if let Some((_, cancel)) = self
+            .taken_over
+            .take_if(|(key, _)| !arm.is_some_and(|arm| same_build(&arm, key)))
+        {
             cancel.store(true, Ordering::SeqCst);
         }
         if !self.tracker.stop() {
             return;
         }
         if let Some(running) = self.running.take_if(|running| {
-            arm == Some(running.key) && running.signals.planning.load(Ordering::SeqCst)
+            arm.is_some_and(|arm| same_build(&arm, &running.key))
+                && running.signals.planning.load(Ordering::SeqCst)
         }) {
             info!(
                 champ_id = running.key.champ_id,

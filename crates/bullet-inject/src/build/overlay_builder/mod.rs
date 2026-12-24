@@ -54,6 +54,7 @@ impl GameWad {
 type GameIndexMap = BTreeMap<String, GameWad>;
 
 mod game_index;
+mod map_materials;
 mod merge;
 mod mods;
 mod report;
@@ -162,6 +163,7 @@ fn plan(
     for index in &mut queue {
         retype_stale_bins(&game, index)?;
     }
+    map_materials::complete_map_materials(&game, &mut queue)?;
 
     let mut overlay: BTreeMap<String, OverlayWad> = BTreeMap::new();
     let mut mounts = MountRoles::default();
