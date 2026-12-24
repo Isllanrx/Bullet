@@ -212,7 +212,7 @@ impl Gate<'_> {
     }
 }
 
-fn rename(fields: &mut Vec<Field>, path: u32) {
+pub(crate) fn rename(fields: &mut Vec<Field>, path: u32) {
     let name = format!("Bullet/{path:08x}");
     for field in ["particleName", "particlePath"] {
         if tree::field(fields, h(field)).is_some() {

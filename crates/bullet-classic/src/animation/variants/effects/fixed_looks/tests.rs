@@ -29,7 +29,7 @@ fn fixed(effect: &str, bones: &[&str]) -> Result<Vec<u8>, &'static str> {
         parts: &[],
         record: &[],
     };
-    fixed_look(&skin(), look, &model).expect("parses")
+    fixed_look(&skin(), &skin(), look, &model).expect("parses")
 }
 
 #[test]
