@@ -273,6 +273,7 @@ pub(crate) static THAI: Text = Text {
     full_loading_title: "โหลดแบบเต็ม",
     full_loading_warning: "อย่าเปิด League of Legends จนกว่าการโหลดจะเสร็จ",
     full_loading_planning: "กำลังเตรียมไฟล์เกม",
+    disk_full_body: "สกินอาจโหลดไม่ได้: ไดรฟ์ที่ติดตั้งเกมใกล้เต็มแล้ว โปรดเพิ่มพื้นที่ว่างอย่างน้อย {n} GB",
     full_loading_progress: "{percent}% · {done} / {total} MiB",
     full_loading_eta: "เหลืออีกประมาณ {seconds} วินาที",
     full_loading_progress_label: "ความคืบหน้าการโหลด",

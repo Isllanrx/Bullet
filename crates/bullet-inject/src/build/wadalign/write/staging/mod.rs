@@ -16,7 +16,9 @@ mod runs;
 #[cfg(test)]
 mod tests;
 
-pub use copy::{learn_shared_sources, stage_missing, stage_paths, warm_shared_sources};
+pub use copy::{
+    learn_shared_sources, missing_space_mb, stage_missing, stage_paths, warm_shared_sources,
+};
 pub use index::staging_root;
 
 use copy::stage_now;

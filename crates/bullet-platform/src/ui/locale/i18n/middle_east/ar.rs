@@ -273,6 +273,7 @@ pub(crate) static ARABIC: Text = Text {
     full_loading_title: "تحميل كامل",
     full_loading_warning: "لا تفتح League of Legends حتى ينتهي التحميل.",
     full_loading_planning: "جارٍ تجهيز ملفات اللعبة",
+    disk_full_body: "قد لا يتم تحميل المظاهر: القرص الذي عليه اللعبة شبه ممتلئ. حرّر {n} GB على الأقل.",
     full_loading_progress: "{percent}% · {done} من {total} MiB",
     full_loading_eta: "متبقٍ نحو {seconds} ث",
     full_loading_progress_label: "تقدم التحميل",

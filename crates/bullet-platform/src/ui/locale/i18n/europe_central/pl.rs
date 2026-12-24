@@ -273,6 +273,7 @@ pub(crate) static POLISH: Text = Text {
     full_loading_title: "Pełne ładowanie",
     full_loading_warning: "Nie otwieraj League of Legends, dopóki ładowanie się nie skończy.",
     full_loading_planning: "Przygotowywanie plików gry",
+    disk_full_body: "Skórki mogą się nie wczytać: dysk z grą jest prawie pełny. Zwolnij na nim co najmniej {n} GB.",
     full_loading_progress: "{percent}% · {done} z {total} MiB",
     full_loading_eta: "Zostało około {seconds} s",
     full_loading_progress_label: "Postęp ładowania",

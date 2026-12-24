@@ -273,6 +273,7 @@ pub(crate) static GERMAN: Text = Text {
     full_loading_title: "Vollständiges Laden",
     full_loading_warning: "Öffne League of Legends erst, wenn das Laden abgeschlossen ist.",
     full_loading_planning: "Spieldateien werden vorbereitet",
+    disk_full_body: "Skins werden möglicherweise nicht geladen: Das Laufwerk des Spiels ist fast voll. Gib dort mindestens {n} GB frei.",
     full_loading_progress: "{percent} % · {done} von {total} MiB",
     full_loading_eta: "Noch etwa {seconds} s",
     full_loading_progress_label: "Ladefortschritt",

@@ -273,6 +273,7 @@ pub(crate) static KOREAN: Text = Text {
     full_loading_title: "전체 로딩",
     full_loading_warning: "로딩이 끝날 때까지 League of Legends를 열지 마세요.",
     full_loading_planning: "게임 파일 준비 중",
+    disk_full_body: "스킨을 불러오지 못할 수 있습니다. 게임이 설치된 드라이브의 공간이 부족합니다. 최소 {n} GB를 확보하세요.",
     full_loading_progress: "{percent}% · {done} / {total} MiB",
     full_loading_eta: "약 {seconds}초 남음",
     full_loading_progress_label: "로딩 진행률",

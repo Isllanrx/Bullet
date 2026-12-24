@@ -273,6 +273,7 @@ pub(crate) static ITALIAN: Text = Text {
     full_loading_title: "Caricamento completo",
     full_loading_warning: "Non aprire League of Legends finché il caricamento non termina.",
     full_loading_planning: "Preparazione dei file di gioco",
+    disk_full_body: "Le skin potrebbero non caricarsi: l'unità del gioco è quasi piena. Libera almeno {n} GB.",
     full_loading_progress: "{percent}% · {done} di {total} MiB",
     full_loading_eta: "Circa {seconds} s rimanenti",
     full_loading_progress_label: "Avanzamento del caricamento",
