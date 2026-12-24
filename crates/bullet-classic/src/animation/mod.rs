@@ -19,6 +19,7 @@ pub use skin_forms::form_trace;
 pub use skin_forms::forms;
 pub use transition::form_transition;
 pub use variants::clip_family;
+pub use variants::clip_looks;
 pub use variants::effects;
 pub use variants::effects::bone_effects;
 pub use variants::effects::camera_effects;

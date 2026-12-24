@@ -74,6 +74,7 @@ find the characters.
 | `animation/clips/clip_alias/mod.rs` | Gives a skin's graph the spell clip the default skin's animations ask for, when the skin only has its own variants |
 | `animation/variants/mod.rs` | Reads each spell's script, its buff and its empowered buff from the character record; builds the buff conditions |
 | `animation/variants/clip_family.rs` | Finds a skin's unused clips that are variants of the spells' clips and plays them while the buff of the one spell without a variant lasts |
+| `animation/variants/clip_looks/` | Table of clips that follow a buff or the homeguard and that no file of the game links to it; applied only when the installed graph has every clip |
 | `animation/variants/part_family.rs` | Finds the hidden parts that are a second look of the visible ones and shows them while the ultimate's buff lasts |
 | `animation/variants/effects/mod.rs` | Finds the effects only the skin has, reads their names and holds an effect with a condition |
 | `animation/variants/effects/camera_effects.rs` | Plays a spell's screen effect, which the game picks by skin id, while that spell's buff or clip lasts |

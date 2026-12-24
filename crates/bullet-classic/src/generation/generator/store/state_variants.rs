@@ -19,7 +19,7 @@ impl StandardChampion {
             .ok_or_else(|| ClassicError::Bin(format!("{path} is not in the game")))
     }
 
-    fn graph_file(&self, path: &str, wad_root: &Path) -> Result<Vec<u8>, ClassicError> {
+    pub(super) fn graph_file(&self, path: &str, wad_root: &Path) -> Result<Vec<u8>, ClassicError> {
         match std::fs::read(wad_root.join(path)) {
             Ok(bytes) => Ok(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.game_file(path),

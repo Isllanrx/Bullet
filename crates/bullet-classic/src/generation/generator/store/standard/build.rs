@@ -109,6 +109,9 @@ impl StandardChampion {
             let cycled =
                 self.with_state_variants(&source, skin, cycled, &wad_root, form_cycle != "added");
             let cycled = self.with_special_look(&source, skin, cycled);
+            if let Err(e) = self.with_clip_looks(&source, skin, &wad_root) {
+                warn!(alias = %self.alias, skin, error = %e, "Special clips not checked; the skin goes without them");
+            }
             let cycled = self.with_own_graph(&source, skin, cycled, &wad_root)?;
             state_variants_ms = ms_since(stage);
             (cycled, form_cycle)

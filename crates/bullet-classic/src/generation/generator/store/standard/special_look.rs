@@ -1,4 +1,5 @@
 use super::*;
+use crate::clip_looks::{clip_looks, clip_looks_of};
 use crate::effects::effect_systems;
 use crate::form_marker::mesh_text;
 use crate::special_looks::{Model, SpecialLook, special_look, special_looks_of};
@@ -22,6 +23,38 @@ impl StandardChampion {
             record: &self.game_file(&character_bin(&main))?,
         };
         special_look(generated, look, &model)
+    }
+
+    pub(super) fn with_clip_looks(
+        &self,
+        source: &[u8],
+        skin: u32,
+        wad_root: &Path,
+    ) -> Result<(), ClassicError> {
+        let looks = clip_looks_of(&self.alias, &[skin, slot_identity(source)?.parent]);
+        if looks.is_empty() {
+            return Ok(());
+        }
+        let Some((path, graph)) = self.skin_graph(source)? else {
+            warn!(alias = %self.alias, skin, "The skin names no animation graph; its special clips are not brought back");
+            return Ok(());
+        };
+        let current = self.graph_file(&path, wad_root)?;
+        let record = self.game_file(&character_bin(&self.alias.to_ascii_lowercase()))?;
+        match clip_looks(&current, graph, &record, &looks)? {
+            Ok(changed) => {
+                let target = wad_root.join(&path);
+                if let Some(dir) = target.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(&target, changed)?;
+                info!(alias = %self.alias, skin, looks = looks.len(), "The special clips the game keeps for this skin now follow their state");
+            }
+            Err(reason) => {
+                warn!(alias = %self.alias, skin, reason, "The installed game no longer matches this skin's special clips; it goes without them");
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn with_special_look(

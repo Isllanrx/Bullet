@@ -176,6 +176,42 @@ fn the_installed_garen_skins_light_both_jets_while_the_q_lasts() {
 }
 
 #[test]
+fn installed_skins_with_special_clips_follow_their_state() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    for (alias, skin, conditions) in [
+        ("Darius", 15, 2),
+        ("Darius", 64, 2),
+        ("Lucian", 8, 2),
+        ("MasterYi", 11, 2),
+    ] {
+        let ours = generated(&game, alias, skin)
+            .into_iter()
+            .find(|(path, _)| path.to_string_lossy().ends_with("_bullet.bin"))
+            .unwrap_or_else(|| panic!("{alias} {skin} keeps the game's graph"));
+        let file = parse_prop_file(&ours.1).expect("parse the graph");
+        let mut found = 0;
+        for entry in &file.entries {
+            let mut fields = tree::parse_fields(&entry.body).expect("graph fields");
+            for (key, clip) in crate::clip_alias::clip_entries(&mut fields)
+                .into_iter()
+                .flatten()
+            {
+                let changed = [0xd991_9b4c, 0x160b_54db, 0xa6f6_7bd9, 0x26aa_b29a]
+                    .into_iter()
+                    .chain([h("Bullet/Look1_26aab29a")])
+                    .any(|wanted| key.as_u32() == Some(wanted));
+                if changed && clip.class() == Some(h("ConditionBoolClipData")) {
+                    found += 1;
+                }
+            }
+        }
+        assert_eq!(found, conditions, "{alias} {skin}");
+    }
+}
+
+#[test]
 fn installed_skins_with_a_special_look_follow_its_state() {
     let Some(game) = installed_game() else {
         return;
