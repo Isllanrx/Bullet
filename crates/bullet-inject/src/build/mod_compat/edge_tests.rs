@@ -108,11 +108,11 @@ fn test_unreadable_or_oversized_strings_and_other_values_are_left_alone() {
         kind: FIELD_STRING,
         bytes: [vec![0, 0], long.into_bytes()].concat(),
     };
-    let mut relinks = Vec::new();
+    let mut pass = AssetPass::default();
     for value in [&mut not_utf8, &mut number, &mut oversized] {
-        relink_assets(value, &|_| false, &|_| true, &mut relinks);
+        relink_assets(value, &|_| false, &|_| true, &mut pass);
     }
-    assert!(relinks.is_empty());
+    assert!(pass.relinks.is_empty());
 }
 
 #[test]

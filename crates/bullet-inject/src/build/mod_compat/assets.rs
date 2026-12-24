@@ -85,11 +85,24 @@ pub(super) fn is_asset_path(text: &str) -> bool {
     })
 }
 
+#[derive(Debug, Default)]
+pub(super) struct AssetPass {
+    pub(super) relinks: Vec<Relink>,
+    pub(super) missing: BTreeSet<String>,
+}
+
+fn names_a_language(path: &str) -> bool {
+    path.split('/').any(|segment| {
+        matches!(segment.as_bytes(), [a, b, b'_', c, d]
+            if [a, b, c, d].iter().all(|letter| letter.is_ascii_alphabetic()))
+    })
+}
+
 pub(super) fn relink_assets(
     value: &mut Value,
     resolvable: &dyn Fn(&str) -> bool,
     in_game: &dyn Fn(&str) -> bool,
-    relinks: &mut Vec<Relink>,
+    pass: &mut AssetPass,
 ) {
     match value {
         Value::Raw { kind, bytes } if *kind == FIELD_STRING && bytes.len() >= 2 => {
@@ -100,12 +113,15 @@ pub(super) fn relink_assets(
                 return;
             }
             let Some(new) = asset_successors(text).into_iter().find(|c| in_game(c)) else {
+                if !names_a_language(text) {
+                    pass.missing.insert(text.to_owned());
+                }
                 return;
             };
             let Ok(len) = u16::try_from(new.len()) else {
                 return;
             };
-            relinks.push(Relink {
+            pass.relinks.push(Relink {
                 from: text.to_owned(),
                 to: new.clone(),
             });
@@ -116,18 +132,18 @@ pub(super) fn relink_assets(
         Value::Raw { .. } => {}
         Value::List { items, .. } => items
             .iter_mut()
-            .for_each(|item| relink_assets(item, resolvable, in_game, relinks)),
+            .for_each(|item| relink_assets(item, resolvable, in_game, pass)),
         Value::Struct { fields, .. } => fields
             .iter_mut()
-            .for_each(|field| relink_assets(&mut field.value, resolvable, in_game, relinks)),
+            .for_each(|field| relink_assets(&mut field.value, resolvable, in_game, pass)),
         Value::Optional { value, .. } => {
             if let Some(inner) = value {
-                relink_assets(inner, resolvable, in_game, relinks);
+                relink_assets(inner, resolvable, in_game, pass);
             }
         }
         Value::Map { entries, .. } => entries.iter_mut().for_each(|(key, value)| {
-            relink_assets(key, resolvable, in_game, relinks);
-            relink_assets(value, resolvable, in_game, relinks);
+            relink_assets(key, resolvable, in_game, pass);
+            relink_assets(value, resolvable, in_game, pass);
         }),
     }
 }
