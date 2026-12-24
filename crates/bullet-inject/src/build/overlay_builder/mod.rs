@@ -22,7 +22,7 @@ const BASE_STORE_DIR: &str = "overlay_base";
 
 static GAME_COPY_LOCK: Mutex<()> = Mutex::new(());
 
-pub const OVERLAY_BUILDER_REVISION: u32 = 7;
+pub const OVERLAY_BUILDER_REVISION: u32 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeBuild {
@@ -55,6 +55,8 @@ type GameIndexMap = BTreeMap<String, GameWad>;
 
 mod game_index;
 mod groups;
+mod index;
+mod language;
 mod map_materials;
 mod merge;
 mod mods;
@@ -66,6 +68,8 @@ pub use game_index::{
     ReadAhead, get_or_index_game, persist_game_index_in, prewarm_game_index, read_wads_ahead,
 };
 pub use groups::independent_groups;
+use index::*;
+use language::*;
 use merge::*;
 use mods::*;
 pub use mods::{OverlayEntry, plan_entries};
@@ -85,6 +89,7 @@ pub fn game_identity(game_dir: &Path) -> Option<u64> {
 
 #[derive(Debug, Clone)]
 struct ModMount {
+    file: PathBuf,
     entries: BTreeMap<u64, WriterEntry>,
     paths: BTreeMap<u64, String>,
 }
@@ -93,6 +98,7 @@ struct ModMount {
 struct ModIndex {
     name: String,
     mounts: BTreeMap<String, ModMount>,
+    left_out: Vec<LeftOut>,
 }
 
 struct OverlayWad {
@@ -136,17 +142,32 @@ fn plan(
 
     let mut queue: Vec<ModIndex> = Vec::with_capacity(mods.len());
     let mut no_op: Vec<&str> = Vec::new();
+    let mut nothing_left: Option<InjectError> = None;
     let (mut blocked_entries, mut conflicts) = (0usize, 0usize);
     for name in mods {
-        let mut index = index_mod(&mods_dir.join(name), name)?;
+        let mut index = match index_mod(&mods_dir.join(name), name) {
+            Ok(index) => index,
+            Err(whole_mod) => {
+                nothing_left.get_or_insert(report_left_out(name, &[whole_mod]));
+                continue;
+            }
+        };
         for mount in index.mounts.values_mut() {
             let before = mount.entries.len();
             mount.entries.retain(|hash, _| !blocked.contains(hash));
             blocked_entries += before - mount.entries.len();
         }
-        index.mounts.retain(|_, mount| !mount.entries.is_empty());
-        if index.mounts.is_empty() {
+        use_installed_language(&game, &mut index, cancel)?;
+        let files = index.mounts.iter_mut();
+        let files = files.map(|(name, m)| (name, &mut m.entries, &mut m.paths));
+        super::old_textures::convert(&game, name, files, cancel)?;
+        drop_unplaced_mounts(&game, &mut index);
+        if !index.left_out.is_empty() {
+            nothing_left.get_or_insert(report_left_out(name, &index.left_out));
+        } else if index.mounts.is_empty() {
             no_op.push(name);
+        }
+        if index.mounts.is_empty() {
             continue;
         }
         conflicts += resolve_inside(&mut index);
@@ -173,6 +194,11 @@ fn plan(
         if cancelled() {
             return Err(stop());
         }
+    }
+    if overlay.is_empty()
+        && let Some(error) = nothing_left
+    {
+        return Err(error);
     }
     if !no_op.is_empty() {
         warn!(

@@ -35,10 +35,16 @@ is shown in the interface. `cargo xtask check` still runs clippy with `--feature
 | `build/mod_compat/mod.rs` | Finds broken references inside a mod before it is used, and relinks a shared skin file the patch renamed to its single successor in the installed game |
 | `build/mod_compat/assets.rs` | Reads asset formats from their headers and finds the game's new name for a renamed asset path |
 | `build/mod_compat/repair.rs` | `Repairer`: rewrites a mod's bins and assets against the installed game, for packed WADs and folders |
+| `build/mod_compat/files/` | The one walker of a mod's WADs, packed or as folders, nested or in `RAW`; the check and the builder both use it |
+| `build/mod_compat/pass/` | Reads each bin of a mod once, relinks it, renames its stale assets and reports what resolves nowhere |
+| `build/old_textures/mod.rs` | Finds textures a mod still ships under the `.dds` name the game has since moved to `.tex`, converts them and moves them to the current name |
+| `build/old_textures/names.rs` | Reads the current texture names from the bins of one game WAD, starting from the bins with a known path and in offset order |
 | `build/overlay_builder/groups/` | Tells which selected mods are independent: they change different game archives and share no path. A mod whose archive the game does not have is never treated as independent |
 | `build/overlay_builder/mod.rs` | Builds the overlay from the installed game and the selected mods; a custom mod's bins get their stale text paths converted to the file references the game now declares before they are merged |
 | `build/overlay_builder/game_index.rs` | Index of the game's WADs, kept in memory and on disk until a WAD changes; an index built while some WADs were unreadable is used for that run and never kept. The saved index is keyed by paths relative to the game folder, so another spelling of that folder keeps it. Also reads a champion's own WAD once, in file order, ahead of the patcher build |
 | `build/overlay_builder/mods.rs` | Index of a mod's WADs and loose files, stale bins retyped against the game, entries identical to the game dropped |
+| `build/overlay_builder/index/` | Reads the selected mods. A mod or a WAD of it that cannot be used is left out with its cause, and the others still apply |
+| `build/overlay_builder/language/` | Moves the voice files of a mod made for another language to the installed one, when that language has the same file |
 | `build/overlay_builder/merge/mod.rs` | Adds a mod's entries to every game archive that holds them. A full overlay starts each archive from the game's own table of contents; an on-disk plan only lists the mod's entries, so no other game archive is opened. The loop stops between game archives when the build is cancelled |
 | `build/overlay_builder/map_materials/` | A mod that replaces a map's geometry gets the materials that geometry names added to the map's materials file, taken object by object from the game's own files of the same map. When a material exists nowhere, or the completed file does not fit, the geometry stays out with one warning and the match keeps the game's map |
 | `build/overlay_builder/report.rs` | Logs each overlay WAD and writes the overlay manifest |

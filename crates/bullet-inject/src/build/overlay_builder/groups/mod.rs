@@ -1,11 +1,12 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
-use bullet_wad::hash::{mount_name, relative_path_hash};
+use bullet_wad::hash::relative_path_hash;
 use bullet_wad::wad::WadFile;
 
-use super::{GameIndexMap, collect_files, collect_mod_wads, get_or_index_game};
+use super::{GameIndexMap, get_or_index_game};
 use crate::error::InjectError;
+use crate::mod_compat::{files_under, mod_files, mod_mount};
 
 #[cfg(test)]
 mod tests;
@@ -25,15 +26,14 @@ impl Reach {
         };
         let mut reach = Self {
             mods: vec![index],
-            anywhere: mod_dir.join("RAW").is_dir(),
             ..Self::default()
         };
-        let wad_dir = mod_dir.join("WAD");
-        let mut wads = Vec::new();
-        collect_mod_wads(&wad_dir, &mut wads, &mut Vec::new())
-            .map_err(|e| unreadable(&wad_dir, &e))?;
-        for path in wads {
-            let mount = mount_name(&path.file_name().unwrap_or_default().to_string_lossy());
+        let found = mod_files(mod_dir);
+        if let Some((folder, e)) = found.unreadable.first() {
+            return Err(unreadable(folder, e));
+        }
+        for path in found.wads {
+            let mount = mod_mount(&path);
             reach.anywhere |= !game.contains_key(&mount);
             let archive = mount.split('.').next().unwrap_or(&mount).to_owned();
             reach.archives.insert(archive);
@@ -42,12 +42,9 @@ impl Reach {
                 reach.paths.extend(wad.toc().map(|e| e.path_hash));
                 continue;
             }
-            let mut files = Vec::new();
-            collect_files(&path, &mut files).map_err(|e| unreadable(&path, &e))?;
-            reach.paths.extend(files.iter().map(|file| {
-                let relative = file.strip_prefix(&path).unwrap_or(file);
-                relative_path_hash(&relative.to_string_lossy().replace('\\', "/"))
-            }));
+            let files = files_under(&path).map_err(|e| unreadable(&path, &e))?;
+            let hashes = files.iter().map(|(inner, _)| relative_path_hash(inner));
+            reach.paths.extend(hashes);
         }
         Ok(reach)
     }

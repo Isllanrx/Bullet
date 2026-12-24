@@ -68,6 +68,7 @@ pub fn resolve_library(paths: &mut trigger::ResolvedPaths) -> (std::path::PathBu
 }
 
 pub fn spawn_prewarm(
+    supervisor: &mut bullet_core::supervisor::Supervisor,
     paths: &trigger::ResolvedPaths,
     state_dir_path: &std::path::Path,
     state_rx: &bullet_core::state::StateReceiver,
@@ -90,6 +91,14 @@ pub fn spawn_prewarm(
             .iter()
             .map(|root| root.path.clone())
             .collect();
+        let import_checks = bullet_app::mod_repair::ImportChecks {
+            roots: mod_roots.clone(),
+            game_dir: game_dir.clone(),
+            state_dir: cache_dir.clone(),
+            notice: scan_notice.clone(),
+            state: state_rx.clone(),
+        };
+        supervisor.spawn("custom-mod-imports", move |token| import_checks.run(token));
         let spawned = std::thread::Builder::new()
             .name("bullet-prewarm".into())
             .spawn(move || {

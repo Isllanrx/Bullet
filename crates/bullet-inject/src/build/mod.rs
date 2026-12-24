@@ -1,5 +1,6 @@
 pub mod gamedata;
 pub mod mod_compat;
+mod old_textures;
 pub mod overlay;
 pub mod overlay_builder;
 pub mod overlay_cache;

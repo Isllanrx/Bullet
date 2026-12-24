@@ -252,9 +252,9 @@ fn test_asset_paths_nested_in_lists_structs_options_and_maps_are_relinked() {
             }],
         }],
     };
-    let mut relinks = Vec::new();
-    relink_assets(&mut value, &|_| false, &|path| path == new, &mut relinks);
-    assert_eq!(relinks.len(), 2, "the key and the value of the map");
+    let mut pass = AssetPass::default();
+    relink_assets(&mut value, &|_| false, &|path| path == new, &mut pass);
+    assert_eq!(pass.relinks.len(), 2, "the key and the value of the map");
     let expected = Value::List {
         kind: 0x80,
         element: 0x83,

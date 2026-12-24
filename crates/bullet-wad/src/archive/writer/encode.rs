@@ -92,19 +92,34 @@ pub fn optimal_stored(
 
 #[must_use]
 pub fn prop_payload(entry: &WriterEntry) -> Option<Vec<u8>> {
+    if !payload_is(entry, crate::prop::is_prop) {
+        return None;
+    }
+    whole_payload(entry)
+}
+
+#[must_use]
+pub fn payload_is(entry: &WriterEntry, recognised: fn(&[u8]) -> bool) -> bool {
+    match &entry.payload {
+        Payload::Memory(_) if entry.subchunk_count != 0 => false,
+        Payload::Memory(stored) if entry.kind == CompressionType::Raw as u8 => recognised(stored),
+        Payload::Memory(stored) if entry.kind == CompressionType::Zstd as u8 => {
+            recognised(&zstd_head(stored))
+        }
+        _ => false,
+    }
+}
+
+#[must_use]
+pub fn whole_payload(entry: &WriterEntry) -> Option<Vec<u8>> {
     let Payload::Memory(stored) = &entry.payload else {
         return None;
     };
-    if entry.subchunk_count != 0 {
-        return None;
+    match CompressionType::from_type_byte(entry.kind) {
+        Ok(CompressionType::Raw) => Some(stored.to_vec()),
+        Ok(CompressionType::Zstd) => decode_zstd_bounded(stored, entry.uncompressed_size),
+        _ => None,
     }
-    if entry.kind == CompressionType::Raw as u8 {
-        return crate::prop::is_prop(stored).then(|| stored.to_vec());
-    }
-    if entry.kind != CompressionType::Zstd as u8 || !crate::prop::is_prop(&zstd_head(stored)) {
-        return None;
-    }
-    decode_zstd_bounded(stored, entry.uncompressed_size)
 }
 
 #[must_use]

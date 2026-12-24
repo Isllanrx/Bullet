@@ -1,17 +1,19 @@
 use super::*;
 use bullet_wad::error::WadError;
 
-type RepairedProp = (Vec<u8>, Vec<Relink>);
+pub(super) type RepairedProp = (Vec<u8>, Vec<Relink>);
+
+const PATCH_HEADER: usize = 12;
 
 pub struct Repairer<'a> {
     game: &'a BTreeMap<String, GameWad>,
-    game_hashes: &'a HashSet<u64>,
+    pub(super) game_hashes: &'a HashSet<u64>,
     pools: HashMap<String, BTreeSet<String>>,
     opened: HashMap<PathBuf, Option<WadFile>>,
     game_formats: HashMap<String, Option<BTreeSet<AssetFormat>>>,
-    unread: usize,
+    pub(super) unread: usize,
     first_unread: Option<String>,
-    not_relinked: BTreeMap<&'static str, usize>,
+    pub(super) not_relinked: BTreeMap<&'static str, usize>,
 }
 
 impl<'a> Repairer<'a> {
@@ -39,7 +41,7 @@ impl<'a> Repairer<'a> {
         Ok(None)
     }
 
-    fn report_unread(&mut self, wad: &Path, before: usize) {
+    pub(super) fn report_unread(&mut self, wad: &Path, before: usize) {
         if self.unread > before {
             warn!(
                 wad = %wad.display(),
@@ -173,14 +175,18 @@ impl<'a> Repairer<'a> {
             .collect())
     }
 
-    fn repair_prop(
+    pub(super) fn repair_prop(
         &mut self,
         bytes: &[u8],
         own: &HashSet<u64>,
+        missing: &mut BTreeSet<String>,
     ) -> Result<Option<RepairedProp>, WadError> {
-        if !bytes.starts_with(b"PROP") {
-            return Ok(None);
-        }
+        let patch_header = if bytes.starts_with(b"PTCH") {
+            PATCH_HEADER.min(bytes.len())
+        } else {
+            0
+        };
+        let (header, bytes) = bytes.split_at(patch_header);
         let mut prop = match parse_prop_file(bytes) {
             Ok(prop) => prop,
             Err(_) => return self.skip_relink("unparsable"),
@@ -235,9 +241,9 @@ impl<'a> Repairer<'a> {
             return self.skip_relink("link_clash");
         }
 
-        let mut relinks = Vec::new();
+        let mut pass = AssetPass::default();
         for (at, new) in found {
-            relinks.push(Relink {
+            pass.relinks.push(Relink {
                 from: std::mem::replace(&mut prop.links[at], new.clone()),
                 to: new,
             });
@@ -249,113 +255,19 @@ impl<'a> Repairer<'a> {
             if !write_fields(&fields).is_ok_and(|again| again == entry.body) {
                 continue;
             }
-            let before = relinks.len();
+            let before = pass.relinks.len();
             for field in &mut fields {
-                relink_assets(&mut field.value, &resolvable, &in_game, &mut relinks);
+                relink_assets(&mut field.value, &resolvable, &in_game, &mut pass);
             }
-            if relinks.len() > before {
+            if pass.relinks.len() > before {
                 entry.body = write_fields(&fields)?;
             }
         }
-        if relinks.is_empty() {
+        missing.append(&mut pass.missing);
+        if pass.relinks.is_empty() {
             return Ok(None);
         }
-        Ok(Some((serialize_prop_file(&prop)?, relinks)))
-    }
-
-    pub fn repair(&mut self, wad: &Path, mod_hashes: &HashSet<u64>) -> Result<Repair, InjectError> {
-        let started = std::time::Instant::now();
-        let before = self.unread;
-        self.not_relinked.clear();
-        let repaired = self.repair_wad(wad, mod_hashes);
-        self.report_unread(wad, before);
-        if let Ok(done) = &repaired {
-            debug!(
-                wad = %wad.display(),
-                files = done.files.len(),
-                relinks = done.relinks.len(),
-                not_relinked = ?self.not_relinked,
-                elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                "Mod bins checked for relinking"
-            );
-        }
-        repaired
-    }
-
-    fn repair_wad(&mut self, wad: &Path, mod_hashes: &HashSet<u64>) -> Result<Repair, InjectError> {
-        let overlay =
-            |e: WadError| InjectError::Overlay(format!("repair of '{}': {e}", wad.display()));
-        let mut repair = Repair::default();
-
-        if wad.is_dir() {
-            let files = files_under(wad).map_err(|e| {
-                InjectError::Overlay(format!("mod folder unreadable '{}': {e}", wad.display()))
-            })?;
-            let mut own: HashSet<u64> = files.iter().map(|(r, _)| relative_path_hash(r)).collect();
-            own.extend(mod_hashes);
-            for (relative, path) in files {
-                if !ends_with_ci(&relative, ".bin") {
-                    continue;
-                }
-                let bytes = std::fs::read(&path).map_err(|e| {
-                    InjectError::Overlay(format!("repair of '{}': {e}", path.display()))
-                })?;
-                if let Some((fixed, relinks)) = self.repair_prop(&bytes, &own).map_err(overlay)? {
-                    bullet_platform::fs::atomic_write(&path, &fixed, true).map_err(|e| {
-                        InjectError::Overlay(format!("repair of '{}': {e}", path.display()))
-                    })?;
-                    repair.relinks.extend(relinks);
-                    repair.files.push(path);
-                }
-            }
-            return Ok(repair);
-        }
-
-        let file = WadFile::open(wad).map_err(overlay)?;
-        let mut own: HashSet<u64> = file.toc().map(|e| e.path_hash).collect();
-        own.extend(mod_hashes);
-        let mut replaced = Vec::new();
-        let hashes: Vec<u64> = file.toc().map(|e| e.path_hash).collect();
-        for hash in hashes {
-            let bytes = match starts_as_prop(&file, hash)
-                .and_then(|prop| if prop { file.read(hash) } else { Ok(None) })
-            {
-                Ok(Some(bytes)) => bytes,
-                Ok(None) => continue,
-                Err(e) => {
-                    self.unread(format!("{hash:016x}: {e}"));
-                    continue;
-                }
-            };
-            if let Some((fixed, relinks)) = self.repair_prop(&bytes, &own).map_err(overlay)? {
-                repair.relinks.extend(relinks);
-                replaced.push((hash, fixed));
-            }
-        }
-        if replaced.is_empty() {
-            return Ok(repair);
-        }
-
-        let mut writer = WadWriter::new(*file.signature());
-        let source = writer.add_source(wad);
-        for entry in file.toc() {
-            writer.insert(entry.path_hash, WriterEntry::from_wad(source, entry));
-        }
-        for (hash, bytes) in replaced {
-            writer.insert(hash, optimal_raw(bytes).map_err(overlay)?);
-        }
-        let rewritten = wad.with_extension("relinked");
-        let written = writer.write_to_file(&rewritten, &|| false).map_err(overlay);
-        drop(file);
-        if let Err(e) = written.and_then(|_| {
-            std::fs::rename(&rewritten, wad).map_err(|e| {
-                InjectError::Overlay(format!("could not replace '{}': {e}", wad.display()))
-            })
-        }) {
-            let _ = std::fs::remove_file(&rewritten); // ignore-ok: the write or rename error is what gets reported
-            return Err(e);
-        }
-        repair.files.push(wad.to_path_buf());
-        Ok(repair)
+        let repaired = [header, &serialize_prop_file(&prop)?].concat();
+        Ok(Some((repaired, pass.relinks)))
     }
 }
