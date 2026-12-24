@@ -130,7 +130,7 @@ fn write_disk_cache(wad_path: &Path, len: u64, modified: u128, slots: &[HostSlot
     }
 }
 
-fn wad_stamp(wad_path: &Path) -> Option<(u64, u128)> {
+pub(super) fn wad_stamp(wad_path: &Path) -> Option<(u64, u128)> {
     let meta = std::fs::metadata(wad_path).ok()?;
     let modified = meta
         .modified()
@@ -147,6 +147,23 @@ pub struct HostSlot {
     pub data_offset: u64,
     pub spec: SlotSpec,
     pub shared: bool,
+}
+
+impl HostSlot {
+    #[must_use]
+    pub fn key(&self) -> (PathBuf, u64) {
+        (self.wad_path.clone(), self.data_offset)
+    }
+
+    #[must_use]
+    pub fn placement(&self, chunk: Vec<u8>) -> super::plan::Placement {
+        super::plan::Placement {
+            wad_path: self.wad_path.clone(),
+            data_offset: self.data_offset,
+            checksum: self.spec.checksum,
+            chunk,
+        }
+    }
 }
 
 pub type HostIndex = HashMap<String, Vec<HostSlot>>;

@@ -1,6 +1,10 @@
 pub mod audit;
+mod host;
+
+pub use host::{host_bank, is_bank};
 
 use crate::build::wadalign::host_index::{HostIndex, HostSlot};
+use crate::build::wadalign::plan::Placement;
 use bullet_wad::CompressionType;
 use bullet_wad::hash::wad_path_hash;
 use std::collections::{HashMap, HashSet};
@@ -43,6 +47,17 @@ pub struct BankDonor {
     pub spec: bullet_wad::align::SlotSpec,
     pub kind: BankKind,
     pub tier: u8,
+}
+
+impl BankDonor {
+    pub fn placement(&self, chunk: Vec<u8>) -> Placement {
+        Placement {
+            wad_path: self.wad_path.clone(),
+            data_offset: self.data_offset,
+            checksum: self.spec.checksum,
+            chunk,
+        }
+    }
 }
 
 pub const SHARED_MAP_EVENTS_DONORS: [&str; 2] = [
@@ -160,6 +175,7 @@ fn champion_mounts(hosts: &HostIndex) -> Vec<(String, String, Option<String>)> {
             None => out.push((mount.clone(), mount.clone(), None)),
         }
     }
+    out.sort_unstable();
     out
 }
 
@@ -283,7 +299,7 @@ pub fn discover_bank_donors_for_map(
 
     collector
         .out
-        .sort_by_key(|d| (d.tier, d.spec.usz, d.spec.csz, d.path_hash));
+        .sort_by_key(|d| (d.tier, d.spec.usz, d.spec.csz, d.path_hash, d.data_offset));
     collector.out
 }
 

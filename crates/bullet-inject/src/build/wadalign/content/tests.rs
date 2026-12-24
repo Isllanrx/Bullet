@@ -102,7 +102,14 @@ fn the_report_counts_kinds_and_names_every_kept_entry_with_its_reason() {
         entry("", 0x55, 10),
     ];
     let placed: HashSet<u64> = [1, 2].into_iter().collect();
-    let report = report(&entries, &placed, &[2], &[4]);
+    let report = report(
+        &entries,
+        &placed,
+        &[2],
+        &[4],
+        &HashMap::new(),
+        &HashSet::new(),
+    );
     assert_eq!(
         report.summary,
         "skin_bin 1/1 100 B, mesh 1/1 4000 B, texture 0/1 9000 B, sfx_audio 0/1 500 B, unnamed 0/1 10 B"
@@ -123,7 +130,14 @@ fn the_report_counts_kinds_and_names_every_kept_entry_with_its_reason() {
 
 #[test]
 fn an_empty_plan_reports_none() {
-    let report = report(&[], &HashSet::new(), &[], &[]);
+    let report = report(
+        &[],
+        &HashSet::new(),
+        &[],
+        &[],
+        &HashMap::new(),
+        &HashSet::new(),
+    );
     assert_eq!(report.summary, "none");
     assert_eq!(report.kept_total, 0);
 }
@@ -139,7 +153,14 @@ fn the_kept_list_shows_the_twenty_largest_and_counts_every_kept_entry() {
             )
         })
         .collect();
-    let report = report(&entries, &HashSet::new(), &[], &[]);
+    let report = report(
+        &entries,
+        &HashSet::new(),
+        &[],
+        &[],
+        &HashMap::new(),
+        &HashSet::new(),
+    );
     assert_eq!(report.kept_total, 25);
     assert_eq!(report.kept.len(), KEPT_CAP);
     assert_eq!(report.kept_bytes, (1..=25u64).map(|i| i * 100).sum::<u64>());
@@ -159,5 +180,29 @@ fn vo_locales_name_each_voice_locale_and_none_for_unlocalized_voice_banks() {
             "assets/sounds/wwise2016/sfx/characters/ahri/skins/skin01/ahri_skin01_sfx_events.bnk",
         ]),
         "en_us,none,pt_br"
+    );
+}
+
+#[test]
+fn an_unreferenced_file_is_counted_apart_and_a_full_pool_is_named_as_the_reason() {
+    let entries = vec![
+        entry("assets/characters/ahri/skins/skin01/a.tex", 1, 100),
+        entry("assets/characters/ahri/skins/skin01/b.tex", 2, 200),
+    ];
+    let report = report(
+        &entries,
+        &HashSet::new(),
+        &[1],
+        &[],
+        &HashMap::from([(2, Refusal::PoolFull)]),
+        &HashSet::from([1]),
+    );
+    assert_eq!(report.unreferenced, 1);
+    assert_eq!(
+        report.kept,
+        vec![
+            "assets/characters/ahri/skins/skin01/b.tex [texture] 200 B: every donor slot that fits it is taken"
+                .to_string()
+        ]
     );
 }

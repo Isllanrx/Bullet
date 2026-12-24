@@ -1,21 +1,22 @@
-use super::super::place::host_payload;
-use super::super::pool::{BorrowSlot, CandidatePool};
+use super::super::assign::{Hosted, Item, host_items};
+use super::super::pool::CandidatePool;
 use crate::build::wadalign::host_index::{HostIndex, HostSlot};
-use crate::build::wadalign::plan::{ModEntry, Placement, map_copy_slots, pad_to_slot};
+use crate::build::wadalign::plan::{ModEntry, Placement, dummy_index, map_copy_slots, pad_to_slot};
+use crate::build::wadalign::stats;
 use bullet_wad::align::align_zstd_chunk;
-use bullet_wad::hash::wad_path_hash;
+use bullet_wad::hash::{content_checksum, wad_path_hash};
 use bullet_wad::prop::{
-    DUMMY_INDEX_BASE, DUMMY_INDEX_STRIDE, PropEntry, PropFile, object_cost, parse_prop_file,
-    serialize_prop_file, split_prop,
+    PropEntry, PropFile, object_cost, parse_prop_file, serialize_prop_file, split_prop,
 };
 use bullet_wad::wad::CompressionType;
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use tracing::{debug, warn};
+use std::sync::atomic::AtomicBool;
+use tracing::debug;
 
 const MAX_PARTS: usize = 8;
-const FIRST_PART_DUMMY: u32 = 0x8000;
+const FIRST_PART_DUMMY: usize = 0x8000;
 const MAP_BIN_COUNT: u32 = 100;
 
 const fn fnv1a(name: &[u8]) -> u32 {
@@ -32,7 +33,8 @@ const fn fnv1a(name: &[u8]) -> u32 {
 pub(super) const VFX_CLASS: u32 = fnv1a(b"VfxSystemDefinitionData");
 const KEEP_IN_PLACE: [u32; 2] = [fnv1a(b"MapSkin"), fnv1a(b"GameModeMapData")];
 
-type Taken = Vec<(BorrowSlot, Vec<u8>)>;
+type PieceKey = (u64, usize);
+type Taken = Vec<(PieceKey, Hosted)>;
 
 #[derive(Debug)]
 pub struct HostedBin {
@@ -43,15 +45,19 @@ pub struct HostedBin {
 
 pub struct BinHoster<'a> {
     hosts: &'a HostIndex,
-    next_dummy: u32,
+    cancel: &'a AtomicBool,
+    next_dummy: usize,
+    hosted: HashMap<PieceKey, String>,
 }
 
 impl<'a> BinHoster<'a> {
     #[must_use]
-    pub fn new(hosts: &'a HostIndex) -> Self {
+    pub fn new(hosts: &'a HostIndex, cancel: &'a AtomicBool) -> Self {
         Self {
             hosts,
+            cancel,
             next_dummy: FIRST_PART_DUMMY,
+            hosted: HashMap::new(),
         }
     }
 
@@ -69,30 +75,15 @@ impl<'a> BinHoster<'a> {
                 if let Some((own_chunk, stub_bytes, parts)) =
                     self.host_objects(pool, slot, &file, &moved)
                 {
-                    let mut own = vec![Placement {
-                        wad_path: slot.wad_path.clone(),
-                        data_offset: slot.data_offset,
-                        checksum: slot.spec.checksum,
-                        chunk: own_chunk,
-                    }];
-                    let mut own_keys = vec![(slot.wad_path.clone(), slot.data_offset)];
+                    let mut own = vec![slot.placement(own_chunk)];
+                    let mut own_keys = vec![slot.key()];
                     for map_slot in map_copy_slots(self.hosts, entry.hash, &slot.wad_path, used) {
                         let dummy = self.dummy();
-                        match fit_own(map_slot, &stub_bytes, dummy) {
-                            Some(map_chunk) => {
-                                own_keys.push((map_slot.wad_path.clone(), map_slot.data_offset));
-                                own.push(Placement {
-                                    wad_path: map_slot.wad_path.clone(),
-                                    data_offset: map_slot.data_offset,
-                                    checksum: map_slot.spec.checksum,
-                                    chunk: map_chunk,
-                                });
-                            }
-                            None => warn!(
-                                hash = format!("{:016x}", entry.hash),
-                                wad = %map_slot.wad_path.display(),
-                                "Sub-character stub did not fit its map WAD copy"
-                            ),
+                        let map_chunk = fit_own(map_slot, &stub_bytes, dummy);
+                        stats::map_copy(entry, &map_slot.wad_path, map_chunk.is_some());
+                        if let Some(chunk) = map_chunk {
+                            own_keys.push(map_slot.key());
+                            own.push(map_slot.placement(chunk));
                         }
                     }
                     debug!(
@@ -103,18 +94,17 @@ impl<'a> BinHoster<'a> {
                         copies = own.len(),
                         "A BIN too large for its slot keeps part of its objects there and links the rest"
                     );
+                    let mut placed = Vec::with_capacity(parts.len());
+                    for (key, (borrowed, chunk)) in parts {
+                        placed.push(borrowed.placement(chunk));
+                        if let Some(path) = borrowed.path {
+                            self.hosted.insert(key, path);
+                        }
+                    }
                     return Some(HostedBin {
                         own,
                         own_keys,
-                        parts: parts
-                            .into_iter()
-                            .map(|(borrowed, chunk)| Placement {
-                                wad_path: borrowed.wad_path,
-                                data_offset: borrowed.data_offset,
-                                checksum: borrowed.spec.checksum,
-                                chunk,
-                            })
-                            .collect(),
+                        parts: placed,
                     });
                 }
             }
@@ -123,9 +113,9 @@ impl<'a> BinHoster<'a> {
     }
 
     fn dummy(&mut self) -> u32 {
-        let index = self.next_dummy;
-        self.next_dummy = self.next_dummy.wrapping_add(1);
-        DUMMY_INDEX_BASE.wrapping_add(index.wrapping_mul(DUMMY_INDEX_STRIDE))
+        let nth = self.next_dummy;
+        self.next_dummy += 1;
+        dummy_index(nth)
     }
 
     fn host_objects(
@@ -177,28 +167,52 @@ impl<'a> BinHoster<'a> {
         pool: &mut CandidatePool,
         pieces: &[Vec<u8>],
     ) -> Option<(Vec<String>, Taken)> {
-        let mut links = Vec::with_capacity(pieces.len());
-        let mut taken = Vec::with_capacity(pieces.len());
-        for piece in pieces {
-            let dummy = self.dummy();
-            let Some((borrowed, chunk)) = host_payload(pool, Some("bin"), piece, dummy) else {
+        let keys: Vec<PieceKey> = pieces
+            .iter()
+            .map(|piece| (content_checksum(piece), piece.len()))
+            .collect();
+        let missing: Vec<usize> = (0..pieces.len())
+            .filter(|&nth| !self.hosted.contains_key(&keys[nth]))
+            .collect();
+        let items: Vec<Item<'_>> = missing
+            .iter()
+            .map(|&nth| Item {
+                payload: &pieces[nth],
+                ext: Some("bin"),
+                dummy_index: self.dummy(),
+            })
+            .collect();
+        let hosted = host_items(pool, &items, self.cancel);
+        let taken: Taken = missing
+            .iter()
+            .zip(hosted)
+            .filter_map(|(&nth, hosted)| Some((keys[nth], hosted.ok()?)))
+            .collect();
+        let new_paths: HashMap<PieceKey, &str> = taken
+            .iter()
+            .filter_map(|(key, (slot, _))| Some((*key, slot.path.as_deref()?)))
+            .collect();
+        let links: Option<Vec<String>> = keys
+            .iter()
+            .map(|key| {
+                let known = self.hosted.get(key).map(String::as_str);
+                known
+                    .or_else(|| new_paths.get(key).copied())
+                    .map(str::to_owned)
+            })
+            .collect();
+        match links {
+            Some(links) => Some((links, taken)),
+            None => {
                 release_all(pool, taken);
-                return None;
-            };
-            let Some(path) = borrowed.path.clone() else {
-                pool.release(borrowed);
-                release_all(pool, taken);
-                return None;
-            };
-            links.push(path);
-            taken.push((borrowed, chunk));
+                None
+            }
         }
-        Some((links, taken))
     }
 }
 
 fn release_all(pool: &mut CandidatePool, taken: Taken) {
-    for (slot, _) in taken {
+    for (_, (slot, _)) in taken {
         pool.release(slot);
     }
 }
@@ -233,7 +247,12 @@ fn own_slots<'h>(
             .game_wad
             .as_deref()
             .is_some_and(|w| slot.wad_path != w);
-        (wrong_wad, Reverse(slot.spec.csz))
+        (
+            wrong_wad,
+            Reverse(slot.spec.csz),
+            &slot.wad_path,
+            slot.data_offset,
+        )
     });
     slots
 }

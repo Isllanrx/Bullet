@@ -3,7 +3,8 @@ use bullet_wad::align::{
     AlignError, AlignStats, peek_align_stats, rearm_cache_warnings, take_align_stats,
 };
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tracing::debug;
@@ -75,6 +76,13 @@ pub struct PlanStats {
     pub banks: u64,
     pub borrowed: u64,
     pub skipped: u64,
+    pub loot_donors: u64,
+    pub static_left: u64,
+    pub loot_left: u64,
+    pub no_fitting_slot: u64,
+    pub pool_full: u64,
+    pub unreferenced: u64,
+    pub map_misfits: BTreeSet<(String, String)>,
     pub rewritten: u64,
     pub payload_decodes: u64,
     pub payload_decode: Duration,
@@ -127,6 +135,28 @@ pub fn own_cost(entry: &ModEntry, before: AlignStats, spent: Duration) {
     });
 }
 
+pub fn map_copy(entry: &ModEntry, wad: &Path, fitted: bool) {
+    let archive = wad.file_name().unwrap_or_default().to_string_lossy();
+    let copy = (entry_name(entry), archive.into_owned());
+    record(|s| {
+        if fitted {
+            s.map_misfits.remove(&copy);
+        } else {
+            s.map_misfits.insert(copy);
+        }
+    });
+}
+
+#[must_use]
+pub fn map_misfits() -> Vec<String> {
+    CURRENT.with_borrow(|s| {
+        s.map_misfits
+            .iter()
+            .map(|(name, wad)| format!("{name} in {wad}"))
+            .collect()
+    })
+}
+
 macro_rules! plan_line {
     ($level:ident, $s:expr, $($rest:tt)+) => {
         tracing::$level!(
@@ -156,6 +186,13 @@ macro_rules! plan_line {
             banks = $s.banks,
             borrowed = $s.borrowed,
             skipped = $s.skipped,
+            loot_donors = $s.loot_donors,
+            static_left = $s.static_left,
+            loot_left = $s.loot_left,
+            no_fitting_slot = $s.no_fitting_slot,
+            pool_full = $s.pool_full,
+            unreferenced = $s.unreferenced,
+            map_misfits = $s.map_misfits.len(),
             rewritten = $s.rewritten,
             payload_decodes = $s.payload_decodes,
             payload_decode_ms = ms($s.payload_decode),
@@ -320,65 +357,12 @@ pub fn aligned(result: Result<Vec<u8>, AlignError>) -> Option<Vec<u8>> {
     None
 }
 
-#[derive(Debug, Default, Clone)]
-pub struct PatchStats {
-    pub entries: usize,
-    pub placed: usize,
-    pub own: usize,
-    pub borrowed: usize,
-    pub redirects: usize,
-    pub skin0_slots: usize,
-    pub rewritten: usize,
-    pub dropped: usize,
-    pub unplaced: Vec<String>,
-    pub outcomes: Vec<String>,
-    pub bank_risks: super::borrow::banks::audit::BankAudit,
-}
-
 pub(super) fn entry_name(e: &ModEntry) -> String {
     if e.path.is_empty() {
         format!("{:016x}", e.hash)
     } else {
         e.path.clone()
     }
-}
-
-pub(super) fn entry_outcomes(entries: &[ModEntry], in_game: &HashSet<u64>) -> Vec<String> {
-    entries
-        .iter()
-        .map(|e| {
-            let state = if in_game.contains(&e.hash) {
-                "in"
-            } else {
-                "OUT"
-            };
-            format!("{state} {} ({} B)", entry_name(e), e.uncompressed_size)
-        })
-        .collect()
-}
-
-pub(super) fn report_unplaced(
-    entries: &[ModEntry],
-    overflow: &[usize],
-    in_game: &HashSet<u64>,
-) -> Vec<String> {
-    if overflow.is_empty() {
-        return Vec::new();
-    }
-    let mut unplaced: Vec<(usize, String)> = overflow
-        .iter()
-        .filter_map(|i| entries.get(*i))
-        .filter(|e| !in_game.contains(&e.hash))
-        .map(|e| (e.uncompressed_size, entry_name(e)))
-        .collect();
-    if unplaced.is_empty() {
-        return Vec::new();
-    }
-    unplaced.sort_unstable_by_key(|(size, _)| std::cmp::Reverse(*size));
-    unplaced
-        .iter()
-        .map(|(size, name)| format!("{name} ({size} B)"))
-        .collect()
 }
 
 #[cfg(test)]

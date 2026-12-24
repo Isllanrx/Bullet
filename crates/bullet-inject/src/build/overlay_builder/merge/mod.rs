@@ -26,8 +26,9 @@ pub(super) fn add_overlay_mod(
             })?,
         };
 
-        let effective = drop_entries_identical_to_game(game, &base_name, &content.entries);
-        let dropped = content.entries.len() - effective.len();
+        let (entries, identical) =
+            drop_entries_identical_to_game(game, &base_name, &content.entries);
+        let dropped = identical.len();
         mounts.identical += dropped;
         if dropped > 0 {
             debug!(
@@ -38,7 +39,6 @@ pub(super) fn add_overlay_mod(
             );
         }
 
-        let entries = effective;
         if entries.is_empty() {
             debug!(
                 mod_name = %index.name,
@@ -54,6 +54,19 @@ pub(super) fn add_overlay_mod(
             base.writer.insert(*hash, entry.clone());
             if let Some(p) = content.paths.get(hash) {
                 base.paths.entry(*hash).or_insert_with(|| p.clone());
+            }
+        }
+        if merge == Merge::EntriesOnly {
+            for (hash, checksum) in &identical {
+                if let Some(entry) = content.entries.get(hash)
+                    && prop_payload(entry).is_some()
+                {
+                    let as_in_game = WriterEntry {
+                        checksum: *checksum,
+                        ..entry.clone()
+                    };
+                    base.writer.insert(*hash, as_in_game);
+                }
             }
         }
         mounts.bases.insert(base_name.clone());

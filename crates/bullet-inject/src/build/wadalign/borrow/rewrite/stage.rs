@@ -1,15 +1,18 @@
 use super::super::index::prop_file_references;
 use super::super::place::{BorrowOutcome, host_overflow};
-use super::super::pool::CandidatePool;
+use super::super::pool::{BorrowSlot, CandidatePool};
 use super::repoint_mod_bins;
 use crate::build::wadalign::plan::ModEntry;
+use crate::build::wadalign::skin0;
 use crate::build::wadalign::stats;
-use bullet_wad::hash::wad_path_hash;
+use bullet_wad::hash::{content_checksum, wad_path_hash};
 use bullet_wad::prop::{is_prop, parse_prop_file};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
-pub(super) fn collect_bin_references(entries: &[ModEntry]) -> (HashSet<u64>, HashSet<String>) {
+pub(super) fn collect_bin_references<'a>(
+    entries: impl IntoIterator<Item = &'a ModEntry>,
+) -> (HashSet<u64>, HashSet<String>) {
     let mut hashes = HashSet::new();
     let mut strings_lower = HashSet::new();
     for entry in entries {
@@ -94,77 +97,110 @@ fn references_any(entry: &ModEntry, targets: &HashSet<u64>) -> bool {
     false
 }
 
+pub(super) type Names = HashMap<u64, Vec<u64>>;
+
+pub(super) fn add_names(names: &mut Names, covered_by: &HashMap<u64, Vec<u64>>) {
+    for (target, bins) in covered_by {
+        for bin in bins {
+            names.entry(*bin).or_default().push(*target);
+        }
+    }
+}
+
+fn hashes_of(entries: &[ModEntry], indices: &[usize]) -> HashSet<u64> {
+    indices
+        .iter()
+        .filter_map(|&i| entries.get(i).map(|e| e.hash))
+        .collect()
+}
+
+fn hosted_whole(
+    pool: &mut CandidatePool,
+    entries: &[ModEntry],
+    indices: &[usize],
+    cancel: &AtomicBool,
+) -> BorrowOutcome {
+    let picked: Vec<&ModEntry> = indices.iter().filter_map(|&i| entries.get(i)).collect();
+    host_overflow(pool, &picked, cancel)
+}
+
 pub(super) fn host_staged(
     pool: &mut CandidatePool,
     entries: &mut [ModEntry],
-    borrowable: &[usize],
+    by_priority: &[Vec<usize>],
     prop_flags: &[bool],
     paths: &HashMap<u64, String>,
     cancel: &AtomicBool,
-) -> (BorrowOutcome, HashSet<u64>) {
-    let borrow_hashes: HashSet<u64> = borrowable
-        .iter()
-        .filter_map(|&i| entries.get(i).map(|e| e.hash))
-        .collect();
-
-    let mut stage1 = Vec::new();
-    let mut stage2 = Vec::new();
-    for &idx in borrowable {
-        if prop_flags.get(idx).copied().unwrap_or(false)
-            && entries
-                .get(idx)
-                .is_some_and(|e| references_any(e, &borrow_hashes))
-        {
-            stage2.push(idx);
-        } else {
-            stage1.push(idx);
+) -> (BorrowOutcome, Names) {
+    let mut hosted = BorrowOutcome::default();
+    let mut names = Names::new();
+    let mut targets = HashSet::new();
+    for group in by_priority {
+        targets.extend(hashes_of(entries, group));
+        let (mut waiting, first): (Vec<usize>, Vec<usize>) = group.iter().partition(|&&i| {
+            prop_flags.get(i).copied().unwrap_or(false)
+                && entries.get(i).is_some_and(|e| references_any(e, &targets))
+        });
+        let held = reserve_bins(pool, entries, &waiting);
+        hosted.extend(hosted_whole(pool, entries, &first, cancel));
+        for slot in held {
+            pool.release(slot);
         }
-    }
-
-    let mut picked1: Vec<&ModEntry> = stage1.iter().filter_map(|&i| entries.get(i)).collect();
-    picked1.sort_by_key(|e| std::cmp::Reverse(e.uncompressed_size));
-    let mut hosted = host_overflow(pool, &picked1, cancel);
-    let mut pre_covered = HashSet::new();
-
-    if stage2.is_empty() {
-        return (hosted, pre_covered);
-    }
-
-    let mut stage2_covered: HashMap<u64, Vec<u64>> = HashMap::new();
-    if !hosted.redirects.is_empty() {
-        let mut stage2_entries: Vec<ModEntry> = stage2
-            .iter()
-            .filter_map(|&i| entries.get(i).cloned())
-            .collect();
-        let mut rewritten = repoint_mod_bins(&stage2_entries, &hosted.redirects, paths);
-        stage2_covered = rewritten.covered_by;
-        for (&idx, item) in stage2.iter().zip(stage2_entries.iter_mut()) {
-            if let Some(updated) = rewritten.entries.remove(&item.hash)
-                && let Some(slot) = entries.get_mut(idx)
-            {
-                *slot = updated;
+        while !waiting.is_empty() {
+            let unhosted = hashes_of(entries, &waiting);
+            let (parents, children): (Vec<usize>, Vec<usize>) = waiting
+                .iter()
+                .partition(|&&i| entries.get(i).is_some_and(|e| references_any(e, &unhosted)));
+            let (ready, later) = if children.is_empty() {
+                (parents, children)
+            } else {
+                (children, parents)
+            };
+            let sources: Vec<ModEntry> = ready
+                .iter()
+                .filter_map(|&i| entries.get(i).cloned())
+                .collect();
+            let rewritten = repoint_mod_bins(&sources, &hosted.redirects, paths);
+            add_names(&mut names, &rewritten.covered_by);
+            for &index in &ready {
+                if let Some(slot) = entries.get_mut(index)
+                    && let Some(updated) = rewritten.entries.get(&slot.hash)
+                {
+                    *slot = ModEntry {
+                        game_wad: slot.game_wad.clone(),
+                        ..updated.clone()
+                    };
+                }
             }
+            hosted.extend(hosted_whole(pool, entries, &ready, cancel));
+            waiting = later;
         }
     }
+    (hosted, names)
+}
 
-    let mut picked2: Vec<&ModEntry> = stage2.iter().filter_map(|&i| entries.get(i)).collect();
-    picked2.sort_by_key(|e| std::cmp::Reverse(e.uncompressed_size));
-    let second = host_overflow(pool, &picked2, cancel);
-    for (target_hash, parents) in stage2_covered {
-        if parents.iter().any(|p| second.redirects.contains_key(p)) {
-            pre_covered.insert(target_hash);
+pub(super) fn reserve_bins(
+    pool: &mut CandidatePool,
+    entries: &[ModEntry],
+    indices: &[usize],
+) -> Vec<BorrowSlot> {
+    let mut seen = HashSet::new();
+    let mut held = Vec::new();
+    for payload in indices
+        .iter()
+        .filter_map(|&i| entries.get(i).and_then(ModEntry::payload))
+    {
+        if seen.insert((content_checksum(&payload), payload.len())) {
+            held.extend(skin0::reserve(pool, &payload));
         }
     }
-    hosted.placements.extend(second.placements);
-    hosted.redirects.extend(second.redirects);
-    hosted.skipped.extend(second.skipped);
-    (hosted, pre_covered)
+    held
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build::wadalign::borrow::pool::UNLOADED_DONOR_PATHS;
+    use crate::build::wadalign::borrow::UNLOADED_DONOR_PATHS;
     use crate::build::wadalign::host_index::{HostIndex, HostSlot};
     use bullet_wad::CompressionType;
     use bullet_wad::align::SlotSpec;
@@ -220,15 +256,18 @@ mod tests {
             .map(|p| (wad_path_hash(p), (*p).to_owned()))
             .collect();
         let mut pool = CandidatePool::from_index(&hosts, &HashMap::new(), &donors);
-        let (outcome, pre_covered) = host_staged(
+        let (outcome, names) = host_staged(
             &mut pool,
             &mut entries,
-            &[0, 1],
+            &[vec![0, 1]],
             &[true, true],
             &HashMap::new(),
             &AtomicBool::new(false),
         );
-        assert!(pre_covered.contains(&wad_path_hash(anim)));
+        assert_eq!(
+            names.get(&wad_path_hash(skin)),
+            Some(&vec![wad_path_hash(anim)])
+        );
         let anim_donor = outcome.redirects[&wad_path_hash(anim)]
             .path
             .as_deref()

@@ -1,9 +1,9 @@
 use super::borrow::{BorrowSlot, CandidatePool};
 use super::host_index::{HostIndex, HostSlot};
-use super::plan::{ModEntry, Placement, pad_to_slot};
+use super::plan::{ModEntry, Placement, dummy_index, pad_to_slot};
 use crate::error::InjectError;
 use bullet_wad::align::align_zstd_chunk;
-use bullet_wad::prop::{DUMMY_INDEX_BASE, DUMMY_INDEX_STRIDE, split_prop};
+use bullet_wad::prop::split_prop;
 use tracing::info;
 
 const MAX_PARTS: usize = 4;
@@ -65,14 +65,6 @@ fn stub_bytes(links: &[String]) -> Vec<u8> {
     stub
 }
 
-fn dummy_index(nth: usize) -> u32 {
-    DUMMY_INDEX_BASE.wrapping_add(
-        u32::try_from(nth)
-            .unwrap_or(0)
-            .wrapping_mul(DUMMY_INDEX_STRIDE),
-    )
-}
-
 fn placed_in(
     wad_path: &std::path::Path,
     data_offset: u64,
@@ -128,12 +120,9 @@ fn with_growth(len: usize) -> usize {
     len + len / RESERVE_GROWTH
 }
 
-pub fn reserve(pool: &mut CandidatePool, skin0: &ModEntry) -> Vec<BorrowSlot> {
-    let Some(payload) = skin0.payload() else {
-        return Vec::new();
-    };
+pub fn reserve(pool: &mut CandidatePool, payload: &[u8]) -> Vec<BorrowSlot> {
     for n_parts in 1..=MAX_PARTS {
-        let Ok(parts) = split_prop(&payload, n_parts) else {
+        let Ok(parts) = split_prop(payload, n_parts) else {
             break;
         };
         let snapshot = pool.clone();
@@ -160,12 +149,13 @@ fn own_slot<'a>(hosts: &'a HostIndex, entry: &ModEntry) -> Option<&'a HostSlot> 
         .values()
         .flatten()
         .filter(|slot| slot.path_hash == entry.hash && !slot.shared)
-        .find(|slot| {
+        .filter(|slot| {
             entry
                 .game_wad
                 .as_deref()
                 .is_none_or(|wad| slot.wad_path == wad)
         })
+        .min_by_key(|slot| (&slot.wad_path, slot.data_offset))
 }
 
 pub fn apply_with_pool(
