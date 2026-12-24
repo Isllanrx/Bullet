@@ -54,6 +54,7 @@ impl GameWad {
 type GameIndexMap = BTreeMap<String, GameWad>;
 
 mod game_index;
+mod groups;
 mod map_materials;
 mod merge;
 mod mods;
@@ -64,6 +65,7 @@ use game_index::*;
 pub use game_index::{
     ReadAhead, get_or_index_game, persist_game_index_in, prewarm_game_index, read_wads_ahead,
 };
+pub use groups::independent_groups;
 use merge::*;
 use mods::*;
 pub use mods::{OverlayEntry, plan_entries};

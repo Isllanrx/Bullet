@@ -8,7 +8,7 @@ mod skin0;
 pub mod stats;
 pub mod write;
 
-pub use patch::WadAlignPatch;
+pub use patch::{SlotKeys, WadAlignPatch};
 pub use stats::PatchStats;
 pub use write::{apply, restore, restore_from_disk, restore_remaining, scan_unrestored, staging};
 
@@ -75,18 +75,20 @@ pub fn prewarm_static_caches(game_dir: &Path) {
 pub fn build_patch(
     game_dir: &Path,
     entries: &[WadAlignInput],
+    taken: &SlotKeys,
     cancel: &AtomicBool,
 ) -> Result<WadAlignPatch, InjectError> {
-    build_patch_with_stats(game_dir, entries, cancel).map(|(patch, _)| patch)
+    build_patch_with_stats(game_dir, entries, taken, cancel).map(|(patch, _)| patch)
 }
 
 pub fn build_patch_with_stats(
     game_dir: &Path,
     entries: &[WadAlignInput],
+    taken: &SlotKeys,
     cancel: &AtomicBool,
 ) -> Result<(WadAlignPatch, PatchStats), InjectError> {
     let started = std::time::Instant::now();
-    let (hosts, mod_entries, pass) = plan_and_borrow(game_dir, entries, cancel)?;
+    let (hosts, mod_entries, pass) = plan_and_borrow(game_dir, entries, taken, cancel)?;
     if pass.abandoned {
         return Ok((WadAlignPatch::default(), PatchStats::default()));
     }
@@ -193,6 +195,7 @@ pub fn build_patch_with_stats(
 pub fn plan_and_borrow(
     game_dir: &Path,
     entries: &[WadAlignInput],
+    taken: &SlotKeys,
     cancel: &AtomicBool,
 ) -> Result<
     (
@@ -228,7 +231,8 @@ pub fn plan_and_borrow(
             checksum: e.checksum,
         })
         .collect();
-    let first = plan::compute(&hosts, &mod_entries, cancel)?;
+    let mut first = plan::compute(&hosts, &mod_entries, cancel)?;
+    first.used.extend(taken.iter().cloned());
     clock.lap(stats::Step::Own);
     stats::record(|s| {
         s.satisfied = first.satisfied as u64;
@@ -366,23 +370,21 @@ mod tests {
     #[test]
     fn patch_key_same_hash_override_same_key() {
         let a = vec![inp_hash(42, &[1])];
-        let b = vec![inp_hash(42, &[1])];
-        assert_eq!(patch_key(&a), patch_key(&b));
+        assert_eq!(patch_key(&a), patch_key(&[inp_hash(42, &[1])]));
     }
 
     #[test]
     fn build_patch_cancel_returns_cancelled() {
         let dir = Path::new("/nonexistent");
-        let cancel = AtomicBool::new(true);
-        let result = build_patch(dir, &[], &cancel);
+        let result = build_patch(dir, &[], &SlotKeys::new(), &AtomicBool::new(true));
         assert!(matches!(result, Err(InjectError::Cancelled)));
     }
 
     #[test]
     fn build_patch_missing_dir_returns_empty_or_error() {
         let dir = Path::new("/nonexistent/game/that/does/not/exist");
-        let cancel = AtomicBool::new(false);
-        let result = build_patch(dir, &[inp("a.wad", &[42])], &cancel);
+        let (entries, cancel) = ([inp("a.wad", &[42])], AtomicBool::new(false));
+        let result = build_patch(dir, &entries, &SlotKeys::new(), &cancel);
         if let Ok(p) = result {
             assert!(p.is_empty());
         }

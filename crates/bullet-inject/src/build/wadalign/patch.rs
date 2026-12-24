@@ -1,5 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+
+pub type SlotKeys = HashSet<(PathBuf, u64)>;
 
 #[derive(Debug, Clone)]
 pub struct SlotPatch {
