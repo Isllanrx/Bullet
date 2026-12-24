@@ -4,13 +4,12 @@ use bullet_wad::prop::tree::Field;
 use bullet_wad::prop::{parse_prop_file, serialize_prop_file};
 
 use super::super::{SpellState, spell_lasts};
-use super::{held, hold};
+use super::{SLOT_LETTERS, held, hold};
 use crate::error::ClassicError;
 use crate::gear_toggle::{bin_error, hash_value, named};
 use crate::vfx_markers::raw;
 
 const FIELD_BOOL: u8 = 1;
-const SLOT_LETTERS: [&str; 4] = ["q", "w", "e", "r"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameraEffects {
@@ -60,11 +59,11 @@ pub fn camera_effects(
         effects.push(((*name).clone(), state.script.clone()));
         let mut condition = held(
             spell_lasts(state),
-            vec![
+            vec![vec![
                 named("effectKey", hash_value(*key)),
                 yes("ShowToOwnerOnly"),
                 yes("AttachToCamera"),
-            ],
+            ]],
         );
         condition.push(yes("ForceRenderVfx"));
         conditions.push(condition);

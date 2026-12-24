@@ -4,41 +4,17 @@ use bullet_wad::prop::tree::{self, Value};
 use bullet_wad::prop::{PropFile, parse_prop_file, serialize_prop_file};
 
 use super::super::{SpellState, all_true, has_buff, not};
-use super::{EffectKeys, held, hold, resolver_of};
+use super::{EffectKeys, SLOT_LETTERS, held, hold, resolver_of, words};
 use crate::error::ClassicError;
 use crate::form_state::one_true;
 use crate::gear_toggle::{bin_error, h, hash_value, named};
 use crate::vfx_markers::{raw_text, text};
-
-const SLOT_LETTERS: [&str; 4] = ["q", "w", "e", "r"];
-const MIN_WORD: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoneEffects {
     pub skin: Vec<u8>,
     pub bone: String,
     pub effects: Vec<String>,
-}
-
-fn words(name: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut last_lower = false;
-    for ch in name.chars() {
-        if !ch.is_ascii_alphabetic() {
-            last_lower = false;
-            out.push(String::new());
-            continue;
-        }
-        if out.is_empty() || (ch.is_ascii_uppercase() && last_lower) {
-            out.push(String::new());
-        }
-        if let Some(word) = out.last_mut() {
-            word.push(ch.to_ascii_lowercase());
-        }
-        last_lower = ch.is_ascii_lowercase();
-    }
-    out.retain(|word| word.len() >= MIN_WORD);
-    out
 }
 
 #[must_use]
@@ -124,10 +100,10 @@ pub fn bone_effects(
         .map(|(key, condition)| {
             held(
                 condition,
-                vec![
+                vec![vec![
                     named("boneName", text(bone)),
                     named("effectKey", hash_value(own_key(*key))),
-                ],
+                ]],
             )
         })
         .collect();

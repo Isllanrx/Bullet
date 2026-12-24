@@ -143,6 +143,22 @@ fn installed_skins_get_the_screen_effect_of_their_spell() {
 }
 
 #[test]
+fn the_installed_garen_skins_light_both_jets_while_the_q_lasts() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    for skin in [22, 23] {
+        let held: Vec<Value> = conditions(&game, "Garen", skin)
+            .into_iter()
+            .filter(|c| mentions_field(c, "boneName"))
+            .collect();
+        let mut spells = Vec::new();
+        held.iter().for_each(|c| scripts(c, &mut spells));
+        assert!(spells.contains(&"GarenQ".to_owned()), "{skin}: {spells:?}");
+    }
+}
+
+#[test]
 fn installed_skins_whose_screen_effect_names_no_spell_are_left_alone() {
     let Some(game) = installed_game() else {
         return;

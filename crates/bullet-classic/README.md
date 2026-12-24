@@ -77,6 +77,7 @@ find the characters.
 | `animation/variants/part_family.rs` | Finds the hidden parts that are a second look of the visible ones and shows them while the ultimate's buff lasts |
 | `animation/variants/effects/mod.rs` | Finds the effects only the skin has, reads their names and holds an effect with a condition |
 | `animation/variants/effects/camera_effects.rs` | Plays a spell's screen effect, which the game picks by skin id, while that spell's buff or clip lasts |
+| `animation/variants/effects/paired_effects.rs` | Plays an effect named for a side (`…_Q_LeftJet`) on the pair of attachment bones only that skin has, while the spell's buff lasts |
 | `animation/variants/effects/bone_effects.rs` | Holds a spell's cast effects on the bone the skin adds for that spell |
 | `binary.rs` | Bounds-checked little-endian reads shared by the mesh and sound bank parsers |
 | `error.rs` | Error type |
