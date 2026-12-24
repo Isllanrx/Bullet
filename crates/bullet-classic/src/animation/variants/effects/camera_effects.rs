@@ -19,7 +19,7 @@ pub struct CameraEffects {
     pub effects: Vec<(String, String)>,
 }
 
-fn yes(name: &str) -> Field {
+pub(super) fn yes(name: &str) -> Field {
     named(name, raw(FIELD_BOOL, vec![1]))
 }
 

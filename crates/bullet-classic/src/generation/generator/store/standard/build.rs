@@ -58,7 +58,7 @@ impl StandardChampion {
             "generator": reuse::generator_stamp(),
             "options": format!("{:?}", self.options),
             "baseskin_rebase": 12,
-            "state_variants": 3,
+            "state_variants": 4,
         });
         let claim = reuse::Claim::wait_for(&final_dir);
         let Some(rebuild) = reuse::stale_reason(&final_dir, &key) else {
@@ -108,6 +108,7 @@ impl StandardChampion {
             let stage = Instant::now();
             let cycled =
                 self.with_state_variants(&source, skin, cycled, &wad_root, form_cycle != "added");
+            let cycled = self.with_special_look(&source, skin, cycled);
             let cycled = self.with_own_graph(&source, skin, cycled, &wad_root)?;
             state_variants_ms = ms_since(stage);
             (cycled, form_cycle)

@@ -5,6 +5,7 @@ use bullet_wad::prop::tree::{self, Value};
 
 use super::*;
 use crate::gear_toggle::h;
+use crate::special_looks::special_looks_of;
 use crate::vfx_markers::raw_text;
 
 const DEFAULT_GAME: &str = r"D:\Riot Games\League of Legends\Game";
@@ -172,6 +173,43 @@ fn the_installed_garen_skins_light_both_jets_while_the_q_lasts() {
         held.iter().for_each(|c| scripts(c, &mut spells));
         assert!(spells.contains(&"GarenQ".to_owned()), "{skin}: {spells:?}");
     }
+}
+
+#[test]
+fn installed_skins_with_a_special_look_follow_its_state() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    let mut refused = Vec::new();
+    for (alias, skin) in [
+        ("MasterYi", 9),
+        ("Kaisa", 40),
+        ("Kaisa", 41),
+        ("Evelynn", 7),
+        ("Evelynn", 15),
+        ("Evelynn", 31),
+        ("Irelia", 37),
+        ("Samira", 30),
+        ("Lillia", 46),
+        ("Senna", 56),
+        ("Ashe", 17),
+        ("Riven", 16),
+    ] {
+        let champion = StandardChampion::open(&game, alias).expect("open the champion's archive");
+        let source = champion
+            .game_file(&skin_bin(&alias.to_ascii_lowercase(), skin))
+            .expect("skin");
+        let parent = slot_identity(&source).expect("identity").parent;
+        let looks = special_looks_of(alias, &[skin, parent]);
+        assert!(!looks.is_empty(), "{alias} {skin}");
+        for look in looks {
+            let shown = champion.shown_special_look(&source, &source, look);
+            if let Err(reason) = shown.expect("read the skin") {
+                refused.push((alias, skin, parent, reason));
+            }
+        }
+    }
+    assert_eq!(refused, Vec::new());
 }
 
 #[test]
