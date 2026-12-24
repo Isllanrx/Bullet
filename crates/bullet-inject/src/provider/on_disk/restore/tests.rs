@@ -56,3 +56,19 @@ async fn a_new_arm_waits_for_a_placement_still_in_flight() {
         .expect("the wait ends once the placement is done");
     holder.join().expect("holder thread");
 }
+
+#[test]
+fn only_a_plan_that_does_not_fit_the_game_files_is_blamed_for_a_failed_write() {
+    use std::io::ErrorKind;
+    let blamed = |kind: ErrorKind| {
+        crate::provider::on_disk::plan::does_not_fit(&InjectError::Io(kind.into()))
+    };
+    assert!(blamed(ErrorKind::InvalidInput) && blamed(ErrorKind::UnexpectedEof));
+    for kind in [
+        ErrorKind::PermissionDenied,
+        ErrorKind::StorageFull,
+        ErrorKind::Other,
+    ] {
+        assert!(!blamed(kind), "{kind:?}");
+    }
+}

@@ -47,8 +47,8 @@ fn seed() -> u128 {
         .unwrap_or(0)
 }
 
-fn noise(len: usize, salt: u128) -> Vec<u8> {
-    let mut state = (salt as u64) ^ 0x9E37_79B9_7F4A_7C15;
+fn noise(len: usize, stream: u128) -> Vec<u8> {
+    let mut state = (stream as u64) ^ 0x9E37_79B9_7F4A_7C15;
     (0..len)
         .map(|_| {
             state ^= state << 13;
@@ -83,8 +83,8 @@ fn wad_many(path: &Path, kind: u8, entries: Vec<(u64, Vec<u8>, usize)>) {
 }
 
 fn skin_setup(fixture: &Fixture) {
-    let salt = seed();
-    let original = noise(6000, salt);
+    let stream = seed();
+    let original = noise(6000, stream);
     let frame = zstd::bulk::compress(&original, 3).expect("compress");
     let game = fixture.game();
     wad(
@@ -97,7 +97,7 @@ fn skin_setup(fixture: &Fixture) {
     let skin = fixture.mods().join("zed_skin");
     std::fs::create_dir_all(skin.join("META")).expect("meta");
     std::fs::write(skin.join("META/info.json"), "{}").expect("info");
-    let mut replacement = noise(64, salt.wrapping_add(1));
+    let mut replacement = noise(64, stream.wrapping_add(1));
     replacement.resize(1500, 0x5A);
     let usz = replacement.len();
     wad(&skin.join("WAD/Zed.wad.client"), 0, replacement, usz);
@@ -203,16 +203,16 @@ fn only_a_patch_left_inside_this_game_folder_blocks_a_warm() {
 }
 
 fn many_entries_setup(fixture: &Fixture, count: u64) {
-    let salt = seed();
+    let stream = seed();
     let game = fixture.game();
     let mut originals = Vec::new();
     let mut replacements = Vec::new();
     for index in 0..count {
         let hash = HASH.wrapping_add(index);
-        let original = noise(6000, salt.wrapping_add(u128::from(index) * 2));
+        let original = noise(6000, stream.wrapping_add(u128::from(index) * 2));
         let frame = zstd::bulk::compress(&original, 3).expect("compress");
         originals.push((hash, frame, original.len()));
-        let mut replacement = noise(64, salt.wrapping_add(u128::from(index) * 2 + 1));
+        let mut replacement = noise(64, stream.wrapping_add(u128::from(index) * 2 + 1));
         replacement.resize(1500, 0x5A);
         let usz = replacement.len();
         replacements.push((hash, replacement, usz));
