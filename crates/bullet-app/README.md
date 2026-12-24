@@ -47,7 +47,7 @@ logic that decides **what** to inject and **when**.
 | `trigger/arm/arm_key.rs`, `trigger/arm/arming.rs`, `trigger/arm/game_start.rs` | What to arm (keys, wanted skin, decision), arming and registering the patcher, and the game-start confirmation and late injection |
 | `trigger/prepare/paths.rs` | Resolves the game, tools, library, mods and overlay folders (`ResolvedPaths`) |
 | `trigger/prepare/mods.rs` | Prepares the mods for an arm: library packages, generated store and Classic skins, party skins, custom mods and their compatibility check |
-| `trigger/prepare/skins.rs` | Prepares the skin itself: Classic party skins and aliases, library packages and generated skins |
+| `trigger/prepare/skins.rs` | Prepares the skin itself: Classic party skins and aliases, and the store skin generated from the installed game. A library package is used only when the game cannot generate the skin or the library download (`BULLET_SKIN_SYNC`) is on |
 | `trigger/warm/mod.rs`, `trigger/warm/plan.rs` | Pick warm-up: a skin chosen in the selection window before an arm can start (champion not known yet, lobby, reconnect screen) is prepared and planned in the background once the choice has settled for 1.2 s; the latest choice wins and one warm-up runs at a time. It stops when an arm is scheduled or starts, and that arm then finds its compressed payloads in the cache |
 | `selection/overlay_session/mod.rs` | Drives the selection window: sends it the catalog, receives the user's choice |
 | `selection/overlay_session/choice.rs`, `selection/overlay_session/mods.rs`, `selection/overlay_session/preview.rs`, `selection/overlay_session/import.rs` | The session's commands, historic, presets and random choice; mods panel; chroma previews; mod import |

@@ -47,10 +47,72 @@ pub(super) mod mods;
 pub(super) mod paths;
 pub(super) mod skins;
 
+fn library_wins(sync_repo: Option<std::ffi::OsString>) -> bool {
+    sync_repo.is_some_and(|repo| !repo.is_empty())
+}
+
+impl InjectionTrigger {
+    async fn library_package(&self, champ_id: u32, entry_id: u32) -> Option<PathBuf> {
+        let library_root = self.paths.library_dir.clone();
+        let scan = tokio::task::spawn_blocking(move || {
+            bullet_core::library::scan_champion(&library_root, champ_id)
+        })
+        .await;
+        match &scan {
+            Ok(library) => library.package_for(entry_id).map(Path::to_path_buf),
+            Err(e) => {
+                warn!(error = %e, "Library scan task failed; falling back to path probing");
+                None
+            }
+        }
+        .or_else(|| {
+            mods::find_skin_archive(
+                std::slice::from_ref(&self.paths.library_dir),
+                champ_id,
+                entry_id,
+            )
+        })
+    }
+}
+
 #[cfg(test)]
 mod prep_tests {
-    use super::Prep;
+    use super::*;
     use tracing::Level;
+
+    #[tokio::test]
+    async fn a_library_package_is_still_used_when_the_game_cannot_generate_the_skin() {
+        let root = std::env::temp_dir().join(format!("bullet_pkg_fallback_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root); // ignore-ok: the fixture may not exist yet
+        let data = root.join("Bullet");
+        let mut paths = ResolvedPaths::discover_in(data.join("state"), data.clone());
+        paths.library_dir = data.join("library");
+        paths.mods_dir = data.join("mods");
+        let champion = paths.library_dir.join("999999");
+        std::fs::create_dir_all(&champion).expect("library");
+        let file = std::fs::File::create(champion.join("999999001.fantome")).expect("archive");
+        let mut writer = zip::ZipWriter::new(file);
+        let options: zip::write::FileOptions<'_, '_, ()> = zip::write::FileOptions::default();
+        writer
+            .start_file("WAD/Bulletfixture.wad.client", options)
+            .expect("wad");
+        std::io::Write::write_all(&mut writer, b"RW\x03\x04").expect("wad body");
+        writer.finish().expect("finish archive");
+        let (tx, rx) = bullet_core::state::new_state_channel();
+        let trigger = InjectionTrigger::new(tx, rx, paths);
+
+        let prepared = trigger.prepare_package(999_999, 999_999_001, false).await;
+        let _ = std::fs::remove_dir_all(&root); // ignore-ok: fixture cleanup
+
+        assert_eq!(prepared, Some(vec!["999999_999999001".to_string()]));
+    }
+
+    #[test]
+    fn a_library_package_wins_only_when_the_user_asked_for_the_library_download() {
+        assert!(!library_wins(None));
+        assert!(!library_wins(Some("".into())));
+        assert!(library_wins(Some("owner/repo".into())));
+    }
 
     #[tokio::test]
     async fn a_warm_prepares_quietly_and_an_arm_keeps_its_levels() {
