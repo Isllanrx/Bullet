@@ -64,65 +64,6 @@ fn ends_with_ci(name: &str, suffix: &str) -> bool {
         && name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
 }
 
-fn listed(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
-    std::fs::read_dir(dir)?
-        .map(|entry| entry.map(|e| e.path()))
-        .collect()
-}
-
-#[must_use]
-pub fn mod_wads(mod_dir: &Path) -> Vec<PathBuf> {
-    let found = listed(mod_dir).and_then(|children| {
-        let Some(wad_dir) = children.into_iter().find(|p| {
-            p.is_dir()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.eq_ignore_ascii_case("WAD"))
-        }) else {
-            return Ok(Vec::new());
-        };
-        listed(&wad_dir)
-    });
-    let mut wads: Vec<PathBuf> = match found {
-        Ok(children) => children
-            .into_iter()
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| ends_with_ci(n, ".wad.client"))
-            })
-            .collect(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => {
-            warn!(
-                mod_name = %mod_dir.file_name().unwrap_or_default().to_string_lossy(),
-                mod_dir = %mod_dir.display(),
-                error = %e,
-                "Mod WADs could not be listed; the mod is not checked"
-            );
-            Vec::new()
-        }
-    };
-    wads.sort();
-    wads
-}
-
-fn files_under(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(current) = stack.pop() {
-        for path in listed(&current)? {
-            if path.is_dir() {
-                stack.push(path);
-            } else if let Ok(relative) = path.strip_prefix(dir) {
-                out.push((relative.to_string_lossy().replace('\\', "/"), path));
-            }
-        }
-    }
-    out.sort();
-    Ok(out)
-}
-
 #[must_use]
 pub fn mod_hashes(wads: &[PathBuf]) -> HashSet<u64> {
     let mut hashes = HashSet::new();
@@ -339,11 +280,17 @@ fn successor<'a>(
 }
 
 mod assets;
+mod files;
+mod pass;
 mod repair;
 
 use assets::*;
 pub use assets::{AssetFormat, asset_format};
+pub use files::{files_under, mod_files, mod_mount, mod_wads};
+pub use pass::Checked;
 pub use repair::Repairer;
+
+pub const COMPAT_REVISION: u32 = 1;
 
 #[must_use]
 pub fn game_hash_set(
