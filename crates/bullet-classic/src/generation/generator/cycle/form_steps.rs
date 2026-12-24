@@ -105,13 +105,13 @@ impl StandardChampion {
                 }
                 None => swaps,
             };
-            if let Some((graph_bin, _)) = crate::form_graph::build_form_graph(
-                bytes,
-                graph,
-                swaps,
-                markers,
-                merged.map(|m| m.joints),
-            )? {
+            let build =
+                |joints| crate::form_graph::build_form_graph(bytes, graph, swaps, markers, joints);
+            let built = match (build(merged.map(|m| m.joints))?, merged) {
+                (None, None) => build(Some(self.bone_names(source)?.len()))?,
+                (built, _) => built,
+            };
+            if let Some((graph_bin, _)) = built {
                 let transitions = swaps.iter().filter(|s| s.transition.is_some()).count();
                 debug!(alias = %self.alias, graph = %path, transitions, "Form graph built");
                 return Ok(Some((path.clone(), graph_bin)));

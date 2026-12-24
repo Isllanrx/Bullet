@@ -22,17 +22,28 @@ fn an_installed_skin_with_forms_throws_a_full_effect() {
 }
 
 #[test]
-fn installed_skins_with_three_forms_cycle_all_of_them() {
+fn installed_skins_with_forms_cycle_all_of_them() {
     let Some(game) = installed_game() else {
         return;
     };
-    let last_form = h("BulletSwap2").to_le_bytes();
-    for (alias, skin) in [("Jinx", 60), ("Kaisa", 71), ("Ahri", 86)] {
+    let mut stuck = Vec::new();
+    for (alias, skin, forms) in [
+        ("Jinx", 60, 3),
+        ("Kaisa", 71, 3),
+        ("Ahri", 86, 3),
+        ("Ashe", 17, 2),
+        ("Ezreal", 5, 3),
+        ("MissFortune", 16, 4),
+    ] {
+        let last_form = h(&format!("BulletSwap{}", forms - 1)).to_le_bytes();
         let cycles = generated(&game, alias, skin)
             .iter()
             .any(|(_, bytes)| bytes.windows(4).any(|w| w == last_form));
-        assert!(cycles, "{alias} {skin}");
+        if !cycles {
+            stuck.push((alias, skin));
+        }
     }
+    assert_eq!(stuck, Vec::new());
 }
 
 #[test]
