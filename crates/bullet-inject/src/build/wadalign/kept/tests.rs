@@ -2,10 +2,10 @@ use super::*;
 use crate::build::wadalign::patch::SlotPatch;
 use std::collections::HashMap;
 
-struct Fixture(PathBuf);
+pub(super) struct Fixture(PathBuf);
 
 impl Fixture {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         let root = std::env::temp_dir().join(format!(
             "bullet-kept-{tag}-{}-{}",
             std::process::id(),
@@ -30,7 +30,7 @@ impl Fixture {
         self.0.join("mods")
     }
 
-    fn plans(&self) -> PathBuf {
+    pub(super) fn plans(&self) -> PathBuf {
         self.0.join("plans")
     }
 
@@ -120,7 +120,7 @@ fn a_kept_plan_reads_back_exactly_as_it_was_planned() {
     let fixture = Fixture::new("roundtrip");
     let (key, patch) = (fixture.key(), patch_for(&fixture));
     let kept = store(&fixture.plans(), key, &patch);
-    assert!(matches!(kept, Kept::Written(bytes) if bytes > patch.byte_count()));
+    assert_eq!(kept, Kept::Written(codec::encoded_len(&patch)));
     let read = load(&fixture.plans(), key, &fixture.game()).expect("kept plan");
     assert!(same(&patch, &read));
     assert_eq!(store(&fixture.plans(), key, &patch), Kept::Present);
@@ -310,63 +310,6 @@ fn an_empty_plan_is_not_kept() {
     assert!(!fixture.plans().exists());
 }
 
-fn plan_file(dir: &Path, name: &str, len: usize, age_secs: u64) -> PathBuf {
-    let path = dir.join(name);
-    std::fs::write(&path, vec![0u8; len]).unwrap();
-    let used = SystemTime::now() - std::time::Duration::from_secs(age_secs);
-    std::fs::File::options()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .set_modified(used)
-        .unwrap();
-    path
-}
-
-#[test]
-fn the_least_recently_used_plans_leave_first_when_the_folder_is_full() {
-    let fixture = Fixture::new("room");
-    let dir = fixture.plans();
-    std::fs::create_dir_all(&dir).unwrap();
-    let epoch = key::epoch();
-    let oldest = plan_file(&dir, &format!("{epoch:08x}-a.plan"), 400, 300);
-    let middle = plan_file(&dir, &format!("{epoch:08x}-b.plan"), 400, 200);
-    let newest = plan_file(&dir, &format!("{epoch:08x}-c.plan"), 400, 100);
-    let other_build = plan_file(&dir, "00000000-d.plan", 10, 1);
-    let leftover = plan_file(&dir, &format!("{epoch:08x}-e.partial"), 10, 1);
-    let foreign = plan_file(&dir, "notes.txt", 10, 1);
-
-    assert!(make_room(&dir, 300, 1000, None));
-
-    assert!(!oldest.exists());
-    assert!(!middle.exists());
-    assert!(newest.exists());
-    assert!(!other_build.exists());
-    assert!(!leftover.exists());
-    assert!(foreign.exists());
-}
-
-#[test]
-fn a_nearly_full_drive_gives_up_dead_plans_then_old_ones_before_a_plan_is_refused() {
-    let fixture = Fixture::new("free");
-    let dir = fixture.plans();
-    std::fs::create_dir_all(&dir).unwrap();
-    let epoch = key::epoch();
-    let other_build = plan_file(&dir, "00000000-d.plan", 400, 1);
-    let oldest = plan_file(&dir, &format!("{epoch:08x}-a.plan"), 400, 300);
-    let newest = plan_file(&dir, &format!("{epoch:08x}-b.plan"), 400, 100);
-
-    assert!(make_room(&dir, 300, 5000, Some(FREE_MARGIN_BYTES)));
-    assert!(!other_build.exists());
-    assert!(oldest.exists(), "the dead plan freed enough");
-
-    assert!(make_room(&dir, 300, 5000, Some(FREE_MARGIN_BYTES)));
-    assert!(!oldest.exists());
-    assert!(newest.exists());
-
-    assert!(!make_room(&dir, 900, 5000, Some(FREE_MARGIN_BYTES)));
-}
-
 #[test]
 fn reading_a_plan_marks_it_as_just_used() {
     let fixture = Fixture::new("touch");
@@ -386,4 +329,18 @@ fn reading_a_plan_marks_it_as_just_used() {
     assert!(load(&fixture.plans(), key, &fixture.game()).is_some());
     let used = std::fs::metadata(&path).unwrap().modified().unwrap();
     assert!(used > old + std::time::Duration::from_secs(1800));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_kept_plan_is_read_when_the_game_folder_is_spelled_in_another_case() {
+    let fixture = Fixture::new("othercase");
+    let (key, patch) = (fixture.key(), patch_for(&fixture));
+    store(&fixture.plans(), key, &patch);
+    let upper = fixture.0.join("GAME");
+    let read = load(&fixture.plans(), key, &upper).expect("kept plan");
+    assert_eq!(read.wads.len(), patch.wads.len());
+    for wad in read.wads.keys() {
+        assert!(wad.to_string_lossy().contains("GAME"), "{}", wad.display());
+    }
 }

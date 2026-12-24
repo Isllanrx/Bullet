@@ -97,6 +97,11 @@ fn unread_so_far() -> u64 {
     failures_so_far(Failure::GameRead) + failures_so_far(Failure::GuardRead)
 }
 
+pub(super) fn does_not_fit(error: &InjectError) -> bool {
+    use std::io::ErrorKind::{InvalidInput, UnexpectedEof};
+    matches!(error, InjectError::Io(e) if matches!(e.kind(), InvalidInput | UnexpectedEof))
+}
+
 pub(super) fn plan_or_load(
     store: Option<&Path>,
     game_dir: &Path,
