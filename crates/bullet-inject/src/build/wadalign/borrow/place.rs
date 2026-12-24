@@ -34,6 +34,7 @@ pub struct BorrowOutcome {
     pub redirects: Redirects,
     pub skipped: Vec<String>,
     pub refused: HashMap<u64, Refusal>,
+    pub lowered: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -115,6 +116,7 @@ impl BorrowOutcome {
         self.redirects.extend(other.redirects);
         self.skipped.extend(other.skipped);
         self.refused.extend(other.refused);
+        self.lowered += other.lowered;
     }
 }
 
@@ -226,7 +228,9 @@ pub fn host_overflow(
     let hosted = host_items(pool, &items, cancel);
     for ((content, item), hosted) in files.iter().zip(&items).zip(hosted) {
         let hosted = hosted.or_else(|refusal| {
-            host_smaller(pool, content, item.dummy_index, cancel).ok_or(refusal)
+            let smaller = host_smaller(pool, content, item.dummy_index, cancel).ok_or(refusal);
+            outcome.lowered += usize::from(smaller.is_ok());
+            smaller
         });
         outcome.record(content, hosted.map(borrowed));
     }

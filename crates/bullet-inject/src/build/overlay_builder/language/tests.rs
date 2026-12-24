@@ -169,3 +169,21 @@ fn a_voice_mod_of_the_installed_language_is_planned_as_it_is() {
     expected.sort_unstable();
     assert_eq!(listed, expected);
 }
+
+#[test]
+fn a_bank_without_a_language_in_its_path_is_not_looked_for_in_every_skin() {
+    let root = TempDir::new("voice_none");
+    let game = game_speaking(&root.0, &["pt_BR"]);
+    let mods = root.0.join("mods");
+    let jax = make_mod(&mods, "jax_mod").join("WAD/Jax.wad.client");
+    let generated = "ASSETS/Sounds/Wwise2016/VO/Characters/Jax/Jax_basetag_events.bnk";
+    for path in [generated, BANK] {
+        let file = jax.join(path);
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("dir");
+        std::fs::write(file, b"BKHD events").expect("file");
+    }
+    let game = get_or_index_game(&game).expect("game");
+    let index = index_mod(&mods.join("jax_mod"), "jax_mod").expect("mod");
+    let search = Search::new(&game, &index, "jax").expect("search");
+    assert_eq!(search.pending, BTreeSet::from([wad_path_hash(BANK)]));
+}

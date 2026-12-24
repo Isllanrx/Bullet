@@ -84,6 +84,7 @@ pub(super) fn from_parts(
     };
     let (mut sum, mut origin) = (Sum::default(), Origin::default());
     let (mut missing, mut unkept, mut entries) = (Vec::new(), 0usize, 0usize);
+    let mut settled = true;
     for group in &groups {
         let key = current_key(game_dir, mods_dir, group, cancel);
         if cancel.load(Ordering::Relaxed) {
@@ -102,7 +103,9 @@ pub(super) fn from_parts(
     }
     for (group, key) in missing {
         let planned = plan_now(game_dir, mods_dir, group, key, &sum.taken, cancel);
-        let (fresh, count) = planned.inspect_err(|_| origin.keep_later())?;
+        let (mut fresh, count) = planned.inspect_err(|_| origin.keep_later())?;
+        settled &= fresh.key.is_some();
+        fresh.key = fresh.key.filter(|_| !fresh.short_of_donors);
         if !sum.has_room_for(&fresh.patch) {
             info!(mods = ?mods, group = ?group, "Two mods write the same place in a game archive; they are planned together");
             origin.keep_later();
@@ -113,7 +116,7 @@ pub(super) fn from_parts(
             wads: fresh.patch.wads.clone(),
         });
         entries += count;
-        unkept += usize::from(fresh.patch.is_empty());
+        unkept += usize::from(fresh.patch.is_empty() || fresh.short_of_donors);
         origin.fresh.push(fresh);
     }
     let patch = Arc::new(sum.into_patch());
@@ -127,10 +130,12 @@ pub(super) fn from_parts(
         elapsed_ms = started.elapsed().as_millis(),
         "The patch was put together from one plan for each independent mod"
     );
-    if unkept > 0 && origin.fresh.iter().all(|plan| plan.key.is_some()) {
+    if unkept > 0 && settled {
+        origin.fresh.retain(|plan| !plan.short_of_donors);
         origin.fresh.push(Fresh {
             key: Some(whole),
             patch: Arc::clone(&patch),
+            short_of_donors: false,
         });
     }
     Ok(Some(Planned {

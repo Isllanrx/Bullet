@@ -5,6 +5,9 @@ use super::super::plan::{Planned, plan_or_load};
 use super::super::warm::{WarmOutcome, plan_ahead};
 use super::super::warm_tests::{Fixture, files_in, noise, same_slots, seed, wad, wad_many};
 use crate::build::wadalign::WadAlignPatch;
+use crate::build::wadalign::borrow::UNLOADED_DONOR_PATHS;
+use bullet_wad::hash::wad_path_hash;
+use bullet_wad::prop::{PropEntry, PropFile, serialize_prop_file};
 
 const ZED: u64 = 0x5EED_0000_0000_0042;
 const MAP: u64 = 0x5EED_0000_0000_0077;
@@ -144,4 +147,64 @@ fn a_mod_that_changes_nothing_is_not_planned_every_time() {
     wad(&folder.join("WAD/Map12.wad.client"), 0, same, len);
     warm(&fixture, &["map", "idle"]);
     assert!(plan(&fixture, true, &["map", "idle"]).origin.is_kept());
+}
+
+fn bin_naming(file: u64) -> Vec<u8> {
+    let mut body = 1u16.to_le_bytes().to_vec();
+    body.extend_from_slice(&0xAAAA_AAAAu32.to_le_bytes());
+    body.push(18);
+    body.extend_from_slice(&file.to_le_bytes());
+    serialize_prop_file(&PropFile {
+        version: 3,
+        links: Vec::new(),
+        entries: vec![PropEntry {
+            class_hash: 0x1234_5678,
+            key_hash: 0x90AB_CDEF,
+            body,
+        }],
+    })
+    .expect("bin")
+}
+
+fn add_large_mod(fixture: &Fixture, champion: &str) {
+    let archive = format!("{champion}.wad.client");
+    let skin = wad_path_hash(&format!("data/characters/{champion}/skins/skin0.bin"));
+    let mesh = wad_path_hash(&format!("assets/characters/{champion}/large.bytes"));
+    let game = fixture.game().join("DATA/FINAL/Champions");
+    game_archive(&game.join(&archive), &[skin, mesh]);
+    let folder = fixture.mods().join(champion);
+    std::fs::create_dir_all(folder.join("META")).expect("meta");
+    std::fs::write(folder.join("META/info.json"), "{}").expect("info");
+    let large = noise(20_000, seed().wrapping_add(u128::from(mesh)));
+    let bin = bin_naming(mesh);
+    let files = vec![(skin, bin.clone(), bin.len()), (mesh, large, 20_000)];
+    wad_many(&folder.join("WAD").join(archive), 0, files);
+}
+
+#[test]
+fn a_plan_short_of_the_slots_another_mod_took_is_not_kept_as_its_own() {
+    let fixture = setup("donors");
+    let donor = noise(40_000, seed());
+    let frame = zstd::bulk::compress(&donor, 3).expect("compress");
+    wad_many(
+        &fixture.game().join("DATA/FINAL/Global.wad.client"),
+        3,
+        vec![(wad_path_hash(UNLOADED_DONOR_PATHS[0]), frame, donor.len())],
+    );
+    add_large_mod(&fixture, "ahri");
+    add_large_mod(&fixture, "jax");
+    let alone = plan(&fixture, false, &["jax"]).patch;
+    assert!(
+        alone
+            .wads
+            .keys()
+            .any(|wad| wad.ends_with("Global.wad.client")),
+        "alone, the mod takes the only free slot"
+    );
+    warm(&fixture, &["ahri", "jax"]);
+    let both = plan(&fixture, true, &["ahri", "jax"]);
+    assert!(both.origin.is_kept(), "the pair is planned once");
+    let again = plan(&fixture, true, &["jax"]).patch;
+    assert_eq!(again.slot_count(), alone.slot_count());
+    assert!(plan(&fixture, true, &["ahri"]).origin.is_kept());
 }

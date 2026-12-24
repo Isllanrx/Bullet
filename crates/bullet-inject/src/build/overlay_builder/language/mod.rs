@@ -102,12 +102,10 @@ impl<'a> Search<'a> {
                 }
                 let head = head_of(entry);
                 let movable = if in_game {
-                    head == *b"BKHD"
-                        || head == *b"r3d2"
-                        || content
-                            .paths
-                            .get(hash)
-                            .is_some_and(|path| in_language(path, "").is_some())
+                    match content.paths.get(hash) {
+                        Some(path) => in_language(path, "").is_some(),
+                        None => head == *b"BKHD" || head == *b"r3d2",
+                    }
                 } else {
                     !head.starts_with(b"RST")
                 };

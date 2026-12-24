@@ -79,7 +79,7 @@ fn build_patch_missing_dir_returns_empty_or_error() {
     let dir = Path::new("/nonexistent/game/that/does/not/exist");
     let cancel = AtomicBool::new(false);
     let result = build_patch(dir, &[inp("a.wad", &[42])], &SlotKeys::new(), &cancel);
-    if let Ok(p) = result {
+    if let Ok((p, _)) = result {
         assert!(p.is_empty());
     }
 }
