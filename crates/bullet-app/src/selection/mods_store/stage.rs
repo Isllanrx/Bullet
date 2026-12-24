@@ -80,14 +80,23 @@ pub(crate) fn unpack_modpkg(path: &Path, name: &str, into: &Path) -> Result<usiz
     Ok(wads.len() + 1)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Staging {
+    ForTheArm,
+    InBackground,
+}
+
 pub(super) fn make_room<E>(
     mods_dir: &Path,
     in_use: &[String],
+    staging: Staging,
     needed: u64,
     free_space: &dyn Fn() -> Result<u64, E>,
 ) -> Result<u64, E> {
     let mut free = free_space()?;
-    for keep in [kept::kept_in(mods_dir, in_use, false), in_use.to_vec()] {
+    let recent = kept::kept_in(mods_dir, in_use, false);
+    let only_this_arm = (staging == Staging::ForTheArm).then(|| in_use.to_vec());
+    for keep in std::iter::once(recent).chain(only_this_arm) {
         if free >= needed {
             break;
         }
@@ -101,6 +110,7 @@ pub(super) fn stage_one(
     entry: &ModEntry,
     mods_dir: &Path,
     in_use: &[String],
+    staging: Staging,
 ) -> Result<String, String> {
     match entry.package {
         ModPackage::Directory => {
@@ -128,7 +138,7 @@ pub(super) fn stage_one(
                 ));
             }
             let needed = unpacked.saturating_add(STAGING_HEADROOM);
-            match make_room(mods_dir, in_use, needed, &|| {
+            match make_room(mods_dir, in_use, staging, needed, &|| {
                 bullet_platform::fs::get_disk_free_space(mods_dir)
             }) {
                 Ok(free) if free < needed => {
@@ -192,6 +202,7 @@ pub fn stage_selected_keep_existing(
     champion_id: Option<ChampionId>,
     mods_dir: &Path,
     in_use: &[String],
+    staging: Staging,
 ) -> Vec<String> {
     let _guard = STAGING_LOCK
         .lock()
@@ -209,7 +220,7 @@ pub fn stage_selected_keep_existing(
             continue;
         };
         let started = std::time::Instant::now();
-        match stage_one(entry, mods_dir, &held) {
+        match stage_one(entry, mods_dir, &held, staging) {
             Ok(name) => {
                 kept::note_used(&mods_dir.join(&name));
                 held.push(name.clone());
@@ -253,7 +264,14 @@ pub fn stage_selected(
     champion_id: Option<ChampionId>,
     mods_dir: &Path,
 ) -> Vec<String> {
-    let staged = stage_selected_keep_existing(catalog, selection, champion_id, mods_dir, &[]);
+    let staged = stage_selected_keep_existing(
+        catalog,
+        selection,
+        champion_id,
+        mods_dir,
+        &[],
+        Staging::ForTheArm,
+    );
     prune_stale_staged(mods_dir, &staged);
     staged
 }

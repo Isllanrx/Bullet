@@ -112,24 +112,48 @@ fn a_full_disk_frees_old_extractions_first_and_recent_ones_only_if_still_short()
         move || Ok::<u64, String>(if blocker.exists() { 10 } else { 100 })
     };
 
+    let arm = Staging::ForTheArm;
     assert_eq!(
-        make_room(&staging.0, &in_use, 50, &|| Ok::<u64, String>(100)),
+        make_room(&staging.0, &in_use, arm, 50, &|| Ok::<u64, String>(100)),
         Ok(100)
     );
     assert!(old.exists(), "nothing is removed while there is room");
 
-    assert_eq!(make_room(&staging.0, &in_use, 50, &room(&old)), Ok(100));
+    assert_eq!(
+        make_room(&staging.0, &in_use, arm, 50, &room(&old)),
+        Ok(100)
+    );
     assert!(!old.exists() && recent.exists() && this_arm.exists());
 
-    assert_eq!(make_room(&staging.0, &in_use, 50, &room(&recent)), Ok(100));
+    assert_eq!(
+        make_room(&staging.0, &in_use, arm, 50, &room(&recent)),
+        Ok(100)
+    );
     assert!(!recent.exists() && this_arm.exists());
 
     assert_eq!(
-        make_room(&staging.0, &in_use, 50, &|| Ok::<u64, String>(10)),
+        make_room(&staging.0, &in_use, arm, 50, &|| Ok::<u64, String>(10)),
         Ok(10)
     );
     assert!(
         this_arm.exists(),
         "what this arm already prepared is never removed"
     );
+}
+
+#[test]
+fn work_done_ahead_never_removes_a_recent_extraction_even_when_space_stays_short() {
+    let staging = TempDir::new("room_ahead");
+    let old = staging.0.join("cm_old");
+    let recent = staging.0.join("cm_recent");
+    for dir in [&old, &recent] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    note_used(&recent);
+    let free = make_room(&staging.0, &[], Staging::InBackground, 50, &|| {
+        Ok::<u64, String>(10)
+    });
+    assert_eq!(free, Ok(10));
+    assert!(!old.exists(), "an old extraction still makes room");
+    assert!(recent.exists(), "a running arm may be reading this one");
 }

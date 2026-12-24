@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Error, ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -125,17 +126,35 @@ impl Source {
     }
 }
 
-fn inside_game(path: &Path, game_dir: &Path) -> bool {
-    let Ok(relative) = path.strip_prefix(game_dir) else {
-        return false;
-    };
-    let mut parts = relative.components().peekable();
-    parts.peek().is_some()
-        && parts.all(|part| matches!(part, Component::Normal(_)))
-        && path
-            .to_string_lossy()
-            .to_ascii_lowercase()
-            .ends_with(".wad.client")
+pub(super) fn encoded_len(patch: &WadAlignPatch) -> u64 {
+    let len = |bytes: usize| u64::try_from(bytes).unwrap_or(u64::MAX);
+    let wads = patch.wads.iter().map(|(path, slots)| {
+        let slots = slots.iter().map(|slot| {
+            let bytes = slot.chunk.len() + slot.original.len() + slot.lead.len() + slot.tail.len();
+            SLOT_MIN_BYTES + len(bytes)
+        });
+        WAD_MIN_BYTES + len(path.as_os_str().len()) + slots.sum::<u64>()
+    });
+    HEADER_BYTES + TRAILER_BYTES + wads.sum::<u64>()
+}
+
+fn lowered(name: &OsStr) -> String {
+    name.to_string_lossy().to_lowercase()
+}
+
+fn inside_game(path: &Path, game_dir: &Path) -> Option<PathBuf> {
+    let mut parts = path.components();
+    let same_folder = game_dir.components().all(|folder| {
+        parts
+            .next()
+            .is_some_and(|part| lowered(part.as_os_str()) == lowered(folder.as_os_str()))
+    });
+    let relative = parts.as_path();
+    let archive = lowered(relative.as_os_str()).ends_with(".wad.client");
+    let plain = relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    (same_folder && plain && archive).then(|| game_dir.join(relative))
 }
 
 fn read_slot(source: &mut Source, floor: u64) -> Result<SlotPatch, String> {
@@ -177,12 +196,12 @@ fn read_wad(source: &mut Source, game_dir: &Path) -> Result<(PathBuf, Vec<SlotPa
     let path = String::from_utf8(source.bytes(path_len)?)
         .map(PathBuf::from)
         .map_err(|_| "a game file path is not valid UTF-8".to_owned())?;
-    if !inside_game(&path, game_dir) {
+    let Some(path) = inside_game(&path, game_dir) else {
         return Err(format!(
             "'{}' is not a game archive under this game folder",
             path.display()
         ));
-    }
+    };
     let slot_count = u32::from_le_bytes(source.array()?);
     if u64::from(slot_count).saturating_mul(SLOT_MIN_BYTES) > source.left {
         return Err("the slot count does not fit the file".to_owned());

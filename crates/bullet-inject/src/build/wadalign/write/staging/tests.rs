@@ -371,3 +371,25 @@ fn reverting_a_copy_that_is_not_there_reports_failure() {
         &[slot(0, &[1], &[0])]
     ));
 }
+
+#[test]
+fn an_abandoned_arm_leaves_copies_that_were_already_prepared_untouched() {
+    let dir = TempDir::new("latestop");
+    let original: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8).collect();
+    let (root, wad, cached, _) = staged(&dir.0, &original);
+    let game = wad.parent().unwrap();
+    let patch = WadAlignPatch {
+        key: 1,
+        wads: std::iter::once((
+            wad.clone(),
+            vec![slot(1024, &[0xAA; 16], &original[1024..1040])],
+        ))
+        .collect(),
+    };
+    let stopped = prepare_under(&root, game, &patch, &|| true).unwrap();
+    assert!(stopped.is_empty());
+    assert_eq!(std::fs::read(&cached).unwrap(), original);
+    let prepared = prepare_under(&root, game, &patch, &|| false).unwrap();
+    assert_eq!(prepared, [(wad.clone(), cached.clone())]);
+    assert_ne!(std::fs::read(&cached).unwrap(), original);
+}
