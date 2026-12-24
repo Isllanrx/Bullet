@@ -28,16 +28,11 @@ struct Shortage {
 
 impl Shortage {
     fn after(self, free: u64, wanted: u64) -> Self {
-        let wanted = if free < wanted {
-            self.wanted.max(wanted)
-        } else if free < self.wanted {
-            self.wanted
-        } else {
-            0
-        };
+        let wanted = self.wanted.max(wanted);
+        let missing = wanted.saturating_sub(free);
         Self {
-            wanted,
-            missing: wanted.saturating_sub(free),
+            wanted: if missing > 0 { wanted } else { 0 },
+            missing,
         }
     }
 }
@@ -232,9 +227,14 @@ pub(super) fn stage(
 ) -> Staged {
     let mut staged = Staged::default();
     let needed = missing_bytes(game_dir, root, wads);
+    let margin = if settle {
+        STAGE_FREE_MARGIN
+    } else {
+        ONE_FILE_FREE_MARGIN
+    };
     let room = needed > 0
         && match std::fs::create_dir_all(root) {
-            Ok(()) => enough_free_space(root, needed, STAGE_FREE_MARGIN),
+            Ok(()) => enough_free_space(root, needed, margin),
             Err(e) => {
                 warn!(root = %root.display(), error = %e, "The prepared file folder was not created");
                 false
