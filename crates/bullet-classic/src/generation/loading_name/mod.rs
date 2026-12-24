@@ -280,7 +280,7 @@ pub fn build_loading_name_mod(
     }
     let _ = std::fs::write(partial.join("META").join("stamp.txt"), &stamp); // ignore-ok: optional reuse stamp
     remove_dir_quiet(&final_dir);
-    if let Err(e) = std::fs::rename(&partial, &final_dir) {
+    if let Err(e) = crate::generator::publish_folder(&partial, &final_dir) {
         warn!(error = %e, "Could not finalize loading screen skin name mod");
         remove_dir_quiet(&partial);
         return None;

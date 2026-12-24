@@ -40,6 +40,7 @@ find the characters.
 | `generation/generator/baseskin/` | Base-skin record inspection, localized VO/SFX `.bnk` resolution across `{Champion}.{locale}.wad.client`, and companion inheritance |
 | `generation/tft/mod.rs` | TFT cosmetic mod builder: Tacticians remap the target companion bin onto the equipped donor path in `Companions`; Booms, Portals and Arenas go through `catalog.rs`. Logs applied and skipped categories with a typed reason |
 | `generation/tft/catalog.rs` | Booms (`TFTDamageSkin`), Portals (`TftZoomSkin`) and Arenas (`TftMapSkin`) live in one shared PROP bin each inside `Global.wad.client`, addressed by path hash. The bin is read by its known hash (or found once by class, in offset order, if it moved); the `catalogEntry` values of the equipped item and the chosen item are exchanged, and the full bin is written as `WAD/Global.wad.client/<hash>.bin` |
+| `generation/generator/publish.rs` | Puts a finished folder in place; waits up to 2.6 s when an antivirus or the indexer still holds one of its files |
 | `generation/generator/reuse.rs` | One generation per mod folder at a time, and reuse of a generated folder whose manifest matches the champion archive, the Bullet build and the options |
 | `generation/generator/cleanup.rs` | Removal at startup, outside champion select and matches, of generated folders that can never be reused: standard skins built for another champion archive or another Bullet build, Rift Classic skins (always regenerated) and interrupted `.partial` builds. Folders Bullet did not write are never touched |
 | `generation/generator/slots/retarget.rs` | Relocates a skin's bin and animation graph to slot 0 (`retarget_skin_bin`, `retarget_animation_bin`, form cycles) |
@@ -51,6 +52,7 @@ find the characters.
 | `generation/generator/store/aliases.rs` | Resolves a champion id to a safe game alias, checked against the champion archive that is installed |
 | `generation/client_data.rs` | Reads the client's own game data archives (`ClientGameData`) and maps champion ids to aliases from its champion summary |
 | `generation/generator/store/missing_clips.rs` | Gives a skin's own graph the clips the default skin's animations ask for |
+| `generation/generator/store/state_variants.rs` | Brings back what the game picks by skin id while a spell lasts: reads the files, applies `animation/variants` and logs what was applied or why not |
 | `generation/generator/cycle/form_cycle.rs`, `generation/generator/cycle/form_steps.rs`, `generation/generator/forms/form_bake.rs`, `generation/generator/cycle/form_audio.rs` | The skin's forms: the in-game `Ctrl+5` cycle, or one form baked into slot 0 |
 | `generation/builder.rs` | Classic id offsets: tells a classic champion id apart and converts classic champion and skin ids back to the regular ones |
 | `animation/skin_forms/forms.rs` | Bakes one form of a skin with gears into the slot-0 skin and strips HUD gear indicators |
@@ -69,6 +71,12 @@ find the characters.
 | `animation/graph/form_state/mod.rs` | Holds each form through a persistent effect condition of the skin (state clip playing or marker visible) and gives the drivers gears are rewired to |
 | `animation/skin_forms/form_trace/mod.rs` | Debug trace of a skin's forms, the game clips that change part visibility and the clips added |
 | `animation/clips/clip_alias/mod.rs` | Gives a skin's graph the spell clip the default skin's animations ask for, when the skin only has its own variants |
+| `animation/variants/mod.rs` | Reads each spell's script, its buff and its empowered buff from the character record; builds the buff conditions |
+| `animation/variants/clip_family.rs` | Finds a skin's unused clips that are variants of the spells' clips and plays them while the buff of the one spell without a variant lasts |
+| `animation/variants/part_family.rs` | Finds the hidden parts that are a second look of the visible ones and shows them while the ultimate's buff lasts |
+| `animation/variants/effects/mod.rs` | Finds the effects only the skin has, reads their names and holds an effect with a condition |
+| `animation/variants/effects/camera_effects.rs` | Plays a spell's screen effect, which the game picks by skin id, while that spell's buff or clip lasts |
+| `animation/variants/effects/bone_effects.rs` | Holds a spell's cast effects on the bone the skin adds for that spell |
 | `binary.rs` | Bounds-checked little-endian reads shared by the mesh and sound bank parsers |
 | `error.rs` | Error type |
 
