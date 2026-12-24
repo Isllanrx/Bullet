@@ -36,9 +36,10 @@ pub enum Failure {
     AlignOther,
     GuardRead,
     BinParse,
+    GameRead,
 }
 
-const FAILURES: usize = Failure::BinParse as usize + 1;
+const FAILURES: usize = Failure::GameRead as usize + 1;
 const TOP_OWN: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,6 +182,7 @@ macro_rules! plan_line {
             align_other_errors = $s.failures(Failure::AlignOther),
             guard_read_failures = $s.failures(Failure::GuardRead),
             bin_parse_failures = $s.failures(Failure::BinParse),
+            game_read_failures = $s.failures(Failure::GameRead),
             $($rest)+
         )
     };
@@ -248,6 +250,11 @@ pub fn failed(kind: Failure) -> bool {
         first = s.failures[kind as usize] == 1;
     });
     first
+}
+
+#[must_use]
+pub fn failures_so_far(kind: Failure) -> u64 {
+    CURRENT.with_borrow(|s| s.failures(kind))
 }
 
 pub struct Clock(Instant);

@@ -264,7 +264,7 @@ fn test_outside_classic_the_client_skin_never_changes_the_key() {
     assert_eq!(wanted_skin(&state), WantedSkin::Skin(before));
 }
 
-fn with_party(mut state: bullet_core::state::AppState) -> bullet_core::state::AppState {
+pub(super) fn with_party(mut state: bullet_core::state::AppState) -> bullet_core::state::AppState {
     state.local_puuid = Some("me".into());
     state.team = vec![
         bullet_core::party::TeamMember {

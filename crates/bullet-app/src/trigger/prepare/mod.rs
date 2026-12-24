@@ -22,6 +22,13 @@ impl Prep {
         }
     }
 
+    pub(super) fn staging(self) -> bullet_app::mods_store::Staging {
+        match self {
+            Self::Arm => bullet_app::mods_store::Staging::ForTheArm,
+            Self::Warm => bullet_app::mods_store::Staging::InBackground,
+        }
+    }
+
     pub(super) async fn scope<F: std::future::Future>(self, work: F) -> F::Output {
         PREP.scope(self, work).await
     }

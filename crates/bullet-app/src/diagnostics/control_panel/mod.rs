@@ -11,8 +11,8 @@ mod repair;
 pub use export::export_diagnostics;
 pub use repair::{
     REPAIR_STATE_BUSY, REPAIR_STATE_ERROR, REPAIR_STATE_IDLE, REPAIR_STATE_OK, RepairClientReport,
-    RepairSkinsReport, RepairState, format_client_feedback, format_skins_feedback, repair_client,
-    repair_epoch, repair_skins_and_mods,
+    RepairSkinsReport, RepairState, bump_repair_epoch, format_client_feedback,
+    format_skins_feedback, repair_client, repair_epoch, repair_skins_and_mods,
 };
 
 #[derive(Debug, Clone)]

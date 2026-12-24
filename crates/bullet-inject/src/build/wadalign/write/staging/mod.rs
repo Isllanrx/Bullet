@@ -36,7 +36,7 @@ fn write_slots_to_source(
     cached: &Path,
     slots: &[SlotPatch],
     full: &Path,
-) -> Result<(), InjectError> {
+) -> Result<usize, InjectError> {
     let io = InjectError::Io;
     let mut source = std::fs::File::open(full).map_err(io)?;
     let stamp = original_times(&source);
@@ -51,11 +51,13 @@ fn write_slots_to_source(
             offset: sp.data_offset,
             len: u64::try_from(sp.chunk.len()).unwrap_or(u64::MAX),
             bytes: Some(sp.chunk.as_slice()),
+            lead: sp.lead.as_slice(),
+            tail: sp.tail.as_slice(),
         })
         .collect();
-    write_runs(&mut source, &mut file, pieces).map_err(io)?;
+    let runs = write_runs(&mut source, &mut file, pieces).map_err(io)?;
     restore_times(&file, stamp, cached);
-    Ok(())
+    Ok(runs.read)
 }
 
 fn clear_slots_in_source(cached: &Path, slots: &[SlotPatch]) -> bool {
@@ -85,26 +87,47 @@ fn clear_slots_in_source(cached: &Path, slots: &[SlotPatch]) -> bool {
 pub fn prepare_sources(
     game_dir: &Path,
     patch: &WadAlignPatch,
+    stop: &dyn Fn() -> bool,
 ) -> Result<Vec<(PathBuf, PathBuf)>, InjectError> {
-    let Some(root) = staging_root(game_dir) else {
-        return Ok(Vec::new());
-    };
+    match staging_root(game_dir) {
+        Some(root) => prepare_under(&root, game_dir, patch, stop),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn prepare_under(
+    root: &Path,
+    game_dir: &Path,
+    patch: &WadAlignPatch,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<(PathBuf, PathBuf)>, InjectError> {
     let started = Instant::now();
+    let stopped = |copied: usize| {
+        info!(
+            copied,
+            elapsed_ms = started.elapsed().as_millis(),
+            "Preparing the game files stopped: the arm was abandoned or the game started; the copies made so far are kept"
+        );
+        Ok(Vec::new())
+    };
     let _serial = serial();
     let wait_ms = started.elapsed().as_millis();
-    let mut index = load_index(&root);
+    let mut index = load_index(root);
     let mut planned: Vec<(String, PathBuf, PathBuf, &Vec<SlotPatch>)> = Vec::new();
     let mut repaired = 0usize;
     let mut copied = 0usize;
     for (wad, slots) in write_order(patch) {
         let full = resolve(game_dir, wad);
         let key = rel_key(game_dir, wad);
-        let cached = source_path(&root, &key);
-        if repair_entry(&root, &mut index, &key, &full, &cached, false) {
+        let cached = source_path(root, &key);
+        if repair_entry(root, &mut index, &key, &full, &cached, false) {
             repaired += 1;
         }
         if !entry_matches(&index, &key, &full, &cached) {
-            if !stage_now(&root, &mut index, &key, &full, &cached) {
+            if !stage_now(root, &mut index, &key, &full, &cached, stop) {
+                if stop() {
+                    return stopped(copied);
+                }
                 debug!(
                     wad = %full.display(),
                     "This game file is not prepared and is too large to prepare now"
@@ -115,24 +138,31 @@ pub fn prepare_sources(
         }
         planned.push((key, full, cached, slots));
     }
+    if stop() {
+        return stopped(copied);
+    }
     let check_ms = started.elapsed().as_millis();
 
     for (key, _, _, slots) in &planned {
         mark_patched(&mut index, key, slots);
     }
-    if !save_index(&root, &index, true) {
+    if !save_index(root, &index, true) {
         return Ok(Vec::new());
     }
     let mut pairs: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(planned.len());
+    let mut game_reads = 0usize;
     for (_, full, cached, slots) in &planned {
         forget_clean(cached);
-        if let Err(e) = write_slots_to_source(cached, slots, full) {
-            for (_, _, done, undo) in planned.iter().take(pairs.len()) {
-                if clear_slots_in_source(done, undo) {
-                    note_clean(done);
+        match write_slots_to_source(cached, slots, full) {
+            Ok(read) => game_reads += read,
+            Err(e) => {
+                for (_, _, done, undo) in planned.iter().take(pairs.len()) {
+                    if clear_slots_in_source(done, undo) {
+                        note_clean(done);
+                    }
                 }
+                return Err(e);
             }
-            return Err(e);
         }
         pairs.push((full.clone(), cached.clone()));
     }
@@ -142,6 +172,7 @@ pub fn prepare_sources(
         slots,
         repaired,
         copied,
+        game_reads,
         wait_ms,
         check_ms,
         total_ms = started.elapsed().as_millis(),

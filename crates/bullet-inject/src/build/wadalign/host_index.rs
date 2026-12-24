@@ -187,6 +187,7 @@ pub fn scan_wad(wad_path: &Path) -> Result<Vec<HostSlot>, InjectError> {
     let wad = match WadFile::open_toc_only(wad_path) {
         Ok(w) => w,
         Err(e) => {
+            super::stats::failed(super::stats::Failure::GameRead);
             debug!(wad = %wad_path.display(), error = %e, "WAD not scannable for host slots");
             return Ok(Vec::new());
         }

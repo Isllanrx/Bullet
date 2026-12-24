@@ -75,6 +75,7 @@ pub fn spawn_prewarm(
     custom_mods_notice: &bullet_app::mod_repair::CustomModsNotice,
     custom_mods_tx: tokio::sync::oneshot::Sender<bullet_app::mod_repair::ScanSummary>,
 ) {
+    bullet_inject::wadalign::kept::keep_plans_in(&state_dir_path.join("wad_plans_v1"));
     if paths.game_dir.is_dir() {
         bullet_inject::overlay_builder::persist_game_index_in(state_dir_path);
         bullet_wad::align::set_large_chunk_cache_dir(state_dir_path);
@@ -132,6 +133,9 @@ pub fn spawn_prewarm(
                     &cache_dir,
                     &|| gate_token.is_cancelled() || busy(),
                 );
+                if !report.repaired.is_empty() {
+                    bullet_app::control_panel::bump_repair_epoch();
+                }
                 if let Some(totals) = report.totals {
                     scan_notice.set(totals);
                 }

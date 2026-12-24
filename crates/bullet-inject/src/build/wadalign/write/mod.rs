@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tracing::{error, info, trace, warn};
 use xxhash_rust::xxh3::xxh3_64;
 
+pub(in crate::build::wadalign) const PAGE_BYTES: u64 = 4096;
+
 fn resolve(game_dir: &Path, wad_path: &Path) -> PathBuf {
     if wad_path.is_absolute() {
         wad_path.to_path_buf()
@@ -53,6 +55,7 @@ fn write_order(patch: &WadAlignPatch) -> Vec<(&PathBuf, &Vec<SlotPatch>)> {
 
 pub fn build_wad_patches(
     placements: Vec<Placement>,
+    cancel: &AtomicBool,
 ) -> Result<Vec<(PathBuf, Vec<SlotPatch>)>, InjectError> {
     let mut by_wad: HashMap<PathBuf, Vec<Placement>> = HashMap::new();
     for p in placements {
@@ -62,14 +65,21 @@ pub fn build_wad_patches(
     let mut result = Vec::new();
     let mut occupied: Option<(PathBuf, u64)> = None;
     'wads: for (wad_path, mut wad_placements) in by_wad {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(InjectError::Cancelled);
+        }
         wad_placements.sort_by_key(|p| p.data_offset);
         let mut file = std::fs::File::open(&wad_path).map_err(io)?;
+        let file_len = file.metadata().map_err(io)?.len();
         let mut patches = Vec::with_capacity(wad_placements.len());
         for placement in wad_placements {
-            file.seek(SeekFrom::Start(placement.data_offset))
-                .map_err(io)?;
-            let mut original = vec![0u8; placement.chunk.len()];
-            file.read_exact(&mut original).map_err(io)?;
+            let (lead, original, tail) = read_framed(
+                &mut file,
+                file_len,
+                placement.data_offset,
+                placement.chunk.len(),
+            )
+            .map_err(io)?;
             if holds_patch(&original) {
                 occupied = Some((wad_path.clone(), placement.data_offset));
                 break 'wads;
@@ -79,6 +89,8 @@ pub fn build_wad_patches(
                 checksum: placement.checksum,
                 chunk: placement.chunk,
                 original,
+                lead,
+                tail,
             });
         }
         result.push((wad_path, patches));
@@ -91,6 +103,39 @@ pub fn build_wad_patches(
         )));
     }
     Ok(result)
+}
+
+type Framed = (Vec<u8>, Vec<u8>, Vec<u8>);
+
+fn read_framed(
+    file: &mut std::fs::File,
+    file_len: u64,
+    offset: u64,
+    len: usize,
+) -> std::io::Result<Framed> {
+    let past_end = || {
+        std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            format!("the slot at offset {offset} ends past the end of the game file"),
+        )
+    };
+    let end = offset
+        .checked_add(len as u64)
+        .filter(|end| *end <= file_len)
+        .ok_or_else(past_end)?;
+    let start = offset - offset % PAGE_BYTES;
+    let stop = end
+        .div_ceil(PAGE_BYTES)
+        .saturating_mul(PAGE_BYTES)
+        .min(file_len);
+    let head = usize::try_from(offset - start).map_err(|_| past_end())?;
+    let mut lead = vec![0u8; usize::try_from(stop - start).map_err(|_| past_end())?];
+    file.seek(SeekFrom::Start(start))?;
+    file.read_exact(&mut lead)?;
+    let tail = lead.split_off(head + len);
+    let original = lead.split_off(head);
+    lead.shrink_to_fit();
+    Ok((lead, original, tail))
 }
 
 fn slot_still_patched(
@@ -273,5 +318,7 @@ pub(super) fn one_patch_at_a_time() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+#[cfg(test)]
+mod frames_tests;
 #[cfg(test)]
 mod tests;
