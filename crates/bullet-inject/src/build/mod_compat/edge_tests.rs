@@ -91,6 +91,8 @@ fn test_name_rules_reject_what_they_cannot_read() {
         asset_successors("assets/plain.tex"),
         vec!["assets/plain.dds"]
     );
+    let own_folder = asset_successors("ASSETS/Sniper/Sounds/Fx.bnk");
+    assert_eq!(own_folder, vec!["ASSETS/Sounds/Fx.bnk"]);
 }
 
 #[test]

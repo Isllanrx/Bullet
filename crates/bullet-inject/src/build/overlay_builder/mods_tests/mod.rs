@@ -2,6 +2,8 @@ use super::tests::{TempDir, game, make_mod, read, write_wad};
 use super::*;
 use bullet_wad::hash::content_checksum;
 
+mod old_mods;
+
 pub(super) fn prop(
     links: &[&str],
     objects: Vec<(u32, Vec<bullet_wad::prop::tree::Field>)>,
@@ -43,9 +45,14 @@ pub(super) fn path_field(name: u32, kind: u8, path: &str) -> bullet_wad::prop::t
 
 #[test]
 fn test_a_stale_mod_bin_gets_the_file_references_the_installed_game_declares() {
+    retyped_from("retype", "Varus.wad.client");
+    retyped_from("retype_own_name", "Sniper-Skin.wad.client");
+}
+
+fn retyped_from(test: &str, mod_wad: &str) {
     use bullet_wad::prop::tree::{FIELD_FILE, parse_fields};
     const STRING: u8 = 16;
-    let root = TempDir::new("retype");
+    let root = TempDir::new(test);
     let game = root.0.join("Game");
     let skin = wad_path_hash("data/characters/varus/skins/skin0.bin");
     let shared_link = "DATA/Characters/Varus/Varus_Multi.bin";
@@ -77,7 +84,7 @@ fn test_a_stale_mod_bin_gets_the_file_references_the_installed_game_declares() {
     let mods = root.0.join("mods");
     let sniper = make_mod(&mods, "sniper");
     write_wad(
-        &sniper.join("WAD").join("Varus.wad.client"),
+        &sniper.join("WAD").join(mod_wad),
         &[(
             skin,
             &prop(

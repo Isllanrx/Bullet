@@ -38,7 +38,7 @@ patch.
 | `archive/writer/output.rs` | Writes the built WAD to a file (through a `.partial` file) or to memory, copying runs of source bytes |
 | `archive/writer/game_copy.rs` | Keeps a byte-for-byte copy of a game WAD and writes a replacement-only mod over it |
 | `archive/writer/encode.rs` | Picks how each mod entry is stored (raw or zstd), as the mod tools write them |
-| `properties/prop/mod.rs` | BIN/PROP parser and serializer, including the list of linked files; walks every field of an object (`flatten_fields`, `diff_fields`, `field_value`) with bounded depth for the byte-level records; records the installed game's field types (`record_field_shapes`) and converts a mod's text paths into the file references the game declares (`strings_to_files`) |
+| `properties/prop/mod.rs` | BIN/PROP parser and serializer, including the list of linked files; walks every field of an object (`flatten_fields`, `diff_fields`, `field_value`) with bounded depth for the byte-level records; the installed game's field types are learned in `tree/shapes.rs` (`record_field_shapes`), which also converts the fields of a mod to them (`to_current_types`) |
 | `properties/prop/fields.rs` | Finds a field by path and sets a top-level integer field in place |
 | `properties/prop/flatten.rs` | Flattens every field to a path and value, and diffs two objects field by field |
 | `properties/prop/refs.rs` | Lists and remaps every hash and link reference inside an object |

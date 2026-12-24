@@ -1,5 +1,10 @@
 use super::*;
 use crate::build::wadalign::stats::{self, Step};
+use bullet_wad::{is_skn, submesh_names};
+
+const SKIN_SLOTS: u32 = 256;
+const EXTRA_SKINS: usize = 24;
+const SKINS_WITHOUT_GAIN: usize = 3;
 
 pub(super) fn retype_stale_bins(
     game: &GameIndexMap,
@@ -12,22 +17,37 @@ pub(super) fn retype_stale_bins(
             .iter()
             .filter_map(|(hash, entry)| prop_payload(entry).map(|bytes| (*hash, bytes)))
             .collect();
-        let Some(game_wad) = game.get(mount) else {
-            continue;
-        };
         if bins.is_empty() {
             continue;
         }
-        let shapes = game_field_shapes(game_wad, mount, bins.iter().map(|(hash, _)| *hash))
-            .map_err(|e| {
-                InjectError::Overlay(format!(
-                    "could not read the game's property types from '{}': {e}",
-                    game_wad.path.display()
-                ))
-            })?;
+        let by_content = || game.get(&find_by_overlap(game, &mod_mount.entries)?);
+        let Some(game_wad) = game.get(mount).or_else(by_content) else {
+            continue;
+        };
+        let mut wanted = HashSet::new();
+        for (_, bytes) in &bins {
+            if let Err(e) = record_text_fields(bytes, &mut wanted) {
+                debug!(mod_name = %index.name, mount = %mount, error = %e, "A mod bin does not read; its fields are not looked for in the game");
+            }
+        }
+        let shapes =
+            game_field_shapes(game_wad, mount, bins.iter().map(|(hash, _)| *hash), &wanted)
+                .map_err(|e| {
+                    InjectError::Overlay(format!(
+                        "could not read the game's property types from '{}': {e}",
+                        game_wad.path.display()
+                    ))
+                })?;
+        let parts: Vec<String> = mod_mount
+            .entries
+            .values()
+            .filter(|entry| payload_is(entry, is_skn))
+            .filter_map(whole_payload)
+            .flat_map(|mesh| submesh_names(&mesh))
+            .collect();
         let mut retyped = 0;
         for (hash, bytes) in bins {
-            match strings_to_files(&bytes, &shapes) {
+            match to_current_types(&bytes, &shapes, &parts) {
                 Ok(Some((fixed, count))) => {
                     let entry = optimal_raw(fixed).map_err(|e| {
                         InjectError::Overlay(format!("could not repack a retyped bin: {e}"))
@@ -48,7 +68,7 @@ pub(super) fn retype_stale_bins(
                 mod_name = %index.name,
                 mount = %mount,
                 properties = retyped,
-                "Mod properties written as text were converted to the file references the game now expects"
+                "Mod properties of an older type were converted to the types the game now expects"
             );
         }
     }
@@ -67,15 +87,43 @@ pub(super) fn game_field_shapes(
     game_wad: &GameWad,
     mount: &str,
     mod_bins: impl Iterator<Item = u64>,
+    wanted: &HashSet<(u32, u32)>,
 ) -> Result<FieldShapes, bullet_wad::error::WadError> {
     let wad = WadFile::open(&game_wad.path)?;
     let mut shapes = FieldShapes::default();
-    let mut pending: Vec<u64> = mod_bins
-        .chain([wad_path_hash(&format!(
-            "data/characters/{mount}/animations/skin0.bin"
-        ))])
-        .collect();
     let mut seen = HashSet::new();
+    let graph = wad_path_hash(&format!("data/characters/{mount}/animations/skin0.bin"));
+    learn_shapes(
+        &wad,
+        mod_bins.chain([graph]).collect(),
+        &mut seen,
+        &mut shapes,
+    )?;
+    let newest_skins = (1..SKIN_SLOTS)
+        .rev()
+        .map(|slot| wad_path_hash(&format!("data/characters/{mount}/skins/skin{slot}.bin")))
+        .filter(|skin| game_wad.contains(*skin))
+        .take(EXTRA_SKINS);
+    let unknown = |shapes: &FieldShapes| wanted.iter().filter(|f| !shapes.knows(f)).count();
+    let (mut missing, mut without_gain) = (unknown(&shapes), 0usize);
+    for skin in newest_skins {
+        if missing == 0 || without_gain == SKINS_WITHOUT_GAIN {
+            break;
+        }
+        learn_shapes(&wad, vec![skin], &mut seen, &mut shapes)?;
+        let left = unknown(&shapes);
+        without_gain = if left < missing { 0 } else { without_gain + 1 };
+        missing = left;
+    }
+    Ok(shapes)
+}
+
+fn learn_shapes(
+    wad: &WadFile,
+    mut pending: Vec<u64>,
+    seen: &mut HashSet<u64>,
+    shapes: &mut FieldShapes,
+) -> Result<(), bullet_wad::error::WadError> {
     while let Some(hash) = pending.pop() {
         if !seen.insert(hash) {
             continue;
@@ -86,14 +134,14 @@ pub(super) fn game_field_shapes(
         if !is_prop(&data) {
             continue;
         }
-        record_field_shapes(&data, &mut shapes)?;
+        record_field_shapes(&data, shapes)?;
         pending.extend(
             parse_prop_links(&data)?
                 .iter()
                 .map(|link| wad_path_hash(link)),
         );
     }
-    Ok(shapes)
+    Ok(())
 }
 
 pub(super) fn is_tft_mount(name: &str) -> bool {
