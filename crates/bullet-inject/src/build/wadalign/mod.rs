@@ -10,7 +10,7 @@ pub mod stats;
 pub mod write;
 
 pub use content::PatchStats;
-pub use patch::WadAlignPatch;
+pub use patch::{SlotKeys, WadAlignPatch};
 pub use write::{apply, restore, restore_from_disk, restore_remaining, scan_unrestored, staging};
 
 use content::{entry_outcomes, report_unplaced};
@@ -79,18 +79,20 @@ pub fn prewarm_static_caches(game_dir: &Path) {
 pub fn build_patch(
     game_dir: &Path,
     entries: &[WadAlignInput],
+    taken: &SlotKeys,
     cancel: &AtomicBool,
 ) -> Result<WadAlignPatch, InjectError> {
-    build_patch_with_stats(game_dir, entries, cancel).map(|(patch, _)| patch)
+    build_patch_with_stats(game_dir, entries, taken, cancel).map(|(patch, _)| patch)
 }
 
 pub fn build_patch_with_stats(
     game_dir: &Path,
     entries: &[WadAlignInput],
+    taken: &SlotKeys,
     cancel: &AtomicBool,
 ) -> Result<(WadAlignPatch, PatchStats), InjectError> {
     let started = std::time::Instant::now();
-    let (hosts, mod_entries, pass) = plan_and_borrow(game_dir, entries, cancel)?;
+    let (hosts, mod_entries, pass) = plan_and_borrow(game_dir, entries, taken, cancel)?;
     let (mut patch, stats) = patch_of(&hosts, &mod_entries, pass, started, cancel)?;
     if !patch.is_empty() {
         patch.key = patch_key(entries);
@@ -220,6 +222,7 @@ fn patch_of(
 pub fn plan_and_borrow(
     game_dir: &Path,
     entries: &[WadAlignInput],
+    taken: &SlotKeys,
     cancel: &AtomicBool,
 ) -> Result<
     (
@@ -255,7 +258,8 @@ pub fn plan_and_borrow(
             checksum: e.checksum,
         })
         .collect();
-    let first = plan::compute(&hosts, &mod_entries, cancel)?;
+    let mut first = plan::compute(&hosts, &mod_entries, cancel)?;
+    first.used.extend(taken.iter().cloned());
     clock.lap(stats::Step::Own);
     stats::record(|s| {
         s.satisfied = first.satisfied as u64;

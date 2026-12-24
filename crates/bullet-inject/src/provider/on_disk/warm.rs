@@ -105,7 +105,7 @@ pub(super) fn plan_ahead(
     let stats = wadalign::stats::finish();
     let planned = planned?;
     let gate = (!cancel.load(Ordering::Relaxed)).then_some(gate);
-    let kept = planned.origin.keep_now(store, &planned.patch);
+    let kept = planned.origin.keep_now(store);
     drop(gate);
     let report = WarmReport {
         entries: planned.entries,
@@ -113,12 +113,12 @@ pub(super) fn plan_ahead(
         hits: stats.align.mem_hits + stats.align.disk_hits,
         misses: stats.align.misses,
         own_ms: stats.step_ms(wadalign::stats::Step::Own),
-        reused: planned.origin.kept,
+        reused: planned.origin.is_kept(),
         kept,
         staged: 0,
         learned: 0,
     };
-    let wads = planned.patch.wads.into_keys().collect();
+    let wads = planned.patch.wads.keys().cloned().collect();
     Ok((WarmOutcome::Done(report), wads))
 }
 

@@ -70,7 +70,7 @@ fn patch_key_same_hash_override_same_key() {
 fn build_patch_cancel_returns_cancelled() {
     let dir = Path::new("/nonexistent");
     let cancel = AtomicBool::new(true);
-    let result = build_patch(dir, &[], &cancel);
+    let result = build_patch(dir, &[], &SlotKeys::new(), &cancel);
     assert!(matches!(result, Err(InjectError::Cancelled)));
 }
 
@@ -78,7 +78,7 @@ fn build_patch_cancel_returns_cancelled() {
 fn build_patch_missing_dir_returns_empty_or_error() {
     let dir = Path::new("/nonexistent/game/that/does/not/exist");
     let cancel = AtomicBool::new(false);
-    let result = build_patch(dir, &[inp("a.wad", &[42])], &cancel);
+    let result = build_patch(dir, &[inp("a.wad", &[42])], &SlotKeys::new(), &cancel);
     if let Ok(p) = result {
         assert!(p.is_empty());
     }

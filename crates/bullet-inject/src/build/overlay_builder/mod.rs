@@ -22,7 +22,7 @@ const BASE_STORE_DIR: &str = "overlay_base";
 
 static GAME_COPY_LOCK: Mutex<()> = Mutex::new(());
 
-pub const OVERLAY_BUILDER_REVISION: u32 = 8;
+pub const OVERLAY_BUILDER_REVISION: u32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeBuild {
@@ -54,6 +54,7 @@ impl GameWad {
 type GameIndexMap = BTreeMap<String, GameWad>;
 
 mod game_index;
+mod groups;
 mod index;
 mod language;
 mod map_materials;
@@ -66,6 +67,7 @@ use game_index::*;
 pub use game_index::{
     ReadAhead, get_or_index_game, persist_game_index_in, prewarm_game_index, read_wads_ahead,
 };
+pub use groups::independent_groups;
 use index::*;
 use language::*;
 use merge::*;

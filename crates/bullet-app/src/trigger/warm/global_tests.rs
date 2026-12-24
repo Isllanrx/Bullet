@@ -57,7 +57,7 @@ fn the_global_mods_are_planned_alone_while_the_client_idles() {
 fn the_global_plan_comes_after_the_champion_on_screen_and_before_the_others() {
     let mut state = picked(GamePhase::None, None, 81_005);
     state.mods = with_map(&[7, 22, 81, 103, 238]);
-    assert_eq!(champions(&state), [81, ANY, 7, 22, 103]);
+    assert_eq!(champions(&state), [81, ANY, 7, 22, 103, 238]);
     state.mods = with_map(&[7, 22]);
     assert_eq!(champions(&state), [ANY, 7, 22]);
     let classic = 60_000 + 81;

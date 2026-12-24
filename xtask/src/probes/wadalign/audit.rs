@@ -3,7 +3,7 @@ use bullet_classic::generator::StandardChampion;
 use bullet_classic::loading_name::{LoadingNamePick, build_loading_name_mod};
 use bullet_inject::overlay_builder::plan_entries;
 use bullet_inject::wadalign::borrow::scan_decoded;
-use bullet_inject::wadalign::{WadAlignInput, WadAlignPatch, build_patch_with_stats};
+use bullet_inject::wadalign::{SlotKeys, WadAlignInput, WadAlignPatch, build_patch_with_stats};
 use bullet_wad::CompressionType;
 use bullet_wad::hash::content_checksum;
 use std::io::Write;
@@ -158,7 +158,7 @@ fn audit_champion(
                 })
             })
             .collect();
-        match build_patch_with_stats(game_dir, &inputs, &cancel) {
+        match build_patch_with_stats(game_dir, &inputs, &SlotKeys::new(), &cancel) {
             Ok((patch, stats)) => {
                 if options.digests.is_some() {
                     out.digests.push(patch_digest(alias, skin, &patch));

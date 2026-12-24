@@ -5,7 +5,9 @@ use std::time::Instant;
 use bullet_inject::overlay_builder::plan_entries;
 use bullet_inject::wadalign::borrow::scan_decoded;
 use bullet_inject::wadalign::stats::{Failure, Step};
-use bullet_inject::wadalign::{WadAlignInput, WadAlignPatch, build_patch_with_stats, kept};
+use bullet_inject::wadalign::{
+    SlotKeys, WadAlignInput, WadAlignPatch, build_patch_with_stats, kept,
+};
 use bullet_wad::CompressionType;
 
 use super::{decoded_bin, integrity};
@@ -210,7 +212,7 @@ fn timed_build(
 ) {
     let started = Instant::now();
     bullet_inject::wadalign::stats::begin();
-    let built = build_patch_with_stats(game_dir, inputs, cancel);
+    let built = build_patch_with_stats(game_dir, inputs, &SlotKeys::new(), cancel);
     let s = bullet_inject::wadalign::stats::finish();
     let steps: Vec<String> = STEPS
         .iter()
