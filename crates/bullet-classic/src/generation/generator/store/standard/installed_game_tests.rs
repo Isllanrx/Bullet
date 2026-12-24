@@ -135,6 +135,7 @@ fn installed_skins_get_the_screen_effect_of_their_spell() {
         ("Pyke", 16, "PykeW"),
         ("Renekton", 26, "RenektonReignOfTheTyrant"),
         ("Vayne", 11, "VayneInquisition"),
+        ("Vayne", 25, "VayneInquisition"),
         ("Yone", 19, "YoneE"),
     ] {
         let found = screen_effect_spells(&conditions(&game, alias, skin));

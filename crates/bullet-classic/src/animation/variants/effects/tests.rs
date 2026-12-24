@@ -136,6 +136,7 @@ fn a_camera_effect_names_its_spell_only_when_nothing_else_does() {
         ("Abc_Skin03_R_CameraOverlay_Dissipate", None),
         ("Abc_Skin03_R_Killed_CameraOverlay", None),
         ("Abc_Skin03_Z_Kill_CameraBoundVFX", None),
+        ("Abc_Skin03_Z_CameraBoundVFX", Some(3)),
         ("Abc_Skin03_Recall_CameraFlash", None),
         ("Camera", None),
     ] {
@@ -171,6 +172,17 @@ fn a_camera_effect_nobody_asks_for_plays_while_its_spell_lasts() {
             Some(h("IsAnimationPlayingDynamicMaterialBoolDriver")),
         ]
     );
+}
+
+#[test]
+fn a_camera_effect_without_a_spell_letter_needs_the_buff_of_the_ultimate() {
+    let found = unused(&["Abc_Skin03_Z_CameraBoundVFX"]);
+    let shown = |states: &[SpellState]| {
+        camera_effects(&generated("Abc_Skin03"), &found, states).expect("parses")
+    };
+    assert_eq!(shown(&states(&[])), Err("camera_effect_spell_unknown"));
+    let effects = shown(&states(&["AbcBomb"])).expect("shown").effects;
+    assert_eq!(effects[0].1, "AbcBomb");
 }
 
 #[test]
