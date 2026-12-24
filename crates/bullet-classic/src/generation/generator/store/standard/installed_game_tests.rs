@@ -182,7 +182,13 @@ fn installed_skins_get_the_parts_and_effects_of_their_id() {
         return;
     };
     let mut untouched = Vec::new();
-    for (alias, skin) in [("Chogath", 7), ("DrMundo", 9), ("Vladimir", 5), ("Jax", 14)] {
+    for (alias, skin) in [
+        ("Rumble", 3),
+        ("Chogath", 7),
+        ("DrMundo", 9),
+        ("Vladimir", 5),
+        ("Jax", 14),
+    ] {
         let champion = StandardChampion::open(&game, alias).expect("open the champion's archive");
         let source = champion
             .game_file(&skin_bin(&alias.to_ascii_lowercase(), skin))
