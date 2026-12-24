@@ -34,3 +34,21 @@ fn installed_skins_with_three_forms_cycle_all_of_them() {
         assert!(cycles, "{alias} {skin}");
     }
 }
+
+#[test]
+fn the_installed_rumble_skin_shows_the_craters_with_the_explosion() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    let champion = StandardChampion::open(&game, "Rumble").expect("open the champion's archive");
+    let source = champion.game_file(&skin_bin("rumble", 3)).expect("skin");
+    let fixed = champion
+        .with_fixed_look(&source, 3, source.clone())
+        .expect("read the skin");
+    let explosion = effect_behind(&fixed, 0x74ad_149b);
+    let file = parse_prop_file(&fixed).expect("bin");
+    let system = file.entries.iter().find(|e| Some(e.key_hash) == explosion);
+    let fields = tree::parse_fields(&system.expect("explosion").body).expect("fields");
+    let emitters = tree::field(&fields, h("complexEmitterDefinitionData")).and_then(Value::items);
+    assert_eq!(emitters.map(<[Value]>::len), Some(19));
+}
