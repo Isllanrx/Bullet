@@ -167,6 +167,41 @@ fn the_installed_rumble_skin_holds_its_flame_on_the_arm() {
         .filter(|s| s.as_str() == "RumbleFlameThrower")
         .count();
     assert_eq!(flame, 2, "{spells:?}");
+    assert!(spells.contains(&"RumbleOverheat".to_owned()));
+}
+
+#[test]
+fn a_changed_graph_never_shares_its_name_with_the_game_graph() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    for (alias, skin) in [("Rumble", 3), ("Garen", 13), ("Garen", 44)] {
+        let champion = StandardChampion::open(&game, alias).expect("open the archive");
+        let main = alias.to_ascii_lowercase();
+        let source = champion.wad.read(wad_path_hash(&skin_bin(&main, skin)));
+        let source = source.expect("read").expect("the skin's own bin");
+        let before = champion.skin_graph_key(&source).expect("graph");
+        let files = generated(&game, alias, skin);
+        let skin0 = files
+            .iter()
+            .find(|(path, _)| *path == Path::new(&skin_bin(&main, 0)));
+        let (_, skin0) = skin0.expect("skin0.bin");
+        let used = champion.skin_graph_key(skin0).expect("graph").expect("key");
+        assert_ne!(Some(used), before, "{alias} {skin}");
+        let graphs: Vec<_> = files
+            .iter()
+            .filter(|(path, _)| path.to_string_lossy().contains("animations"))
+            .collect();
+        assert_eq!(graphs.len(), 1, "{alias} {skin}");
+        let (path, graph) = graphs[0];
+        let inner = path.to_string_lossy().replace('\\', "/");
+        let in_game = champion.wad.read(wad_path_hash(&inner)).expect("read");
+        assert!(in_game.is_none(), "{inner} is a file of the game");
+        let graph = parse_prop_file(graph).expect("graph");
+        assert!(graph.entries.iter().any(|e| e.key_hash == used));
+        let links = parse_prop_file(skin0).expect("skin0.bin").links;
+        assert!(links.iter().any(|link| link.eq_ignore_ascii_case(&inner)));
+    }
 }
 
 #[test]

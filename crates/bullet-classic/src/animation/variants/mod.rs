@@ -17,7 +17,7 @@ pub struct SpellState {
     pub slot: usize,
     pub script: String,
     pub has_buff: bool,
-    pub empowered: Option<String>,
+    pub empowered: Vec<String>,
 }
 
 struct Script {
@@ -47,7 +47,7 @@ fn strip_prefix<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
         .and_then(|_| name.get(prefix.len()..))
 }
 
-fn empowered(scripts: &[Script], alias: &str, spell: &str) -> Option<String> {
+fn empowered(scripts: &[Script], alias: &str, spell: &str) -> Vec<String> {
     let endings: Vec<&str> = scripts
         .iter()
         .filter_map(|s| strip_prefix(&s.name, spell))
@@ -64,10 +64,26 @@ fn empowered(scripts: &[Script], alias: &str, spell: &str) -> Option<String> {
         })
         .map(|s| s.name.as_str())
         .collect();
-    match states.as_slice() {
-        [state] => Some((*state).to_owned()),
-        _ => None,
-    }
+    let [state] = states.as_slice() else {
+        return Vec::new();
+    };
+    let mut out = vec![(*state).to_owned()];
+    out.extend(state_with_its_own_attack(scripts, alias));
+    out
+}
+
+fn state_with_its_own_attack(scripts: &[Script], alias: &str) -> Option<String> {
+    let mut states = scripts.iter().filter(|state| {
+        state.buff
+            && strip_prefix(&state.name, alias).is_some_and(|rest| rest.len() >= MIN_STATE_NAME)
+            && scripts.iter().any(|attack| {
+                !attack.buff
+                    && strip_prefix(&attack.name, &state.name)
+                        .is_some_and(|end| end.eq_ignore_ascii_case("Attack"))
+            })
+    });
+    let state = states.next()?;
+    states.next().is_none().then(|| state.name.clone())
 }
 
 pub fn spell_states(record: &[u8], alias: &str) -> Result<Vec<SpellState>, ClassicError> {

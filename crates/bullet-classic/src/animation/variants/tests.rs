@@ -77,6 +77,8 @@ fn record(buffs: &[&str]) -> Vec<u8> {
     entries.push(script("AbcFlameThrowerVODangerZone", true));
     entries.push(script("AbcDangerZoneBuff", true));
     entries.push(script("AbcShieldBuff", true));
+    entries.push(script("AbcOverheat", true));
+    entries.push(script("AbcOverheatAttack", false));
     bin(entries)
 }
 
@@ -119,8 +121,8 @@ fn a_hash_shortens_back_to_the_name_it_was_extended_from() {
 fn a_spell_state_carries_its_buff_and_its_empowered_form() {
     let states = states(&["AbcFlameThrower"]);
     assert!(states[0].has_buff && !states[1].has_buff);
-    assert_eq!(states[0].empowered.as_deref(), Some("AbcDangerZoneBuff"));
-    assert_eq!(states[1].empowered, None);
+    assert_eq!(states[0].empowered, ["AbcDangerZoneBuff", "AbcOverheat"]);
+    assert!(states[1].empowered.is_empty());
 }
 
 #[test]

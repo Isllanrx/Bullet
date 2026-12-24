@@ -6,6 +6,7 @@ use bullet_wad::prop::{PropFile, parse_prop_file, serialize_prop_file};
 use super::super::{SpellState, all_true, has_buff, not};
 use super::{EffectKeys, held, hold, resolver_of};
 use crate::error::ClassicError;
+use crate::form_state::one_true;
 use crate::gear_toggle::{bin_error, h, hash_value, named};
 use crate::vfx_markers::{raw_text, text};
 
@@ -103,11 +104,15 @@ pub fn bone_effects(
     };
     let effects = cast_effects(&systems, &keys, &default, state.slot)?;
     let buff = || has_buff(&state.script);
-    let conditions = match (effects.len(), &state.empowered) {
+    let empowered = || match state.empowered.as_slice() {
+        [only] => has_buff(only),
+        several => one_true(several.iter().map(|name| has_buff(name)).collect()),
+    };
+    let conditions = match (effects.len(), state.empowered.is_empty()) {
         (1, _) => vec![buff()],
-        (2, Some(empowered)) => vec![
-            all_true(vec![buff(), not(has_buff(empowered))]),
-            all_true(vec![buff(), has_buff(empowered)]),
+        (2, false) => vec![
+            all_true(vec![buff(), not(empowered())]),
+            all_true(vec![buff(), empowered()]),
         ],
         (0, _) => return Ok(Err("no_cast_effect")),
         _ => return Ok(Err("cast_effects_ambiguous")),

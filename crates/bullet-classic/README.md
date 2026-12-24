@@ -52,6 +52,7 @@ find the characters.
 | `generation/generator/store/aliases.rs` | Resolves a champion id to a safe game alias, checked against the champion archive that is installed |
 | `generation/client_data.rs` | Reads the client's own game data archives (`ClientGameData`) and maps champion ids to aliases from its champion summary |
 | `generation/generator/store/missing_clips.rs` | Gives a skin's own graph the clips the default skin's animations ask for |
+| `generation/generator/store/standard/own_graph.rs` | Gives a changed animation graph a key and a file of its own, so the game's copy of the same graph cannot take its place |
 | `generation/generator/store/state_variants.rs` | Brings back what the game picks by skin id while a spell lasts: reads the files, applies `animation/variants` and logs what was applied or why not |
 | `generation/generator/cycle/form_cycle.rs`, `generation/generator/cycle/form_steps.rs`, `generation/generator/forms/form_bake.rs`, `generation/generator/cycle/form_audio.rs` | The skin's forms: the in-game `Ctrl+5` cycle, or one form baked into slot 0 |
 | `generation/builder.rs` | Classic id offsets: tells a classic champion id apart and converts classic champion and skin ids back to the regular ones |
