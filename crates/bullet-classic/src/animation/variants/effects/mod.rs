@@ -11,6 +11,7 @@ use crate::vfx_markers::{FIELD_EMBED, FIELD_LIST2, embed, raw_text};
 pub mod bone_effects;
 pub mod camera_effects;
 pub mod effect_keys;
+pub mod fixed_looks;
 pub mod paired_effects;
 pub mod special_looks;
 

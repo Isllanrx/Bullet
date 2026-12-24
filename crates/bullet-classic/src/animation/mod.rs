@@ -24,6 +24,7 @@ pub use variants::effects;
 pub use variants::effects::bone_effects;
 pub use variants::effects::camera_effects;
 pub use variants::effects::effect_keys;
+pub use variants::effects::fixed_looks;
 pub use variants::effects::paired_effects;
 pub use variants::effects::special_looks;
 pub use variants::part_family;

@@ -1,6 +1,7 @@
 use super::*;
 use crate::clip_looks::{clip_looks, clip_looks_of};
 use crate::effects::effect_systems;
+use crate::fixed_looks::{fixed_look, fixed_look_of};
 use crate::form_marker::mesh_text;
 use crate::special_looks::{Model, SpecialLook, special_look, special_looks_of};
 
@@ -11,6 +12,17 @@ impl StandardChampion {
         generated: &[u8],
         look: &SpecialLook,
     ) -> Result<Result<(Vec<u8>, Vec<String>), &'static str>, ClassicError> {
+        self.with_model(source, generated, |model| {
+            special_look(generated, look, model)
+        })
+    }
+
+    fn with_model<T>(
+        &self,
+        source: &[u8],
+        generated: &[u8],
+        apply: impl FnOnce(&Model<'_>) -> Result<T, ClassicError>,
+    ) -> Result<T, ClassicError> {
         let main = self.alias.to_ascii_lowercase();
         let parts = match mesh_text(source, "simpleSkin")? {
             Some(mesh) => crate::forms::skn_submesh_names(&self.game_file(&mesh)?)?,
@@ -22,7 +34,31 @@ impl StandardChampion {
             parts: &parts,
             record: &self.game_file(&character_bin(&main))?,
         };
-        special_look(generated, look, &model)
+        apply(&model)
+    }
+
+    pub(super) fn with_fixed_look(
+        &self,
+        source: &[u8],
+        skin: u32,
+        generated: Vec<u8>,
+    ) -> Result<Vec<u8>, ClassicError> {
+        let family = [skin, slot_identity(source)?.parent];
+        let Some(look) = fixed_look_of(&self.alias, &family) else {
+            return Ok(generated);
+        };
+        match self.with_model(source, &generated, |model| {
+            fixed_look(&generated, look, model)
+        })? {
+            Ok(fixed) => {
+                info!(alias = %self.alias, skin, "Parts and effects the game gives this skin by its id are now in the skin itself");
+                Ok(fixed)
+            }
+            Err(reason) => {
+                warn!(alias = %self.alias, skin, reason, "The installed game no longer matches this skin's own parts and effects; it goes without them");
+                Ok(generated)
+            }
+        }
     }
 
     pub(super) fn with_clip_looks(

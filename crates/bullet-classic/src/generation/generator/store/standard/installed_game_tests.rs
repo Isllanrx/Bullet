@@ -176,6 +176,27 @@ fn the_installed_garen_skins_light_both_jets_while_the_q_lasts() {
 }
 
 #[test]
+fn installed_skins_get_the_parts_and_effects_of_their_id() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    let mut untouched = Vec::new();
+    for (alias, skin) in [("Chogath", 7), ("DrMundo", 9), ("Vladimir", 5), ("Jax", 14)] {
+        let champion = StandardChampion::open(&game, alias).expect("open the champion's archive");
+        let source = champion
+            .game_file(&skin_bin(&alias.to_ascii_lowercase(), skin))
+            .expect("skin");
+        let fixed = champion
+            .with_fixed_look(&source, skin, source.clone())
+            .expect("read the skin");
+        if fixed == source {
+            untouched.push((alias, skin));
+        }
+    }
+    assert_eq!(untouched, Vec::new());
+}
+
+#[test]
 fn installed_skins_with_special_clips_follow_their_state() {
     let Some(game) = installed_game() else {
         return;

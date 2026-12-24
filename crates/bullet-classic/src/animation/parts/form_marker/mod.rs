@@ -219,5 +219,35 @@ pub fn hide_at_start(skin_bin: &[u8], names: &[String]) -> Result<Option<Vec<u8>
     serialize_prop_file(&file).map(Some).map_err(bin_error)
 }
 
+pub fn show_at_start(skin_bin: &[u8], names: &[String]) -> Result<Option<Vec<u8>>, ClassicError> {
+    let mut file = parse_prop_file(skin_bin).map_err(bin_error)?;
+    let Some(at) = file
+        .entries
+        .iter()
+        .position(|e| e.class_hash == h(SKIN_CLASS))
+    else {
+        return Ok(None);
+    };
+    let mut fields = tree::parse_fields(&file.entries[at].body).map_err(bin_error)?;
+    let Some(mesh) = mesh_fields(&mut fields) else {
+        return Ok(None);
+    };
+    let hidden = tree::field(mesh, h("initialSubmeshToHide"))
+        .and_then(text)
+        .unwrap_or_default();
+    let joined = hidden
+        .split([' ', ','])
+        .filter(|part| !part.is_empty())
+        .filter(|part| !names.iter().any(|name| name.eq_ignore_ascii_case(part)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let Some(value) = string_value(&joined) else {
+        return Ok(None);
+    };
+    tree::set_field(mesh, h("initialSubmeshToHide"), value);
+    file.entries[at].body = tree::write_fields(&fields).map_err(bin_error)?;
+    serialize_prop_file(&file).map(Some).map_err(bin_error)
+}
+
 #[cfg(test)]
 mod tests;
