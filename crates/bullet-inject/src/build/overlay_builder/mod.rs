@@ -5,12 +5,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bullet_wad::hash::{mount_name, relative_path_hash, wad_path_hash};
-use bullet_wad::prop::tree::FieldShapes;
-use bullet_wad::prop::{is_prop, parse_prop_links, record_field_shapes, strings_to_files};
+use bullet_wad::prop::tree::{
+    FieldShapes, record_field_shapes, record_text_fields, to_current_types,
+};
+use bullet_wad::prop::{is_prop, parse_prop_links};
 use bullet_wad::wad::{CompressionType, WadFile};
 use bullet_wad::writer::{
-    WadWriter, WriteOutcome, WriterEntry, base_stamp_path, optimal_raw, optimal_stored,
-    prop_payload,
+    WadWriter, WriteOutcome, WriterEntry, base_stamp_path, optimal_raw, optimal_stored, payload_is,
+    prop_payload, whole_payload,
 };
 use tracing::{debug, info, warn};
 
@@ -22,7 +24,7 @@ const BASE_STORE_DIR: &str = "overlay_base";
 
 static GAME_COPY_LOCK: Mutex<()> = Mutex::new(());
 
-pub const OVERLAY_BUILDER_REVISION: u32 = 10;
+pub const OVERLAY_BUILDER_REVISION: u32 = 11;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeBuild {

@@ -1,3 +1,4 @@
+use super::super::FIELD_HASH;
 use super::*;
 
 fn raw(kind: u8, bytes: &[u8]) -> Value {
@@ -108,7 +109,10 @@ fn stale_text_paths_become_the_file_references_the_game_declares() {
         text("Sniper Varus"),
     );
 
-    assert_eq!(shapes.strings_to_files(0xC1A5, &mut stale), 3);
+    assert_eq!(
+        shapes.to_current_types(0xC1A5, &mut stale, &Texts::default()),
+        3
+    );
     assert_eq!(
         stale,
         character(
@@ -123,11 +127,54 @@ fn stale_text_paths_become_the_file_references_the_game_declares() {
         "only fields the game declares as files change; text stays text"
     );
     assert_eq!(
-        shapes.strings_to_files(0xC1A5, &mut stale),
+        shapes.to_current_types(0xC1A5, &mut stale, &Texts::default()),
         0,
         "a second pass changes nothing"
     );
     assert!(write_fields(&stale).is_ok());
+}
+
+fn one(value: Value) -> Vec<Field> {
+    vec![Field { name: 2, value }]
+}
+
+fn converted(game: Value, stale: Value, known: &[&str]) -> Value {
+    let mut shapes = FieldShapes::default();
+    shapes.record(0xC1A5, &one(game));
+    let mut texts = Texts::default();
+    known.iter().for_each(|text| texts.add(text));
+    let mut fields = one(stale);
+    shapes.to_current_types(0xC1A5, &mut fields, &texts);
+    fields.remove(0).value
+}
+
+#[test]
+fn a_name_written_as_text_becomes_the_hash_the_game_declares() {
+    let name = "Characters/Vayne/Skins/Skin64/Materials/Vayne_Skin64_Body_MAT_inst";
+    assert_eq!(
+        converted(raw(FIELD_HASH, &[0; 8]), text(name), &[]),
+        raw(FIELD_HASH, &0xfac7_6a1f_00b1_b11f_u64.to_le_bytes()),
+        "the hash is the one the installed game holds for this material"
+    );
+    assert_eq!(
+        converted(raw(FIELD_HASH, &[0; 4]), text("Spell3"), &[]),
+        raw(FIELD_HASH, &0xb4f6_3b8e_u32.to_le_bytes())
+    );
+}
+
+#[test]
+fn a_reference_of_another_type_is_restored_only_from_a_known_text() {
+    let path = "ASSETS/a.tex";
+    let key = raw(FIELD_HASH, &crate::hash::prop_key_hash(path).to_le_bytes());
+    let game = file("ASSETS/b.tex");
+    assert_eq!(converted(game.clone(), key.clone(), &[path]), file(path));
+    assert_eq!(converted(game, key.clone(), &[]), key);
+    let blade = file("Blade");
+    assert_eq!(
+        converted(text("Body"), blade.clone(), &["Blade"]),
+        text("Blade")
+    );
+    assert_eq!(converted(text("Body"), blade.clone(), &[]), blade);
 }
 
 #[test]
@@ -147,7 +194,10 @@ fn an_unknown_class_or_an_empty_optional_is_left_alone() {
         name: 2,
         value: text("ASSETS/x.dds"),
     }];
-    assert_eq!(shapes.strings_to_files(0xD00D, &mut other_class), 0);
+    assert_eq!(
+        shapes.to_current_types(0xD00D, &mut other_class, &Texts::default()),
+        0
+    );
 
     let mut empty = vec![Field {
         name: 2,
@@ -156,7 +206,10 @@ fn an_unknown_class_or_an_empty_optional_is_left_alone() {
             value: None,
         },
     }];
-    assert_eq!(shapes.strings_to_files(0xC1A5, &mut empty), 1);
+    assert_eq!(
+        shapes.to_current_types(0xC1A5, &mut empty, &Texts::default()),
+        1
+    );
     assert_eq!(
         empty[0].value,
         Value::Optional {

@@ -52,7 +52,24 @@ pub(super) fn without_variant_suffix(stem: &str) -> Option<&str> {
     (dot > 0 && dot + 1 < file.len()).then(|| &stem[..folder_end + dot])
 }
 
+fn without_mod_folder(path: &str) -> Option<String> {
+    let (root, rest) = path.split_once('/')?;
+    let (_, inside) = rest.split_once('/')?;
+    (root.eq_ignore_ascii_case("assets") && inside.contains('/'))
+        .then(|| format!("{root}/{inside}"))
+}
+
 pub(super) fn asset_successors(path: &str) -> Vec<String> {
+    let mut out = renamed_in_place(path);
+    if let Some(original) = without_mod_folder(path) {
+        let renamed = renamed_in_place(&original);
+        out.push(original);
+        out.extend(renamed);
+    }
+    out
+}
+
+fn renamed_in_place(path: &str) -> Vec<String> {
     if !path.is_ascii() {
         return Vec::new();
     }
