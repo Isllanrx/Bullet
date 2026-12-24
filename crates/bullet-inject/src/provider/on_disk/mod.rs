@@ -1,3 +1,4 @@
+mod plan;
 mod restore;
 pub mod warm;
 
@@ -42,7 +43,8 @@ pub async fn spawn_on_disk(
     restore_previous_patch(&game_dir);
 
     let (signal_tx, signal_rx) = mpsc::unbounded_channel::<PatcherSignal>();
-    let patch = plan_patch(game_dir.clone(), mods_dir, mods).await?;
+    let planned = plan_patch(game_dir.clone(), mods_dir, mods).await?;
+    let (origin, patch) = (planned.origin, Arc::new(planned.patch));
     if patch.is_empty() {
         warn!(
             step = "plan_patch",
@@ -50,13 +52,29 @@ pub async fn spawn_on_disk(
         );
     }
 
-    refuse_running_game(
+    if let Err(refused) = refuse_running_game(
         "guard_before_writing",
         "the game started while the patch was being planned; it has already read its WAD files, so writing now would only leave them patched for nothing",
-    )?;
+    ) {
+        origin.keep_later(&patch);
+        return Err(refused);
+    }
 
-    let patch = Arc::new(patch);
-    let mode = restore::arm_patch(game_dir.clone(), Arc::clone(&patch)).await?;
+    let mode = match restore::arm_patch(game_dir.clone(), Arc::clone(&patch)).await {
+        Ok(mode) => mode,
+        Err(e) => {
+            if origin.kept {
+                warn!(
+                    step = "arm_patch",
+                    err = %e,
+                    "on-disk step failed with a kept plan; the plan is dropped and the next arm plans again"
+                );
+                origin.forget();
+            }
+            return Err(e);
+        }
+    };
+    origin.keep_later(&patch);
     let _ = signal_tx.send(PatcherSignal::Armed); // ignore-ok: unbounded channel; receiver lives in OverlayProcess returned below
     let _ = signal_tx.send(PatcherSignal::Hooked); // ignore-ok: same
     info!(
@@ -127,7 +145,7 @@ async fn plan_patch(
     game_dir: std::path::PathBuf,
     mods_dir: std::path::PathBuf,
     mods: Vec<String>,
-) -> Result<wadalign::WadAlignPatch, InjectError> {
+) -> Result<plan::Planned, InjectError> {
     let started = std::time::Instant::now();
     let cancel = Arc::new(AtomicBool::new(false));
     let _cancel_guard = CancelOnDrop(Arc::clone(&cancel));
@@ -145,8 +163,8 @@ async fn plan_patch(
                 );
             }
             wadalign::stats::begin();
-            let result = collect_overlay_entries(&game_dir, &mods_dir, &mods, &cancel)
-                .and_then(|entries| wadalign::build_patch(&game_dir, &entries, &cancel));
+            let store = wadalign::kept::plans_folder();
+            let result = plan::plan_or_load(store, &game_dir, &mods_dir, &mods, &cancel);
             (result, wadalign::stats::finish())
         }
     })
@@ -154,7 +172,20 @@ async fn plan_patch(
     .map_err(|e| InjectError::Process(format!("wadalign build task panicked: {e}")))?;
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match &result {
-        Ok(patch) => stats.log_planned(elapsed_ms, patch.slot_count(), patch.wads.len()),
+        Ok(planned) if planned.origin.kept => info!(
+            step = "plan_patch",
+            kept = true,
+            slots = planned.patch.slot_count(),
+            wads = planned.patch.wads.len(),
+            bytes = planned.patch.byte_count(),
+            elapsed_ms,
+            "on-disk step done: the plan kept for these mods and this game version was reused"
+        ),
+        Ok(planned) => stats.log_planned(
+            elapsed_ms,
+            planned.patch.slot_count(),
+            planned.patch.wads.len(),
+        ),
         Err(e) => stats.log_failed(elapsed_ms, e),
     }
     result

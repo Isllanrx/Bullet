@@ -19,6 +19,10 @@ pub struct WarmReport {
     pub hits: u64,
     pub misses: u64,
     pub own_ms: u64,
+    pub reused: bool,
+    pub kept: bool,
+    pub staged: usize,
+    pub learned: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,9 +40,18 @@ pub async fn warm_plan(
         .unwrap_or_else(|| config.overlay_config.game_dir.clone());
     let mods_dir = config.overlay_config.mods_dir.clone();
     let mods = mods.to_vec();
-    tokio::task::spawn_blocking(move || warm_blocking(&game_dir, &mods_dir, &mods, &cancel))
-        .await
-        .map_err(|e| InjectError::Process(format!("wadalign warm task panicked: {e}")))?
+    tokio::task::spawn_blocking(move || {
+        let store = wadalign::kept::plans_folder();
+        let (outcome, wads) = plan_ahead(store, &game_dir, &mods_dir, &mods, &cancel)?;
+        Ok(match outcome {
+            WarmOutcome::Done(report) => {
+                WarmOutcome::Done(ready_files(report, &game_dir, &wads, &cancel))
+            }
+            WarmOutcome::PatchOnDisk => outcome,
+        })
+    })
+    .await
+    .map_err(|e| InjectError::Process(format!("wadalign warm task panicked: {e}")))?
 }
 
 pub fn warm_blocking(
@@ -47,32 +60,65 @@ pub fn warm_blocking(
     mods: &[String],
     cancel: &AtomicBool,
 ) -> Result<WarmOutcome, InjectError> {
+    plan_ahead(None, game_dir, mods_dir, mods, cancel).map(|(outcome, _)| outcome)
+}
+
+pub(super) fn plan_ahead(
+    store: Option<&Path>,
+    game_dir: &Path,
+    mods_dir: &Path,
+    mods: &[String],
+    cancel: &AtomicBool,
+) -> Result<(WarmOutcome, Vec<PathBuf>), InjectError> {
     let _gate = plan_gate();
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }
-    if patched_under(&wadalign::scan_unrestored(game_dir), game_dir) {
-        return Ok(WarmOutcome::PatchOnDisk);
+    if crate::ltf::sources::is_prepared()
+        || patched_under(&wadalign::scan_unrestored(game_dir), game_dir)
+    {
+        return Ok((WarmOutcome::PatchOnDisk, Vec::new()));
     }
     wadalign::stats::begin();
-    let planned =
-        super::collect_overlay_entries(game_dir, mods_dir, mods, cancel).and_then(|entries| {
-            wadalign::plan_and_borrow(game_dir, &entries, cancel).map(|(_, _, pass)| {
-                (
-                    entries.len(),
-                    pass.plan.placements.len() + pass.borrowed.len(),
-                )
-            })
-        });
+    let planned = super::plan::plan_or_load(store, game_dir, mods_dir, mods, cancel);
     let stats = wadalign::stats::finish();
-    let (entries, placed) = planned?;
-    Ok(WarmOutcome::Done(WarmReport {
-        entries,
-        placed,
+    let planned = planned?;
+    let kept = planned
+        .origin
+        .keep_now(store, &planned.patch, &|| cancel.load(Ordering::Relaxed));
+    let report = WarmReport {
+        entries: planned.entries,
+        placed: planned.patch.slot_count(),
         hits: stats.align.mem_hits + stats.align.disk_hits,
         misses: stats.align.misses,
         own_ms: stats.step_ms(wadalign::stats::Step::Own),
-    }))
+        reused: planned.origin.kept,
+        kept,
+        staged: 0,
+        learned: 0,
+    };
+    let wads = planned.patch.wads.into_keys().collect();
+    Ok((WarmOutcome::Done(report), wads))
+}
+
+fn ready_files(
+    mut report: WarmReport,
+    game_dir: &Path,
+    wads: &[PathBuf],
+    cancel: &AtomicBool,
+) -> WarmReport {
+    if super::game_is_running() {
+        return report;
+    }
+    let stop = || cancel.load(Ordering::Relaxed);
+    report.staged = wadalign::staging::stage_missing(game_dir, wads, &stop);
+    for wad in wads {
+        if stop() {
+            break;
+        }
+        report.learned += crate::ltf::sources::learn(std::slice::from_ref(wad));
+    }
+    report
 }
 
 pub(super) fn patched_under(dirty: &[PathBuf], game_dir: &Path) -> bool {

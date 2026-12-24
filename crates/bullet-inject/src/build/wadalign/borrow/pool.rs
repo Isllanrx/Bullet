@@ -124,8 +124,13 @@ pub fn unloaded_donors() -> HashMap<u64, String> {
 }
 
 #[must_use]
+pub fn skips_unloaded_donors(map_id: Option<u32>) -> bool {
+    map_id == Some(22)
+}
+
+#[must_use]
 pub fn unloaded_donors_for(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, String> {
-    let mut donors = if crate::build::wadalign::active_map_id() == Some(22) {
+    let mut donors = if skips_unloaded_donors(crate::build::wadalign::active_map_id()) {
         HashMap::new()
     } else {
         unloaded_donors()

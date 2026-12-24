@@ -2,43 +2,86 @@ use super::*;
 
 pub(crate) const WARM_DEBOUNCE: Duration = Duration::from_millis(1200);
 const REMEMBERED: usize = 8;
+const IDLE_CHAMPIONS: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WarmReason {
     Lobby,
     ChampSelect,
     Reconnect,
+    Idle,
 }
 
-pub(crate) fn predicted_pick(state: &bullet_core::state::AppState) -> Option<(ArmKey, WarmReason)> {
+pub(crate) fn predicted_picks(state: &bullet_core::state::AppState) -> Vec<(ArmKey, WarmReason)> {
     let reason = if state.phase == GamePhase::Reconnect {
         WarmReason::Reconnect
     } else if state.phase.is_champ_select() {
         WarmReason::ChampSelect
     } else if state.phase.is_before_champ_select() {
         WarmReason::Lobby
+    } else if state.phase == GamePhase::None {
+        WarmReason::Idle
     } else {
-        return None;
+        return Vec::new();
     };
     let tft = state
         .queue
         .as_ref()
         .is_some_and(bullet_core::state::QueueInfo::is_tft);
     if !state.lcu_connected || tft {
-        return None;
+        return Vec::new();
     }
     if matches!(wanted_skin_when(state, true), WantedSkin::Skin(_)) {
-        return None;
-    }
-    let target = state.overlay_target.as_ref()?;
-    let champ_id = target.champion_id;
-    let entry_id = target.package_entry_id();
-    if is_classic(champ_id) || bullet_core::selection::is_base_skin(entry_id, champ_id) {
-        return None;
+        return Vec::new();
     }
     let (party, _) = party_skins(state);
     let party = bullet_core::party::party_fingerprint(&party);
-    build_key(champ_id, Some(entry_id), &state.mods, None, party).map(|key| (key, reason))
+    let custom = |champ_id: u32| state.mods.skin.contains_key(&champ_id);
+    let key_of = |champ_id: u32, entry_id: Option<u32>| {
+        build_key(champ_id, entry_id, &state.mods, None, party)
+    };
+    let target = state
+        .overlay_target
+        .as_ref()
+        .map(|target| (target.champion_id, target.package_entry_id()))
+        .filter(|(champ_id, _)| !is_classic(*champ_id));
+    let mut picks: Vec<(ArmKey, WarmReason)> = Vec::new();
+    if let Some((champ_id, entry_id)) = target.filter(|_| reason != WarmReason::Idle) {
+        let entry_id = Some(entry_id).filter(|entry_id| {
+            !custom(champ_id) && !bullet_core::selection::is_base_skin(*entry_id, champ_id)
+        });
+        picks.extend(key_of(champ_id, entry_id).map(|key| (key, reason)));
+    }
+    if reason == WarmReason::Reconnect {
+        return picks;
+    }
+    let looked_at = target
+        .map(|(champ_id, _)| champ_id)
+        .filter(|champ_id| custom(*champ_id));
+    let mut idle = 0usize;
+    for champ_id in looked_at.into_iter().chain(state.mods.skin.keys().copied()) {
+        if idle == IDLE_CHAMPIONS {
+            break;
+        }
+        let Some(key) = key_of(champ_id, None).filter(|_| !is_classic(champ_id)) else {
+            continue;
+        };
+        if picks.iter().all(|(seen, _)| *seen != key) {
+            picks.push((key, WarmReason::Idle));
+            idle += 1;
+        }
+    }
+    picks
+}
+
+fn remember(keys: &mut Vec<ArmKey>, key: ArmKey) {
+    if keys.contains(&key) {
+        return;
+    }
+    if keys.len() == REMEMBERED {
+        keys.remove(0);
+    }
+    keys.push(key);
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -54,9 +97,26 @@ pub(crate) struct WarmTracker {
     running: Option<ArmKey>,
     queued: Option<ArmKey>,
     warmed: Vec<ArmKey>,
+    given_up: Vec<ArmKey>,
 }
 
 impl WarmTracker {
+    pub(crate) fn next_of(&self, picks: &[(ArmKey, WarmReason)]) -> Option<(ArmKey, WarmReason)> {
+        picks
+            .iter()
+            .find(|(key, _)| !self.warmed.contains(key) && !self.given_up.contains(key))
+            .or_else(|| {
+                picks.first().filter(|(key, reason)| {
+                    *reason != WarmReason::Idle && self.warmed.contains(key)
+                })
+            })
+            .copied()
+    }
+
+    pub(crate) fn gave_up(&mut self, key: ArmKey) {
+        remember(&mut self.given_up, key);
+    }
+
     pub(crate) fn observe(&mut self, predicted: Option<ArmKey>, busy: bool) -> WarmStep {
         let wanted = predicted.filter(|_| !busy);
         if wanted == self.seen {
@@ -86,11 +146,8 @@ impl WarmTracker {
         if self.running == Some(key) {
             self.running = None;
         }
-        if warmed && !self.warmed.contains(&key) {
-            if self.warmed.len() == REMEMBERED {
-                self.warmed.remove(0);
-            }
-            self.warmed.push(key);
+        if warmed {
+            remember(&mut self.warmed, key);
         }
         let next = self
             .queued
@@ -103,6 +160,7 @@ impl WarmTracker {
     pub(crate) fn stop(&mut self) -> bool {
         self.seen = None;
         self.queued = None;
+        self.given_up.clear();
         self.running.is_some()
     }
 }

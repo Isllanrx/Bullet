@@ -136,7 +136,7 @@ impl InjectionTrigger {
                     let champion = Some(champion);
                     let catalog = bullet_core::mods::scan_catalog(&roots, champion, &|_| true);
                     for name in bullet_app::mods_store::stage_selected_keep_existing(
-                        &catalog, &selection, champion, &mods_dir,
+                        &catalog, &selection, champion, &mods_dir, &staged,
                     ) {
                         if !staged.contains(&name) {
                             staged.push(name);

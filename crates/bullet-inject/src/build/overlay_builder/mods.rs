@@ -350,7 +350,8 @@ pub fn plan_entries(
     mods: &[String],
     cancel: &AtomicBool,
 ) -> Result<Vec<OverlayEntry>, InjectError> {
-    let (_, overlay, (indexed, mods_time)) = plan(game_dir, mods_dir, mods, cancel)?;
+    let (_, overlay, (indexed, mods_time)) =
+        plan(game_dir, mods_dir, mods, cancel, Merge::EntriesOnly)?;
     stats::add_time(Step::GameIndex, indexed);
     stats::add_time(Step::Mods, mods_time);
     let mut out = Vec::new();

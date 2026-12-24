@@ -1,6 +1,7 @@
 pub mod borrow;
 pub mod content;
 pub mod host_index;
+pub mod kept;
 pub mod patch;
 pub mod plan;
 mod skin0;
@@ -148,7 +149,7 @@ pub fn build_patch_with_stats(
     );
     let placed = placements.len();
     let key = patch_key(entries);
-    let wad_patches = write::build_wad_patches(placements)?;
+    let wad_patches = write::build_wad_patches(placements, cancel)?;
     clock.lap(stats::Step::WritePlan);
     let mut patch = WadAlignPatch {
         key,

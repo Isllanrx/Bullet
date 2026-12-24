@@ -1,10 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use bullet_inject::overlay_builder::plan_entries;
 use bullet_inject::wadalign::borrow::scan_decoded;
-use bullet_inject::wadalign::{WadAlignInput, build_patch_with_stats};
+use bullet_inject::wadalign::{WadAlignInput, WadAlignPatch, build_patch_with_stats, kept};
 use bullet_wad::CompressionType;
 
 use super::{decoded_bin, integrity};
@@ -12,6 +12,7 @@ use super::{decoded_bin, integrity};
 pub(super) struct Run {
     pub repeat: usize,
     pub warm: bool,
+    pub kept: Option<PathBuf>,
 }
 
 pub(super) fn measure(
@@ -113,6 +114,11 @@ pub(super) fn measure(
                 println!("  INTEGRITY_ERRORS: {:?}", integrity_errors);
                 failures += 1;
             }
+            if let Some(dir) = &run.kept
+                && !kept_round_trip(dir, game_dir, mods_dir, mods, &patch)
+            {
+                failures += 1;
+            }
             if patch.is_empty() || stats.dropped > 0 {
                 eprintln!(
                     "[FAIL] {label}: empty={} dropped={}",
@@ -130,18 +136,56 @@ pub(super) fn measure(
     failures
 }
 
+fn kept_round_trip(
+    dir: &Path,
+    game_dir: &Path,
+    mods_dir: &Path,
+    mods: &[String],
+    patch: &WadAlignPatch,
+) -> bool {
+    let started = Instant::now();
+    let key = kept::plan_key(game_dir, mods_dir, mods);
+    let key_ms = started.elapsed().as_millis();
+    let started = Instant::now();
+    let again = kept::plan_key(game_dir, mods_dir, mods);
+    let again_ms = started.elapsed().as_millis();
+    let Some(key) = key.filter(|_| key == again) else {
+        eprintln!("[FAIL] kept: the plan key is missing or changed between two reads");
+        return false;
+    };
+    kept::forget(dir, key);
+    let started = Instant::now();
+    let stored = kept::store(dir, key, patch);
+    let store_ms = started.elapsed().as_millis();
+    let started = Instant::now();
+    let loaded = kept::load(dir, key, game_dir);
+    let load_ms = started.elapsed().as_millis();
+    let same = loaded.is_some_and(|read| {
+        read.key == patch.key
+            && read.wads.len() == patch.wads.len()
+            && read.wads.iter().all(|(wad, slots)| {
+                patch.wads.get(wad).is_some_and(|other| {
+                    slots.len() == other.len()
+                        && slots.iter().zip(other).all(|(a, b)| {
+                            (a.data_offset, a.checksum) == (b.data_offset, b.checksum)
+                                && (&a.chunk, &a.original) == (&b.chunk, &b.original)
+                                && (&a.lead, &a.tail) == (&b.lead, &b.tail)
+                        })
+                })
+            })
+    });
+    println!(
+        "  [kept] key={key_ms}ms key_again={again_ms}ms store={store_ms}ms {stored:?} load={load_ms}ms same={same}"
+    );
+    same
+}
+
 fn timed_build(
     game_dir: &Path,
     inputs: &[WadAlignInput],
     cancel: &AtomicBool,
 ) -> (
-    Result<
-        (
-            bullet_inject::wadalign::WadAlignPatch,
-            bullet_inject::wadalign::PatchStats,
-        ),
-        bullet_inject::error::InjectError,
-    >,
+    Result<(WadAlignPatch, bullet_inject::wadalign::PatchStats), bullet_inject::error::InjectError>,
     String,
 ) {
     let started = Instant::now();

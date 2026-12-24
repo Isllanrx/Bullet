@@ -28,7 +28,11 @@ const SHARED_WADS: [&str; 7] = [
     "Map453.wad.client",
 ];
 
-pub(super) fn copy_streaming(src: &Path, dst: &Path) -> std::io::Result<()> {
+pub(super) fn copy_streaming(
+    src: &Path,
+    dst: &Path,
+    stop: &dyn Fn() -> bool,
+) -> std::io::Result<bool> {
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -40,6 +44,9 @@ pub(super) fn copy_streaming(src: &Path, dst: &Path) -> std::io::Result<()> {
         .open(dst)?;
     let mut buffer = vec![0u8; COPY_BUFFER_BYTES];
     loop {
+        if stop() {
+            return Ok(false);
+        }
         let read = reader.read(&mut buffer)?;
         if read == 0 {
             break;
@@ -48,7 +55,7 @@ pub(super) fn copy_streaming(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
     writer.flush()?;
     restore_times(&writer, file_times_for_copy(&reader), dst);
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn enough_free_space(root: &Path, needed: u64) -> bool {
@@ -70,15 +77,25 @@ pub(super) fn enough_free_space(root: &Path, needed: u64) -> bool {
     }
 }
 
-pub(super) fn stage_one(index: &mut StagingIndex, key: &str, full: &Path, cached: &Path) -> bool {
+pub(super) fn stage_one(
+    index: &mut StagingIndex,
+    key: &str,
+    full: &Path,
+    cached: &Path,
+    stop: &dyn Fn() -> bool,
+) -> bool {
     if is_link(full) {
         return false;
     }
     let Some((size, header_checksum)) = compute_header_checksum(full) else {
         return false;
     };
-    match copy_streaming(full, cached) {
-        Ok(()) => {
+    match copy_streaming(full, cached, stop) {
+        Ok(false) => {
+            let _ = std::fs::remove_file(cached); // ignore-ok: a stopped copy leaves no partial file behind
+            false
+        }
+        Ok(true) => {
             index.entries.insert(
                 key.to_owned(),
                 StagingRecord {
@@ -112,7 +129,7 @@ pub(super) fn stage_now(
         return false;
     }
     let started = std::time::Instant::now();
-    if !stage_one(index, key, full, cached) || !save_index(root, index, false) {
+    if !stage_one(index, key, full, cached, &|| false) || !save_index(root, index, false) {
         return false;
     }
     info!(
@@ -155,7 +172,13 @@ pub(super) struct Staged {
     bytes: u64,
 }
 
-pub(super) fn stage(game_dir: &Path, root: &Path, wads: &[PathBuf], settle: bool) -> Staged {
+pub(super) fn stage(
+    game_dir: &Path,
+    root: &Path,
+    wads: &[PathBuf],
+    settle: bool,
+    stop: &dyn Fn() -> bool,
+) -> Staged {
     let mut staged = Staged::default();
     let needed = missing_bytes(game_dir, root, wads);
     let room = needed > 0
@@ -167,6 +190,9 @@ pub(super) fn stage(game_dir: &Path, root: &Path, wads: &[PathBuf], settle: bool
             }
         };
     for wad in wads {
+        if stop() {
+            break;
+        }
         let full = resolve(game_dir, wad);
         let key = rel_key(game_dir, wad);
         let cached = source_path(root, &key);
@@ -181,7 +207,10 @@ pub(super) fn stage(game_dir: &Path, root: &Path, wads: &[PathBuf], settle: bool
             }
             continue;
         }
-        if room && stage_one(&mut index, &key, &full, &cached) && save_index(root, &index, false) {
+        if room
+            && stage_one(&mut index, &key, &full, &cached, stop)
+            && save_index(root, &index, false)
+        {
             staged.copied += 1;
             staged.bytes += size;
         }
@@ -194,7 +223,7 @@ pub fn stage_paths(game_dir: &Path, wads: &[PathBuf]) -> usize {
         return 0;
     };
     let started = std::time::Instant::now();
-    let staged = stage(game_dir, &root, wads, true);
+    let staged = stage(game_dir, &root, wads, true, &|| false);
     if staged.copied > 0 || staged.repaired > 0 {
         info!(
             wads = staged.copied,
@@ -208,18 +237,19 @@ pub fn stage_paths(game_dir: &Path, wads: &[PathBuf]) -> usize {
     staged.copied
 }
 
-pub fn stage_missing(game_dir: &Path, wads: &[PathBuf]) -> usize {
+pub fn stage_missing(game_dir: &Path, wads: &[PathBuf], stop: &dyn Fn() -> bool) -> usize {
     let Some(root) = staging_root(game_dir) else {
         return 0;
     };
     let started = std::time::Instant::now();
-    let staged = stage(game_dir, &root, wads, false);
+    let staged = stage(game_dir, &root, wads, false, stop);
     if staged.copied > 0 {
         info!(
             wads = staged.copied,
+            of = wads.len(),
             mb = staged.bytes / (1024 * 1024),
             elapsed_ms = started.elapsed().as_millis(),
-            "The champion's game files were prepared ahead of the arm"
+            "Game files were prepared ahead of the arm"
         );
     }
     staged.copied

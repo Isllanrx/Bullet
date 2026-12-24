@@ -36,7 +36,7 @@ fn write_slots_to_source(
     cached: &Path,
     slots: &[SlotPatch],
     full: &Path,
-) -> Result<(), InjectError> {
+) -> Result<usize, InjectError> {
     let io = InjectError::Io;
     let mut source = std::fs::File::open(full).map_err(io)?;
     let stamp = original_times(&source);
@@ -51,11 +51,13 @@ fn write_slots_to_source(
             offset: sp.data_offset,
             len: u64::try_from(sp.chunk.len()).unwrap_or(u64::MAX),
             bytes: Some(sp.chunk.as_slice()),
+            lead: sp.lead.as_slice(),
+            tail: sp.tail.as_slice(),
         })
         .collect();
-    write_runs(&mut source, &mut file, pieces).map_err(io)?;
+    let runs = write_runs(&mut source, &mut file, pieces).map_err(io)?;
     restore_times(&file, stamp, cached);
-    Ok(())
+    Ok(runs.read)
 }
 
 fn clear_slots_in_source(cached: &Path, slots: &[SlotPatch]) -> bool {
@@ -124,15 +126,19 @@ pub fn prepare_sources(
         return Ok(Vec::new());
     }
     let mut pairs: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(planned.len());
+    let mut game_reads = 0usize;
     for (_, full, cached, slots) in &planned {
         forget_clean(cached);
-        if let Err(e) = write_slots_to_source(cached, slots, full) {
-            for (_, _, done, undo) in planned.iter().take(pairs.len()) {
-                if clear_slots_in_source(done, undo) {
-                    note_clean(done);
+        match write_slots_to_source(cached, slots, full) {
+            Ok(read) => game_reads += read,
+            Err(e) => {
+                for (_, _, done, undo) in planned.iter().take(pairs.len()) {
+                    if clear_slots_in_source(done, undo) {
+                        note_clean(done);
+                    }
                 }
+                return Err(e);
             }
-            return Err(e);
         }
         pairs.push((full.clone(), cached.clone()));
     }
@@ -142,6 +148,7 @@ pub fn prepare_sources(
         slots,
         repaired,
         copied,
+        game_reads,
         wait_ms,
         check_ms,
         total_ms = started.elapsed().as_millis(),

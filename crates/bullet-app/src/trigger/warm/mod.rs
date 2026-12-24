@@ -9,7 +9,7 @@ mod plan;
 #[cfg(test)]
 mod tests;
 
-use plan::{WARM_DEBOUNCE, WarmReason, WarmTracker, predicted_pick};
+use plan::{WARM_DEBOUNCE, WarmReason, WarmTracker, predicted_picks};
 
 #[derive(Debug)]
 pub(super) enum WarmEnd {
@@ -129,8 +129,12 @@ fn log_end(key: ArmKey, end: &WarmEnd, elapsed: Duration) {
             hits = report.hits,
             misses = report.misses,
             own_ms = report.own_ms,
+            reused = report.reused,
+            kept = report.kept,
+            staged = report.staged,
+            learned = report.learned,
             outcome = "done",
-            "Pick warm-up finished; the arm for this skin reuses its compressed payloads"
+            "Pick warm-up finished; the arm for this skin reuses its plan and its prepared game files"
         ),
         WarmEnd::Cancelled { started: true } => info!(
             champ_id,
@@ -176,7 +180,7 @@ impl InjectionTrigger {
         state: &bullet_core::state::AppState,
         busy: bool,
     ) {
-        let predicted = predicted_pick(state);
+        let predicted = ahead.tracker.next_of(&predicted_picks(state));
         let step = ahead.tracker.observe(predicted.map(|(key, _)| key), busy);
         if step.cancel_running {
             ahead.cancel_running();
@@ -190,13 +194,22 @@ impl InjectionTrigger {
         }
     }
 
-    pub(super) fn warm_finished<'a>(&'a self, ahead: &mut Ahead<'a>, done: Finished) {
+    pub(super) fn warm_finished<'a>(&'a self, ahead: &mut Ahead<'a>, done: Finished, busy: bool) {
         log_end(done.key, &done.end, done.elapsed);
+        if matches!(done.end, WarmEnd::Failed(_)) {
+            ahead.tracker.gave_up(done.key);
+        }
         let warmed = matches!(done.end, WarmEnd::Done(_));
-        if let Some(next) = ahead.tracker.finished(done.key, warmed) {
-            let reason = predicted_pick(&self.state_rx.borrow())
-                .map_or(WarmReason::ChampSelect, |(_, reason)| reason);
-            self.launch_warm(ahead, next, reason);
+        let state = self.state_rx.borrow();
+        match ahead.tracker.finished(done.key, warmed) {
+            Some(next) => {
+                let reason = predicted_picks(&state)
+                    .into_iter()
+                    .find(|(key, _)| *key == next)
+                    .map_or(WarmReason::ChampSelect, |(_, reason)| reason);
+                self.launch_warm(ahead, next, reason);
+            }
+            None => self.update_warm(ahead, &state, busy),
         }
     }
 
@@ -291,7 +304,7 @@ impl InjectionTrigger {
                 })
                 .filter(|wad| wad.is_file())
                 .collect();
-            bullet_inject::wadalign::staging::stage_missing(&game_dir, &wads)
+            bullet_inject::wadalign::staging::stage_missing(&game_dir, &wads, &|| false)
         })
         .await;
         if let Err(e) = staged {

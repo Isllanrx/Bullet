@@ -31,6 +31,8 @@ fn slot(offset: u64, patched: &[u8], original: &[u8]) -> SlotPatch {
         checksum: 0,
         chunk: patched.to_vec(),
         original: original.to_vec(),
+        lead: Vec::new(),
+        tail: Vec::new(),
     }
 }
 
@@ -154,7 +156,8 @@ fn staged(dir: &Path, bytes: &[u8]) -> (PathBuf, PathBuf, PathBuf, StagingIndex)
         &mut index,
         "Global.wad.client",
         &wad,
-        &cached
+        &cached,
+        &|| false
     ));
     save_index(&root, &index, false);
     (root, wad, cached, index)
@@ -318,7 +321,7 @@ fn staging_ahead_copies_what_is_missing_and_leaves_a_patched_copy_alone() {
     let patched = std::fs::read(&cached).unwrap();
 
     let wads = vec![wad.clone(), champion.clone()];
-    let ahead = super::copy::stage(&game, &root, &wads, false);
+    let ahead = super::copy::stage(&game, &root, &wads, false, &|| false);
     assert_eq!((ahead.copied, ahead.repaired), (1, 0));
     assert_eq!(
         std::fs::read(source_path(&root, "Champion.wad.client")).unwrap(),
@@ -327,13 +330,37 @@ fn staging_ahead_copies_what_is_missing_and_leaves_a_patched_copy_alone() {
     assert_eq!(std::fs::read(&cached).unwrap(), patched);
     assert_eq!(patched_ranges(&root), 1);
 
-    let again = super::copy::stage(&game, &root, &wads, false);
+    let again = super::copy::stage(&game, &root, &wads, false, &|| false);
     assert_eq!((again.copied, again.repaired), (0, 0));
 
-    let settled = super::copy::stage(&game, &root, &wads, true);
+    let settled = super::copy::stage(&game, &root, &wads, true, &|| false);
     assert_eq!((settled.copied, settled.repaired), (0, 1));
     assert_eq!(std::fs::read(&cached).unwrap(), original);
     assert_eq!(patched_ranges(&root), 0);
+}
+
+#[test]
+fn a_stopped_copy_leaves_no_prepared_file_and_no_record() {
+    let dir = TempDir::new("stopped");
+    let (root, game) = (dir.0.join("root"), dir.0.join("game"));
+    std::fs::create_dir_all(&game).unwrap();
+    let wads = vec![game.join("A.wad.client"), game.join("B.wad.client")];
+    for wad in &wads {
+        std::fs::write(wad, vec![5u8; 9000]).unwrap();
+    }
+    let asked = std::cell::Cell::new(0u32);
+    let stopped = super::copy::stage(&game, &root, &wads, false, &|| {
+        asked.set(asked.get() + 1);
+        asked.get() > 2
+    });
+    assert_eq!(stopped.copied, 0);
+    assert!(load_index(&root).entries.is_empty());
+    assert!(!source_path(&root, "A.wad.client").exists());
+    assert!(!source_path(&root, "B.wad.client").exists());
+
+    let whole = super::copy::stage(&game, &root, &wads, false, &|| false);
+    assert_eq!(whole.copied, 2);
+    assert_eq!(load_index(&root).entries.len(), 2);
 }
 
 #[test]

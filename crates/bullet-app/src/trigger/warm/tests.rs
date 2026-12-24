@@ -1,4 +1,4 @@
-use super::plan::{WARM_DEBOUNCE, WarmReason, WarmTracker, predicted_pick};
+use super::plan::{WARM_DEBOUNCE, WarmReason, WarmTracker, predicted_picks};
 use super::*;
 
 fn key(entry_id: u32) -> ArmKey {
@@ -22,6 +22,20 @@ fn picked(
         }),
         ..Default::default()
     }
+}
+
+fn custom(champions: &[u32]) -> bullet_core::mods::ModSelection {
+    bullet_core::mods::ModSelection {
+        skin: champions
+            .iter()
+            .map(|champion| (*champion, format!("mod-{champion}")))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+fn mods_key(champ_id: u32, mods: &bullet_core::mods::ModSelection) -> ArmKey {
+    build_key(champ_id, None, mods, None, 0).expect("a custom skin has a key")
 }
 
 #[test]
@@ -94,35 +108,131 @@ fn the_warm_debounce_outlasts_the_arm_debounce_so_a_scheduled_arm_always_wins() 
 fn a_skin_chosen_before_the_champion_is_known_is_predicted() {
     let state = picked(GamePhase::ChampSelect, None, 81_005);
     assert_eq!(
-        predicted_pick(&state),
-        Some((key(81_005), WarmReason::ChampSelect))
+        predicted_picks(&state),
+        [(key(81_005), WarmReason::ChampSelect)]
     );
     let lobby = picked(GamePhase::Lobby, None, 81_005);
-    assert_eq!(predicted_pick(&lobby).map(|p| p.1), Some(WarmReason::Lobby));
+    assert_eq!(predicted_picks(&lobby), [(key(81_005), WarmReason::Lobby)]);
     let reconnect = picked(GamePhase::Reconnect, None, 81_005);
     assert_eq!(
-        predicted_pick(&reconnect).map(|p| p.1),
-        Some(WarmReason::Reconnect)
+        predicted_picks(&reconnect),
+        [(key(81_005), WarmReason::Reconnect)]
+    );
+}
+
+#[test]
+fn a_custom_skin_over_the_base_skin_is_predicted() {
+    let mut base = picked(GamePhase::ChampSelect, None, 81_000);
+    base.mods = custom(&[81]);
+    let wanted = [(mods_key(81, &base.mods), WarmReason::ChampSelect)];
+    assert_eq!(predicted_picks(&base), wanted);
+    let mut store_skin = picked(GamePhase::ChampSelect, None, 81_005);
+    store_skin.mods = custom(&[81]);
+    assert_eq!(
+        predicted_picks(&store_skin),
+        wanted,
+        "the custom skin replaces the store skin, so both picks build the same mods"
+    );
+}
+
+#[test]
+fn champions_with_a_custom_skin_are_planned_ahead_while_the_client_idles() {
+    let mut state = picked(GamePhase::None, None, 81_005);
+    assert!(
+        predicted_picks(&state).is_empty(),
+        "a store skin waits for the lobby"
+    );
+    state.mods = custom(&[60_081]);
+    assert!(predicted_picks(&state).is_empty());
+    state.mods = custom(&[7, 22, 81, 103, 238]);
+    let picks = predicted_picks(&state);
+    let champions: Vec<u32> = picks.iter().map(|(key, _)| key.champ_id).collect();
+    assert_eq!(champions, [81, 7, 22, 103], "the champion on screen first");
+    assert!(
+        picks
+            .iter()
+            .all(|(key, reason)| key.entry_id.is_none() && *reason == WarmReason::Idle)
+    );
+
+    state.phase = GamePhase::Lobby;
+    let lobby = predicted_picks(&state);
+    assert_eq!(
+        lobby.first(),
+        Some(&(mods_key(81, &state.mods), WarmReason::Lobby))
+    );
+    let champions: Vec<u32> = lobby.iter().map(|(key, _)| key.champ_id).collect();
+    assert_eq!(champions, [81, 7, 22, 103, 238]);
+    state.phase = GamePhase::Reconnect;
+    assert_eq!(predicted_picks(&state).len(), 1);
+    state.phase = GamePhase::InProgress;
+    assert!(predicted_picks(&state).is_empty());
+    state.phase = GamePhase::None;
+    state.lcu_connected = false;
+    assert!(predicted_picks(&state).is_empty());
+}
+
+#[test]
+fn the_idle_queue_moves_past_a_planned_or_failed_champion() {
+    let mods = custom(&[7, 22, 81]);
+    let [first, second, third] =
+        [7, 22, 81].map(|champion| (mods_key(champion, &mods), WarmReason::Idle));
+    let picks = [first, second, third];
+    let mut tracker = WarmTracker::default();
+    assert_eq!(tracker.next_of(&picks), Some(first));
+    assert_eq!(tracker.observe(Some(first.0), false).start, Some(first.0));
+    assert_eq!(tracker.finished(first.0, true), None);
+    assert_eq!(tracker.next_of(&picks), Some(second));
+    tracker.gave_up(second.0);
+    assert_eq!(tracker.next_of(&picks), Some(third));
+    assert_eq!(tracker.observe(Some(third.0), false).start, Some(third.0));
+    assert_eq!(tracker.finished(third.0, true), None);
+    assert_eq!(tracker.next_of(&picks), None, "nothing is left to plan");
+    tracker.stop();
+    assert_eq!(
+        tracker.next_of(&picks),
+        Some(second),
+        "a champion that failed is tried again after an arm"
+    );
+}
+
+#[test]
+fn the_pick_on_screen_goes_first_and_a_planned_one_is_reported_once() {
+    let mods = custom(&[7]);
+    let on_screen = (key(81_005), WarmReason::ChampSelect);
+    let idle = (mods_key(7, &mods), WarmReason::Idle);
+    let picks = [on_screen, idle];
+    let mut tracker = WarmTracker::default();
+    assert_eq!(tracker.next_of(&picks), Some(on_screen));
+    tracker.finished(on_screen.0, true);
+    assert_eq!(tracker.next_of(&picks), Some(idle));
+    tracker.finished(idle.0, true);
+    assert_eq!(tracker.next_of(&picks), Some(on_screen));
+    assert_eq!(
+        tracker.observe(Some(on_screen.0), false).skipped,
+        Some(on_screen.0)
+    );
+    let mut failed = WarmTracker::default();
+    failed.gave_up(on_screen.0);
+    assert_eq!(failed.next_of(&picks), Some(idle));
+    assert_eq!(
+        failed.next_of(&[on_screen]),
+        None,
+        "a pick that failed is not started again"
     );
 }
 
 #[test]
 fn nothing_is_predicted_when_the_arm_path_owns_the_pick_or_there_is_nothing_to_build() {
-    assert_eq!(
-        predicted_pick(&picked(GamePhase::ChampSelect, Some(81), 81_005)),
-        None
-    );
-    assert_eq!(
-        predicted_pick(&picked(GamePhase::ChampSelect, None, 81_000)),
-        None
-    );
-    assert_eq!(
-        predicted_pick(&picked(GamePhase::InProgress, None, 81_005)),
-        None
-    );
+    for state in [
+        picked(GamePhase::ChampSelect, Some(81), 81_005),
+        picked(GamePhase::ChampSelect, None, 81_000),
+        picked(GamePhase::InProgress, None, 81_005),
+    ] {
+        assert!(predicted_picks(&state).is_empty(), "{:?}", state.phase);
+    }
     let mut offline = picked(GamePhase::ChampSelect, None, 81_005);
     offline.lcu_connected = false;
-    assert_eq!(predicted_pick(&offline), None);
+    assert!(predicted_picks(&offline).is_empty());
 }
 
 #[tokio::test]

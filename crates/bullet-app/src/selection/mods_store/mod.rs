@@ -261,6 +261,7 @@ pub fn save_selection(state_dir: &Path, selection: &ModSelection) {
 
 pub mod explore;
 mod import;
+mod kept;
 mod stage;
 
 pub use import::{ImportRefusal, import_archive};

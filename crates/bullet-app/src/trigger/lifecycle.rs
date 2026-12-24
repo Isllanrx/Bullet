@@ -103,7 +103,11 @@ impl InjectionTrigger {
                     flags.lcu_divergence_seen = None;
                 }
 
-                done = ahead.next_done() => self.warm_finished(&mut ahead, done),
+                done = ahead.next_done() => {
+                    let busy = flags.injected || armed.is_some() || arming.is_some();
+                    let busy = busy || pending_arm.is_some() || active_overlay.is_some();
+                    self.warm_finished(&mut ahead, done, busy);
+                }
                 () = live_restore::wait_until(restore_at) => live_restore.fire(&mut active_overlay, &mut helpers),
 
                 res = state_rx.changed() => {
