@@ -1,88 +1,6 @@
 use super::*;
 use crate::build::wadalign::stats::{self, Step};
 
-pub(super) fn index_mod(mod_dir: &Path, name: &str) -> Result<ModIndex, InjectError> {
-    if !mod_dir.join("META").join("info.json").is_file() {
-        return Err(InjectError::Overlay(format!(
-            "not a valid mod (no META/info.json): {}",
-            mod_dir.display()
-        )));
-    }
-    let bad = |what: &str, path: &Path, e: &dyn std::fmt::Display| {
-        InjectError::Overlay(format!("mod '{name}': {what} '{}': {e}", path.display()))
-    };
-
-    let mut mounts = BTreeMap::new();
-    let (mut wads, mut ignored) = (Vec::new(), Vec::new());
-    let wad_dir = mod_dir.join("WAD");
-    collect_mod_wads(&wad_dir, &mut wads, &mut ignored)
-        .map_err(|e| bad("unreadable folder", &wad_dir, &e))?;
-    if let Some(first) = ignored.first() {
-        warn!(
-            mod_name = %name,
-            ignored = ignored.len(),
-            first = %first.display(),
-            "Files in the mod's WAD folder are not WADs; ignored"
-        );
-    }
-    for path in wads {
-        let Some(file_name) = path.file_name().map(|n| n.to_string_lossy()) else {
-            continue;
-        };
-        let (entries, paths) = if path.is_file() {
-            (
-                read_mod_wad(&path).map_err(|e| bad("unreadable WAD", &path, &e))?,
-                BTreeMap::new(),
-            )
-        } else {
-            pack_folder(&path).map_err(|e| bad("unreadable folder", &path, &e))?
-        };
-        mounts.insert(mount_name(&file_name), ModMount { entries, paths });
-    }
-
-    let raw = mod_dir.join("RAW");
-    if raw.is_dir() {
-        let (entries, paths) = pack_folder(&raw).map_err(|e| bad("unreadable folder", &raw, &e))?;
-        mounts.insert(mount_name("_RAW.wad.client"), ModMount { entries, paths });
-    }
-
-    Ok(ModIndex {
-        name: name.to_owned(),
-        mounts,
-    })
-}
-
-pub(super) fn collect_mod_wads(
-    dir: &Path,
-    out: &mut Vec<PathBuf>,
-    ignored: &mut Vec<PathBuf>,
-) -> std::io::Result<()> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    let mut children = entries
-        .map(|e| e.map(|e| e.path()))
-        .collect::<std::io::Result<Vec<PathBuf>>>()?;
-    children.sort();
-    for path in children {
-        let lower = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if lower.ends_with(".wad.client") || lower.ends_with(".wad") {
-            out.push(path);
-        } else if path.is_dir() {
-            collect_mod_wads(&path, out, ignored)?;
-        } else {
-            ignored.push(path);
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn retype_stale_bins(
     game: &GameIndexMap,
     index: &mut ModIndex,
@@ -178,67 +96,8 @@ pub(super) fn game_field_shapes(
     Ok(shapes)
 }
 
-pub(super) fn read_mod_wad(
-    path: &Path,
-) -> Result<BTreeMap<u64, WriterEntry>, bullet_wad::error::WadError> {
-    let wad = WadFile::open(path)?;
-    let mut entries = BTreeMap::new();
-    for entry in wad.toc() {
-        let stored = wad.read_raw(entry)?;
-        let hash = entry.path_hash;
-        let converted = optimal_stored(entry, stored, || {
-            wad.read(hash)?.ok_or(bullet_wad::error::WadError::Internal(
-                "an entry vanished from its own table of contents",
-            ))
-        })?;
-        entries.insert(hash, converted);
-    }
-    Ok(entries)
-}
-
 pub(super) fn is_tft_mount(name: &str) -> bool {
     name.starts_with("tft") || TFT_MOUNTS.contains(&name)
-}
-
-pub(super) type PackedFolder = (BTreeMap<u64, WriterEntry>, BTreeMap<u64, String>);
-
-pub(super) fn pack_folder(dir: &Path) -> Result<PackedFolder, bullet_wad::error::WadError> {
-    let mut files = Vec::new();
-    collect_files(dir, &mut files).map_err(|e| bullet_wad::error::WadError::FileIo {
-        path: dir.display().to_string(),
-        source: e,
-    })?;
-    let mut entries = BTreeMap::new();
-    let mut paths = BTreeMap::new();
-    for file in files {
-        let relative = file
-            .strip_prefix(dir)
-            .unwrap_or(&file)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let bytes = std::fs::read(&file).map_err(|e| bullet_wad::error::WadError::FileIo {
-            path: file.display().to_string(),
-            source: e,
-        })?;
-        let hash = relative_path_hash(&relative);
-        entries.insert(hash, optimal_raw(bytes)?);
-        paths.insert(hash, relative);
-    }
-    Ok((entries, paths))
-}
-
-pub(super) fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    let mut children = std::fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
-    children.sort_by_key(|e| e.path());
-    for entry in children {
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            collect_files(&entry.path(), out)?;
-        } else if kind.is_file() {
-            out.push(entry.path());
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn resolve_inside(index: &mut ModIndex) -> usize {

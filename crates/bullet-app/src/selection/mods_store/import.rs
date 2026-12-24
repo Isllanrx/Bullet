@@ -141,5 +141,6 @@ pub fn import_archive(
         let _ = std::fs::remove_file(&partial); // ignore-ok: best-effort cleanup; the rename error is what gets reported
         ImportRefusal::Io(format!("could not move the copy into place: {e}"))
     })?;
+    crate::mod_repair::note_import();
     Ok(destination)
 }
