@@ -55,6 +55,11 @@ fn name_bytes(name: &str) -> Option<[u8; PART_NAME]> {
 }
 
 #[must_use]
+pub fn parts_over_limit(skn: &[u8], added: usize) -> usize {
+    count(skn, 8).map_or(0, |parts| (parts + added).saturating_sub(MAX_PARTS))
+}
+
+#[must_use]
 pub fn add_parts(skn: &[u8], markers: &[String], copies: &[(String, String)]) -> Option<Vec<u8>> {
     if (markers.is_empty() && copies.is_empty())
         || count(skn, 0)? != SKN_MAGIC as usize
@@ -80,7 +85,7 @@ pub fn add_parts(skn: &[u8], markers: &[String], copies: &[(String, String)]) ->
     let added = markers.len() * MARKER_VERTICES;
     let new_parts = parts + copies.len() + markers.len();
     if new_parts > MAX_PARTS
-        || vertex_count + added > MAX_VERTICES
+        || (!relative_indices && vertex_count + added > MAX_VERTICES)
         || !(52..=72).contains(&vertex_size)
         || vertices_end > skn.len()
     {

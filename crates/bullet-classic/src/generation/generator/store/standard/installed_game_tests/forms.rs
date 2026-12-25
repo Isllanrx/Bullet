@@ -34,6 +34,10 @@ fn installed_skins_with_forms_cycle_all_of_them() {
         ("Ashe", 17, 2),
         ("Ezreal", 5, 3),
         ("MissFortune", 16, 4),
+        ("Evelynn", 66, 2),
+        ("Lillia", 46, 5),
+        ("Senna", 56, 2),
+        ("Tristana", 80, 3),
     ] {
         let last_form = h(&format!("BulletSwap{}", forms - 1)).to_le_bytes();
         let cycles = generated(&game, alias, skin)

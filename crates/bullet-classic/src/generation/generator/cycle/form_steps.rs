@@ -43,6 +43,39 @@ impl StandardChampion {
         Ok(Some((path, skn)))
     }
 
+    pub(crate) fn mesh_with_room(
+        &self,
+        skn: Vec<u8>,
+        source: &[u8],
+        links: &[String],
+        markers: usize,
+        copies: &[(String, String)],
+    ) -> Result<Vec<u8>, ClassicError> {
+        let wanted = crate::form_marker::parts_over_limit(&skn, markers + copies.len());
+        if wanted == 0 {
+            return Ok(skn);
+        }
+        let mut uses = crate::part_join::PartUses::default();
+        uses.add(source)?;
+        for link in links {
+            let Some(bytes) = self.wad.read(wad_path_hash(&link.to_ascii_lowercase()))? else {
+                debug!(alias = %self.alias, file = %link, "Mesh parts not joined: a linked file is not in the archive of the champion");
+                return Ok(skn);
+            };
+            uses.add(&bytes)?;
+        }
+        let copied = |part: &str| copies.iter().any(|(s, _)| s.eq_ignore_ascii_case(part));
+        let joined = crate::part_join::join_parts(&skn, wanted, |a, b| {
+            !copied(a) && !copied(b) && uses.always_together(prop_key_hash(a), prop_key_hash(b))
+        })?;
+        let Some(crate::part_join::Joined { mesh, parts }) = joined else {
+            debug!(alias = %self.alias, wanted, "Mesh parts not joined: too few of them always appear together");
+            return Ok(skn);
+        };
+        debug!(alias = %self.alias, parts = ?parts, "Mesh parts that always appear together joined to make room for the forms");
+        Ok(mesh)
+    }
+
     pub(crate) fn cycle_markers(
         &self,
         merged: Option<&MergedModels>,

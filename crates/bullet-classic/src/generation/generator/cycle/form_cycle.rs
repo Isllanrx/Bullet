@@ -121,6 +121,10 @@ impl StandardChampion {
             .iter()
             .map(|c| (c.source.clone(), c.name.clone()))
             .collect();
+        let skn = match &merged {
+            Some(_) => skn,
+            None => self.mesh_with_room(skn, source, &parsed.links, names.len(), &copies)?,
+        };
         let mesh = if names.is_empty() && copies.is_empty() {
             Some(skn)
         } else {
