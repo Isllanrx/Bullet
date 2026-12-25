@@ -15,6 +15,7 @@ pub use graph::form_graph;
 pub use graph::form_state;
 pub use parts::form_marker;
 pub use parts::form_mesh;
+pub use parts::part_join;
 pub use skin_forms::form_trace;
 pub use skin_forms::forms;
 pub use transition::form_transition;
