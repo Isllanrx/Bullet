@@ -80,6 +80,17 @@ fn test_the_setup_starts_bullet_with_its_own_rights() {
             "{lowered} starts Bullet without the rights its manifest asks for (error 740)"
         );
     }
+    let offered: Vec<&str> = script
+        .lines()
+        .filter(|line| line.contains(" postinstall"))
+        .collect();
+    assert!(!offered.is_empty());
+    for line in offered {
+        assert!(
+            line.contains("runascurrentuser"),
+            "a postinstall step drops the rights of the setup by default: {line}"
+        );
+    }
 }
 
 fn clock(limit_secs: u64) -> WaitClock<impl FnMut() -> std::time::Duration> {
