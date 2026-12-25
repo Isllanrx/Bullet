@@ -25,7 +25,7 @@ pub fn is_skin0_path(path: &str) -> bool {
     lower.starts_with("data/characters/") && lower.ends_with("/skins/skin0.bin")
 }
 
-fn champion_of(wad: &std::path::Path) -> Option<String> {
+pub(super) fn champion_of(wad: &std::path::Path) -> Option<String> {
     let base = wad.file_name()?.to_str()?.split('.').next()?;
     (!base.is_empty()).then(|| base.to_ascii_lowercase())
 }

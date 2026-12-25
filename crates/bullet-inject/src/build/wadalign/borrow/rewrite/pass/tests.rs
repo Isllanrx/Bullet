@@ -148,6 +148,26 @@ fn a_second_stage_bin_placed_in_its_own_slot_keeps_its_files() {
 }
 
 #[test]
+fn a_file_of_the_base_skin_gets_the_slot_before_the_bin_of_another_skin() {
+    let mut slots = donors(1, 80_000, 262_144);
+    slots.push(slot(AHRI, SKIN0, 0x100, 30_000, 65_536));
+    slots.push(slot(AHRI, SKIN, 0x200, 400, 1_000));
+    let hosts = hosts(slots);
+    let mut entries = [
+        bin(SKIN0, &[], &[ASSET], 0),
+        bin(SKIN, &[], &[ASSET], 50_000),
+        entry(ASSET, &text(90_000, 3)),
+    ];
+    let pass = planned(&hosts, &mut entries);
+    assert!(pass.redirects.contains_key(&wad_path_hash(ASSET)));
+    assert!(!pass.plan.placed_entries.contains(&wad_path_hash(SKIN)));
+
+    let mut alone = [bin(SKIN0, &[], &[], 0), bin(SKIN, &[], &[], 50_000)];
+    let pass = planned(&hosts, &mut alone);
+    assert!(pass.plan.placed_entries.contains(&wad_path_hash(SKIN)));
+}
+
+#[test]
 fn bins_that_link_each_other_are_hosted_children_first() {
     let mut slots = donors(3, 60_000, 262_144);
     slots.push(slot(AHRI, SKIN, 0x100, 30_000, 65_536));
