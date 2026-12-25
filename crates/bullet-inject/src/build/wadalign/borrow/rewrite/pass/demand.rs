@@ -4,15 +4,19 @@ use crate::build::wadalign::host_index::HostIndex;
 use crate::build::wadalign::plan::ModEntry;
 use crate::build::wadalign::skin0;
 use bullet_wad::WadFile;
+use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::is_prop;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use tracing::debug;
+
+const LAST_SKIN: u32 = 999;
 
 pub struct Demand {
     pub skin0: Option<usize>,
     pub borrowable: [Vec<usize>; 2],
     pub deferred_bins: Vec<usize>,
+    pub other_skins: HashSet<usize>,
     pub unreferenced: HashSet<u64>,
     pub is_bin: Vec<bool>,
     pub named: HashSet<u64>,
@@ -44,6 +48,32 @@ impl<'a> GameFiles<'a> {
     }
 }
 
+fn bins_of_other_skins(entries: &[ModEntry], named_lower: &HashSet<String>) -> HashSet<u64> {
+    let held: HashSet<u64> = entries.iter().map(|e| e.hash).collect();
+    let archives: BTreeSet<&Path> = entries
+        .iter()
+        .filter_map(|e| e.game_wad.as_deref())
+        .collect();
+    let characters: BTreeSet<String> = archives
+        .into_iter()
+        .filter_map(skin0::champion_of)
+        .chain(named_lower.iter().filter_map(|name| {
+            let (_, rest) = name.split_once("characters/")?;
+            rest.split_once('/')
+                .map(|(character, _)| character.to_owned())
+        }))
+        .collect();
+    let bin = |character: &str, skin: u32| {
+        wad_path_hash(&format!("data/characters/{character}/skins/skin{skin}.bin"))
+    };
+    characters
+        .iter()
+        .filter(|character| held.contains(&bin(character, 0)))
+        .flat_map(|character| (1..=LAST_SKIN).map(move |skin| bin(character, skin)))
+        .filter(|hash| held.contains(hash))
+        .collect()
+}
+
 impl Demand {
     pub fn of(hosts: &HostIndex, entries: &[ModEntry], overflow: &[usize]) -> Self {
         let (named, named_lower) = collect_bin_references(entries);
@@ -58,6 +88,7 @@ impl Demand {
                 .position(|e| skin0::skin0_path_of(e).is_some()),
             borrowable: [Vec::new(), Vec::new()],
             deferred_bins: Vec::new(),
+            other_skins: HashSet::new(),
             unreferenced: HashSet::new(),
             is_bin: entries
                 .iter()
@@ -70,6 +101,10 @@ impl Demand {
                 .map(|slot| slot.path_hash)
                 .collect(),
         };
+        let others = bins_of_other_skins(entries, &demand.named_lower);
+        demand.other_skins = (0..entries.len())
+            .filter(|&index| others.contains(&entries[index].hash))
+            .collect();
         let mut wanted = Vec::new();
         for &index in overflow {
             let Some(entry) = entries.get(index) else {

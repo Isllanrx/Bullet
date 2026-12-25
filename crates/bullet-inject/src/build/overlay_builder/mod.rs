@@ -24,7 +24,7 @@ const BASE_STORE_DIR: &str = "overlay_base";
 
 static GAME_COPY_LOCK: Mutex<()> = Mutex::new(());
 
-pub const OVERLAY_BUILDER_REVISION: u32 = 12;
+pub const OVERLAY_BUILDER_REVISION: u32 = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeBuild {

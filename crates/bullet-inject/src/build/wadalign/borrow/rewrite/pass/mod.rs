@@ -213,7 +213,13 @@ pub fn run_in(
         .into_iter()
         .collect();
     let held_for_skin0 = reserve_bins(&mut pool, entries, &skin0_overflow);
-    let held_for_bins = reserve_bins(&mut pool, entries, &demand.deferred_bins);
+    let reserved: Vec<usize> = demand
+        .deferred_bins
+        .iter()
+        .copied()
+        .filter(|index| !demand.other_skins.contains(index))
+        .collect();
+    let held_for_bins = reserve_bins(&mut pool, entries, &reserved);
     let (mut hosted, mut names) = host_staged(
         &mut pool,
         entries,
@@ -266,6 +272,7 @@ pub fn run_in(
             bins_to_place.push(index);
         }
     }
+    bins_to_place.sort_by_key(|index| demand.other_skins.contains(index));
     let mut hoster = BinHoster::new(hosts, cancel);
     let mut bin_parts = Vec::new();
     for index in bins_to_place {
