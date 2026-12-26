@@ -85,6 +85,8 @@ pub fn game_logs_dir(game_dir: &Path) -> Option<PathBuf> {
         .map(|install| install.join("Logs").join("GameLogs"))
 }
 
+static MISSING_LOG_FOLDER: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
 pub(super) fn report_game_log(game_dir: &Path, since: SystemTime) {
     let Some(dir) = game_logs_dir(game_dir) else {
         warn!(game_dir = %game_dir.display(), "Game log not read: the game folder has no parent");
@@ -97,7 +99,13 @@ pub(super) fn report_game_log(game_dir: &Path, since: SystemTime) {
             return;
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            info!(dir = %dir.display(), "The game has no log folder; nothing to read for this match");
+            let mut told = MISSING_LOG_FOLDER
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if told.as_deref() != Some(dir.as_path()) {
+                info!(tried = %dir.display(), "The game has no log folder; nothing to read until it appears");
+                *told = Some(dir);
+            }
             return;
         }
         Err(e) => {
@@ -224,6 +232,8 @@ pub(super) fn close_match(
     timeline: &[(SystemTime, f64)],
 ) {
     let _background = bullet_platform::process::BackgroundThread::enter();
+    let game_dir = &bullet_platform::paths::current_game_dir(game_dir)
+        .unwrap_or_else(|| game_dir.to_path_buf());
     report_game_log(game_dir, since);
     let until = SystemTime::now();
     let shots = game_dir
