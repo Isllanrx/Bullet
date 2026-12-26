@@ -130,7 +130,8 @@ fn a_slot_too_small_for_the_real_chunk_refuses_every_equal_or_smaller_one() {
         ext: None,
         dummy_index: 0,
     }];
-    let mut assignment = Assignment::new(&pool, &items);
+    let cancel = AtomicBool::new(false);
+    let mut assignment = Assignment::new(&pool, &items, &cancel);
     assignment.refuse_no_larger(0, specs[0]);
     let mut open: Vec<(usize, usize)> = assignment.fitting[0]
         .iter()
@@ -139,4 +140,37 @@ fn a_slot_too_small_for_the_real_chunk_refuses_every_equal_or_smaller_one() {
         .collect();
     open.sort_unstable();
     assert_eq!(open, vec![(4_000, 70_000), (6_000, 65_536)]);
+}
+
+#[test]
+fn a_cancelled_assignment_compresses_nothing_and_takes_no_slot() {
+    let slots = (1..=2)
+        .map(|i| HostSlot {
+            wad_path: "Global.wad.client".into(),
+            path_hash: i,
+            data_offset: i << 20,
+            spec: SlotSpec {
+                csz: 5_000,
+                usz: 65_536,
+                checksum: 0,
+                kind: CompressionType::Zstd,
+            },
+            shared: false,
+        })
+        .collect();
+    let donors = (1..=2).map(|i| (i, format!("data/{i}.tex"))).collect();
+    let hosts = HostIndex::from([("global".to_owned(), slots)]);
+    let pool = CandidatePool::from_index(&hosts, &HashMap::new(), &donors);
+    let payload = vec![7u8; 1_000];
+    let items = [Item {
+        payload: &payload,
+        ext: None,
+        dummy_index: 0,
+    }];
+    let cancel = AtomicBool::new(true);
+
+    let mut assignment = Assignment::new(&pool, &items, &cancel);
+    assert_eq!(assignment.frames[0].len, usize::MAX);
+    assert!(assignment.solve().is_empty());
+    assert_eq!(assignment.matching.slot_of(0), None);
 }
