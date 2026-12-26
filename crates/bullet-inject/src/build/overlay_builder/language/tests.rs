@@ -187,3 +187,36 @@ fn a_bank_without_a_language_in_its_path_is_not_looked_for_in_every_skin() {
     let search = Search::new(&game, &index, "jax").expect("search");
     assert_eq!(search.pending, BTreeSet::from([wad_path_hash(BANK)]));
 }
+
+#[test]
+fn a_folder_mod_keeps_its_own_voice_files_of_the_installed_language() {
+    for language in ["pt_BR", "zh_CN"] {
+        let root = TempDir::new("voice_own_language");
+        let game = game_speaking(&root.0, &[language]);
+        let mods = root.0.join("mods");
+        let jax = make_mod(&mods, "jax_mod").join("WAD/Jax.wad.client");
+        let own = format!("ASSETS/Sounds/Wwise2016/VO/{language}/Characters/Jax/own_audio.bnk");
+        let bank = BANK.replace("en_US", language);
+        for path in [&own, &bank] {
+            let file = jax.join(path);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("dir");
+            std::fs::write(file, b"BKHD own voice").expect("file");
+        }
+        let planned = planned(&game, &mods);
+        let mut listed: Vec<(&str, u64)> =
+            planned.iter().map(|(w, h, _)| (w.as_str(), *h)).collect();
+        listed.sort_by_key(|(wad, hash)| (*wad == "Jax.wad.client", *hash != wad_path_hash(&bank)));
+        assert_eq!(
+            listed,
+            vec![
+                (
+                    format!("Jax.{language}.wad.client").as_str(),
+                    wad_path_hash(&bank)
+                ),
+                ("Jax.wad.client", wad_path_hash(&bank)),
+                ("Jax.wad.client", wad_path_hash(&own)),
+            ],
+            "{language}"
+        );
+    }
+}

@@ -1,5 +1,5 @@
 use super::*;
-use bullet_inject::provider::on_disk::warm::{WarmOutcome, WarmReport, warm_plan};
+use bullet_inject::provider::on_disk::warm::{WarmOutcome, WarmReport, warm_plan, warm_spare};
 use bullet_inject::wadalign::borrow::banks::donor_map;
 use std::future::Future;
 use std::pin::Pin;
@@ -61,6 +61,7 @@ impl Signals {
 
 struct Running<'a> {
     key: ArmKey,
+    spare: bool,
     signals: Signals,
     started: std::time::Instant,
     task: WarmTask<'a>,
@@ -68,6 +69,7 @@ struct Running<'a> {
 
 pub(super) struct Finished {
     key: ArmKey,
+    spare: bool,
     end: WarmEnd,
     elapsed: Duration,
 }
@@ -147,6 +149,7 @@ impl<'a> Ahead<'a> {
         let task = make(signals.clone());
         self.running = Some(Running {
             key,
+            spare: false,
             signals,
             started: std::time::Instant::now(),
             task,
@@ -155,7 +158,7 @@ impl<'a> Ahead<'a> {
 
     fn hurry(&self, wanted: Option<(ArmKey, WarmReason)>) {
         if let Some(running) = &self.running
-            && wanted.is_some_and(|(key, reason)| key == running.key && reason != WarmReason::Idle)
+            && wanted.is_some_and(|(key, reason)| key == running.key && !reason.waits())
         {
             running.signals.hurry.cancel();
         }
@@ -175,6 +178,7 @@ impl<'a> Ahead<'a> {
         let end = running.task.as_mut().await;
         let finished = Finished {
             key: running.key,
+            spare: running.spare,
             end,
             elapsed: running.started.elapsed(),
         };
@@ -226,8 +230,12 @@ impl<'a> Ahead<'a> {
                 }
             };
             log_end(running.key, &end, running.started.elapsed());
-            self.tracker
-                .finished(running.key, matches!(end, WarmEnd::Done(_)));
+            let done = matches!(end, WarmEnd::Done(_));
+            if running.spare {
+                self.tracker.finished_spare(running.key, done);
+            } else {
+                self.tracker.finished(running.key, done);
+            }
         }
     }
 }
@@ -249,6 +257,9 @@ impl InjectionTrigger {
         }
         let mut picks = predicted_picks(state);
         picks.extend(ahead.library.picks(&self.paths.mod_roots, state));
+        if ahead.library.take_changed() {
+            ahead.tracker.forget_warmed();
+        }
         let predicted = ahead.tracker.next_of(&picks);
         let step = ahead.follow(predicted.map(|(key, _)| key), busy, pending);
         ahead.hurry(predicted);
@@ -268,8 +279,13 @@ impl InjectionTrigger {
         }
         let warmed = matches!(done.end, WarmEnd::Done(_));
         let skipped = matches!(done.end, WarmEnd::Skipped(_));
-        let state = self.state_rx.borrow();
-        match ahead.tracker.finished(done.key, warmed) {
+        let state = self.state_rx.borrow().clone();
+        let next = if done.spare {
+            ahead.tracker.finished_spare(done.key, warmed)
+        } else {
+            ahead.tracker.finished(done.key, warmed)
+        };
+        match next {
             Some(next) => {
                 let reason = predicted_picks(&state)
                     .into_iter()
@@ -286,7 +302,10 @@ impl InjectionTrigger {
     fn launch_warm<'a>(&'a self, ahead: &mut Ahead<'a>, key: ArmKey, reason: WarmReason) {
         let connected_for = ahead.connected.map(|since| since.elapsed());
         let settle = settle_left(reason, connected_for.unwrap_or_default());
-        let alone = ahead.library.selection_of(key);
+        let alone = (reason == WarmReason::Spare)
+            .then(|| ahead.library.selection_of(key))
+            .flatten();
+        let spare = alone.is_some();
         ahead.launch(key, |signals| {
             Box::pin(async move {
                 if !signals.wait(settle).await {
@@ -295,6 +314,9 @@ impl InjectionTrigger {
                 self.warm_pick(key, reason, alone, signals).await
             })
         });
+        if let Some(running) = &mut ahead.running {
+            running.spare = spare;
+        }
     }
 
     async fn warm_pick(
@@ -323,15 +345,24 @@ impl InjectionTrigger {
             reason = ?reason,
             "Pick warm-up started: building this skin's payloads before the arm"
         );
+        let spare = alone.is_some();
+        let preparing =
+            prepare::Prep::Warm.stoppable(Arc::clone(&cancel), self.mods_to_warm(key, alone));
         let collected = tokio::select! {
-            mods = prepare::Prep::Warm.scope(self.mods_to_warm(key, alone)) => mods,
+            mods = preparing => mods,
             () = token.cancelled() => return WarmEnd::Cancelled { started: true },
         };
         let Some(mods) = collected else {
             return WarmEnd::Failed("nothing could be prepared".to_owned());
         };
         planning.store(true, Ordering::SeqCst);
-        let plan = warm_plan(&config, &mods, cancel);
+        let plan = async {
+            if spare {
+                warm_spare(&config, &mods, cancel).await
+            } else {
+                warm_plan(&config, &mods, cancel).await
+            }
+        };
         tokio::pin!(plan);
         let result = tokio::select! {
             result = &mut plan => result,

@@ -231,6 +231,7 @@ pub(crate) static DUTCH: Text = Text {
     panel_repair_client_running: "Clientcaches en overlaystatus wissen en bridge resetten…",
     panel_repair_client_done: "Client hersteld: {caches} caches gewist en bridge klaar voor de volgende match.",
     panel_repair_client_partial: "Client gedeeltelijk hersteld ({caches} caches gewist), maar sommige bestanden waren in gebruik: {error}",
+    panel_repair_client_wegame: "De Chinese client (Tencent) is open gebleven: sluit hem en start hem opnieuw via WeGame.",
     panel_stats_title: "Skinprestaties",
     panel_stats_empty: "Speel een match om overwinningen, nederlagen en winstpercentage per skin bij te houden.",
     panel_stats_games: "potjes",
