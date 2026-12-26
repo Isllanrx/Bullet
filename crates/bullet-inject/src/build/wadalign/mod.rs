@@ -11,7 +11,10 @@ pub mod write;
 
 pub use content::PatchStats;
 pub use patch::{SlotKeys, WadAlignPatch};
-pub use write::{apply, restore, restore_from_disk, restore_remaining, scan_unrestored, staging};
+pub use write::{
+    apply, recovery_record_pending, restore, restore_from_disk, restore_remaining, scan_unrestored,
+    staging,
+};
 
 use content::{entry_outcomes, report_unplaced};
 use stats::entry_name;
