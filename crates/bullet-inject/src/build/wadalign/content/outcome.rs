@@ -12,6 +12,7 @@ pub struct PatchStats {
     pub borrowed: usize,
     pub redirects: usize,
     pub skin0_slots: usize,
+    pub base_look: bool,
     pub rewritten: usize,
     pub dropped: usize,
     pub unplaced: Vec<String>,

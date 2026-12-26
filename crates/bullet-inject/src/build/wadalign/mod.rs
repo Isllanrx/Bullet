@@ -141,6 +141,7 @@ fn patch_of(
         borrowed,
         redirects: pass.redirects.len(),
         skin0_slots,
+        base_look: pass.base_look,
         rewritten: pass.rewritten,
         dropped: pass.dropped.len(),
         unplaced,
@@ -240,34 +241,54 @@ pub fn plan_and_borrow(
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
     }
-    let mut mod_entries: Vec<plan::ModEntry> = entries
-        .iter()
-        .map(|e| plan::ModEntry {
-            hash: e.path_hash.unwrap_or_else(|| wad_path_hash(&e.path)),
-            path: e.path.clone(),
-            game_wad: e.wad_relpath.as_ref().map(|rel| game_dir.join(rel)),
-            data: e.data.clone(),
-            compression: e.compression,
-            uncompressed_size: e.uncompressed_size,
-            checksum: e.checksum,
-        })
-        .collect();
-    let mut first = plan::compute(&hosts, &mod_entries, cancel)?;
-    first.used.extend(taken.iter().cloned());
-    clock.lap(stats::Step::Own);
-    stats::record(|s| {
-        s.satisfied = first.satisfied as u64;
-        s.own = first.placements.len() as u64;
-        s.overflow = first.overflow.len() as u64;
-    });
-    if cancel.load(Ordering::Relaxed) {
-        return Err(InjectError::Cancelled);
+    let in_game = |e: &WadAlignInput| e.wad_relpath.as_ref().map(|rel| game_dir.join(rel));
+    let as_mod_entry = |e: &WadAlignInput| plan::ModEntry {
+        hash: e.path_hash.unwrap_or_else(|| wad_path_hash(&e.path)),
+        path: e.path.clone(),
+        game_wad: in_game(e),
+        data: e.data.clone(),
+        compression: e.compression,
+        uncompressed_size: e.uncompressed_size,
+        checksum: e.checksum,
+    };
+    let mut base_look: HashSet<PathBuf> = HashSet::new();
+    loop {
+        let (left_out, kept): (Vec<&WadAlignInput>, Vec<&WadAlignInput>) = entries
+            .iter()
+            .partition(|e| in_game(e).is_some_and(|wad| base_look.contains(&wad)));
+        let mut mod_entries: Vec<plan::ModEntry> = kept.into_iter().map(as_mod_entry).collect();
+        let mut first = plan::compute(&hosts, &mod_entries, cancel)?;
+        first.used.extend(taken.iter().cloned());
+        clock.lap(stats::Step::Own);
+        stats::record(|s| {
+            s.satisfied = first.satisfied as u64;
+            s.own = first.placements.len() as u64;
+            s.overflow = first.overflow.len() as u64;
+        });
+        if cancel.load(Ordering::Relaxed) {
+            return Err(InjectError::Cancelled);
+        }
+        let mut pass = carriers::run(game_dir, &hosts, &mut mod_entries, first, cancel)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(InjectError::Cancelled);
+        }
+        let lost = skin0::left_unplaced(&mod_entries, &pass);
+        if lost.is_empty() {
+            for entry in left_out {
+                pass.plan.overflow.push(mod_entries.len());
+                mod_entries.push(as_mod_entry(entry));
+            }
+            pass.base_look = !base_look.is_empty();
+            return Ok((hosts, mod_entries, pass));
+        }
+        for wad in &lost {
+            warn!(
+                wad = %wad.display(),
+                "The main skin BIN fits nowhere; this champion's files are left out and the game's own look is shown"
+            );
+        }
+        base_look.extend(lost);
     }
-    let pass = carriers::run(game_dir, &hosts, &mut mod_entries, first, cancel)?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err(InjectError::Cancelled);
-    }
-    Ok((hosts, mod_entries, pass))
 }
 
 fn mirror_twins(hosts: &host_index::HostIndex, placements: &mut Vec<plan::Placement>) {
