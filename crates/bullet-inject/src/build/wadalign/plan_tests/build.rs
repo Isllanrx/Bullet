@@ -1,6 +1,8 @@
 use super::*;
 use bullet_wad::align::SlotSpec;
 use bullet_wad::prop::{PropFile, serialize_prop_file};
+use bullet_wad::writer::{Payload, WadWriter, WriterEntry};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 fn make_inp(path: &str, path_hash: Option<u64>, data: &[u8]) -> WadAlignInput {
@@ -141,4 +143,78 @@ fn a_mod_that_reaches_no_slot_still_reports_what_it_lost() {
     assert!(patch.is_empty());
     assert_eq!(stats.entries, 1);
     assert_eq!(stats.unplaced.len(), 1);
+}
+
+fn archive(game: &Path, champion: &str, files: &[(&str, usize)]) {
+    let mut writer = WadWriter::default();
+    for (path, size) in files {
+        let stored = zstd::bulk::compress(&noise(*size, 1), 3).expect("zstd");
+        writer.insert(
+            wad_path_hash(path),
+            WriterEntry {
+                kind: 3,
+                subchunk_count: 0,
+                first_subchunk: 0,
+                uncompressed_size: *size as u64,
+                checksum: bullet_wad::hash::content_checksum(&stored),
+                payload: Payload::Memory(Arc::from(stored)),
+            },
+        );
+    }
+    let path = game.join(champion_wad(champion));
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+    std::fs::write(path, writer.to_bytes().expect("wad")).expect("write");
+}
+
+fn champion_wad(champion: &str) -> String {
+    format!("DATA/FINAL/Champions/{champion}.wad.client")
+}
+
+fn noise(len: usize, seed: u32) -> Vec<u8> {
+    let mut state = seed;
+    (0..len)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        })
+        .collect()
+}
+
+fn mod_file(champion: &str, path: &str, data: Vec<u8>) -> WadAlignInput {
+    WadAlignInput {
+        path: path.to_owned(),
+        path_hash: None,
+        wad_relpath: Some(PathBuf::from(champion_wad(champion))),
+        compression: bullet_wad::wad::CompressionType::Raw,
+        uncompressed_size: data.len(),
+        checksum: 7,
+        data,
+    }
+}
+
+#[test]
+fn a_champion_whose_main_skin_fits_nowhere_keeps_the_game_look_and_the_others_apply() {
+    let skin0 = "data/characters/ahri/skins/skin0.bin";
+    let ahri_mesh = "assets/characters/ahri/skins/base/ahri.skn";
+    let zed_mesh = "assets/characters/zed/skins/base/zed.skn";
+    let game = std::env::temp_dir().join(format!("bullet-base-look-{}", std::process::id()));
+    std::fs::remove_dir_all(&game).ok();
+    archive(&game, "Ahri", &[(skin0, 40), (ahri_mesh, 4_000)]);
+    archive(&game, "Zed", &[(zed_mesh, 4_000)]);
+    std::fs::write(game.join("League of Legends.exe"), b"exe").expect("exe");
+    let entries = [
+        mod_file("Ahri", skin0, noise(9_000, 2)),
+        mod_file("Ahri", ahri_mesh, noise(1_000, 3)),
+        mod_file("Zed", zed_mesh, noise(1_000, 4)),
+    ];
+
+    let built = build_patch(&game, &entries, &SlotKeys::new(), &AtomicBool::new(false));
+    std::fs::remove_dir_all(&game).ok();
+    let (patch, stats) = built.expect("patch");
+
+    let written: Vec<&Path> = patch.wads.keys().map(PathBuf::as_path).collect();
+    assert_eq!(written, [game.join(champion_wad("Zed")).as_path()]);
+    assert!(stats.base_look);
+    assert_eq!(stats.entries, 3);
+    assert_eq!(stats.unplaced.len(), 2, "{:?}", stats.unplaced);
 }

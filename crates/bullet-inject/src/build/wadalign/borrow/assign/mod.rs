@@ -41,6 +41,7 @@ struct Frame {
 
 struct Assignment<'a> {
     pool: &'a CandidatePool,
+    cancel: &'a AtomicBool,
     items: &'a [Item<'a>],
     fitting: Vec<Vec<usize>>,
     frames: Vec<Frame>,
@@ -80,10 +81,14 @@ fn frame_fits(len: usize, slot: &BorrowSlot) -> bool {
 }
 
 impl<'a> Assignment<'a> {
-    fn new(pool: &'a CandidatePool, items: &'a [Item<'a>]) -> Self {
+    fn new(pool: &'a CandidatePool, items: &'a [Item<'a>], cancel: &'a AtomicBool) -> Self {
+        let cancelled = || cancel.load(Ordering::Relaxed);
         let fitting: Vec<Vec<usize>> = items
             .iter()
             .map(|item| {
+                if cancelled() {
+                    return Vec::new();
+                }
                 let mut slots = pool.candidates(&HostNeed {
                     wad: None,
                     payload_len: item.payload.len(),
@@ -99,7 +104,7 @@ impl<'a> Assignment<'a> {
             .map(|(item, slots)| Frame {
                 tried: 1,
                 level: LEVELS[0],
-                len: if slots.is_empty() {
+                len: if slots.is_empty() || cancelled() {
                     usize::MAX
                 } else {
                     frame_len(item.payload, LEVELS[0])
@@ -108,6 +113,7 @@ impl<'a> Assignment<'a> {
             .collect();
         Self {
             pool,
+            cancel,
             items,
             fitting,
             frames,
@@ -118,6 +124,10 @@ impl<'a> Assignment<'a> {
             gone: HashSet::new(),
             refused: HashSet::new(),
         }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
     }
 
     fn open_slots(&self, item: usize) -> impl Iterator<Item = usize> + '_ {
@@ -144,7 +154,7 @@ impl<'a> Assignment<'a> {
     }
 
     fn refine(&mut self, item: usize) -> bool {
-        loop {
+        while !self.cancelled() {
             let frame = self.frames[item];
             let Some(&level) = LEVELS.get(frame.tried) else {
                 return false;
@@ -169,12 +179,15 @@ impl<'a> Assignment<'a> {
                 return true;
             }
         }
+        false
     }
 
     fn settle(&mut self, item: usize) {
         let mut waiting = vec![item];
         while let Some(item) = waiting.pop() {
-            while let Err(tree) = self.matching.place(item, &self.edges) {
+            while !self.cancelled()
+                && let Err(tree) = self.matching.place(item, &self.edges)
+            {
                 if self.refine(item)
                     || (self.every_tier && tree.iter().any(|other| self.refine(*other)))
                 {
@@ -261,7 +274,7 @@ impl<'a> Assignment<'a> {
         self.refused.extend(tight.map(|at| (item, at)));
     }
 
-    fn solve(&mut self, cancel: &AtomicBool) -> HashMap<usize, (usize, Vec<u8>)> {
+    fn solve(&mut self) -> HashMap<usize, (usize, Vec<u8>)> {
         for every_tier in [false, true] {
             self.every_tier = every_tier;
             self.link_all();
@@ -272,7 +285,7 @@ impl<'a> Assignment<'a> {
             }
         }
         let mut chunks: HashMap<usize, (usize, Vec<u8>)> = HashMap::new();
-        while !cancel.load(Ordering::Relaxed) {
+        while !self.cancelled() {
             self.drop_patched();
             let moved = (0..self.items.len()).find_map(|item| {
                 let at = self.matching.slot_of(item)?;
@@ -291,7 +304,8 @@ impl<'a> Assignment<'a> {
             self.link(item);
             self.settle(item);
         }
-        chunks.retain(|item, (at, _)| self.matching.slot_of(*item) == Some(*at));
+        let cancelled = self.cancelled();
+        chunks.retain(|item, (at, _)| !cancelled && self.matching.slot_of(*item) == Some(*at));
         chunks
     }
 }
@@ -301,8 +315,8 @@ pub fn host_items(
     items: &[Item<'_>],
     cancel: &AtomicBool,
 ) -> Vec<Result<Hosted, Refusal>> {
-    let mut assignment = Assignment::new(pool, items);
-    let mut chunks = assignment.solve(cancel);
+    let mut assignment = Assignment::new(pool, items, cancel);
+    let mut chunks = assignment.solve();
     let refusals: Vec<Refusal> = assignment
         .edges
         .iter()

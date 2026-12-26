@@ -208,3 +208,30 @@ fn a_plan_short_of_the_slots_another_mod_took_is_not_kept_as_its_own() {
     assert_eq!(again.slot_count(), alone.slot_count());
     assert!(plan(&fixture, true, &["ahri"]).origin.is_kept());
 }
+
+#[test]
+fn a_plan_that_left_a_champion_at_the_base_look_is_not_kept() {
+    let fixture = setup("base_look");
+    let skin0 = wad_path_hash("data/characters/ahri/skins/skin0.bin");
+    let mesh = wad_path_hash("assets/characters/ahri/skins/base/ahri.skn");
+    let data = fixture.game().join("DATA/FINAL/Champions/Ahri.wad.client");
+    game_archive(&data, &[skin0, mesh]);
+    let folder = fixture.mods().join("ahri");
+    std::fs::create_dir_all(folder.join("META")).expect("meta");
+    std::fs::write(folder.join("META/info.json"), "{}").expect("info");
+    let files = vec![
+        (skin0, noise(9_000, seed()), 9_000),
+        (mesh, noise(1_500, seed().wrapping_add(1)), 1_500),
+    ];
+    wad_many(&folder.join("WAD/Ahri.wad.client"), 0, files);
+    let other = vec![(ZED + 1, noise(1_500, seed().wrapping_add(2)), 1_500)];
+    wad_many(&folder.join("WAD/Zed.wad.client"), 0, other);
+
+    let outcome = warm(&fixture, &["ahri"]);
+
+    assert!(
+        matches!(&outcome, WarmOutcome::Done(report) if report.placed == 1 && !report.kept),
+        "{outcome:?}"
+    );
+    assert_eq!(files_in(&fixture.0.join("plans")), 0);
+}

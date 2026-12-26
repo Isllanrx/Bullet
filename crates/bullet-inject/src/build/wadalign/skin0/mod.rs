@@ -1,9 +1,11 @@
-use super::borrow::{BorrowSlot, CandidatePool};
+use super::borrow::{BorrowPass, BorrowSlot, CandidatePool};
 use super::host_index::{HostIndex, HostSlot};
 use super::plan::{ModEntry, Placement, dummy_index, pad_to_slot};
 use crate::error::InjectError;
 use bullet_wad::align::align_zstd_chunk;
 use bullet_wad::prop::split_prop;
+use std::collections::HashSet;
+use std::path::PathBuf;
 use tracing::info;
 
 const MAX_PARTS: usize = 4;
@@ -49,6 +51,18 @@ pub fn skin0_path_of(entry: &ModEntry) -> Option<String> {
         }
     }
     None
+}
+
+pub fn left_unplaced(entries: &[ModEntry], pass: &BorrowPass) -> HashSet<PathBuf> {
+    entries
+        .iter()
+        .filter(|entry| skin0_path_of(entry).is_some())
+        .filter(|entry| {
+            !pass.plan.placed_entries.contains(&entry.hash)
+                && !pass.unreferenced.contains(&entry.hash)
+        })
+        .filter_map(|entry| entry.game_wad.clone())
+        .collect()
 }
 
 fn stub_bytes(links: &[String]) -> Vec<u8> {
