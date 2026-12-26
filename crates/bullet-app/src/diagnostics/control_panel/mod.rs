@@ -194,6 +194,40 @@ pub fn league_process_elevated() -> Option<(String, u32)> {
     })
 }
 
+fn restartable_client_processes() -> Option<(Vec<(String, u32)>, bool)> {
+    let running =
+        bullet_platform::process::ProcessFinder::find_all_processes(RIOT_STACK_EXES).ok()?;
+    let tencent_install = bullet_platform::paths::discover_game_dir()
+        .is_some_and(|dir| bullet_platform::sealed_client::is_tencent_game_dir(&dir));
+    Some(split_restartable(
+        running,
+        |pid| {
+            bullet_platform::process::ProcessFinder::get_process_path(pid)
+                .ok()
+                .flatten()
+        },
+        tencent_install,
+    ))
+}
+
+fn split_restartable(
+    running: Vec<(String, u32)>,
+    path_of: impl Fn(u32) -> Option<PathBuf>,
+    unknown_is_tencent: bool,
+) -> (Vec<(String, u32)>, bool) {
+    let before = running.len();
+    let restartable: Vec<(String, u32)> = running
+        .into_iter()
+        .filter(|(_, pid)| {
+            !path_of(*pid).map_or(unknown_is_tencent, |path| {
+                bullet_platform::sealed_client::looks_tencent(&path)
+            })
+        })
+        .collect();
+    let left = restartable.len() != before;
+    (restartable, left)
+}
+
 fn find_riot_client_services_exe(running: &[(String, u32)]) -> Option<PathBuf> {
     for (name, pid) in running {
         if name.eq_ignore_ascii_case("RiotClientServices.exe")
@@ -231,8 +265,7 @@ pub fn de_elevate_riot_client(allow_close_league: bool) -> usize {
     ) {
         return 0;
     }
-    let Ok(running) = bullet_platform::process::ProcessFinder::find_all_processes(RIOT_STACK_EXES)
-    else {
+    let Some((running, _)) = restartable_client_processes() else {
         return 0;
     };
     let elevated_procs: Vec<(String, u32)> = running
@@ -298,3 +331,52 @@ pub fn tools_present(files: &[PathBuf]) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+
+    fn running() -> Vec<(String, u32)> {
+        vec![
+            ("LeagueClient.exe".into(), 1),
+            ("LeagueClientUx.exe".into(), 2),
+            ("RiotClientServices.exe".into(), 3),
+        ]
+    }
+
+    fn path_of(pid: u32) -> Option<PathBuf> {
+        match pid {
+            1 => Some(r"D:\WeGameApps\lol\LeagueClient\LeagueClient.exe".into()),
+            2 => Some(r"D:\WeGameApps\lol\LeagueClient\LeagueClientUx.exe".into()),
+            _ => Some(r"C:\Riot Games\Riot Client\RiotClientServices.exe".into()),
+        }
+    }
+
+    #[test]
+    fn a_tencent_client_is_never_among_the_processes_to_restart() {
+        let (restartable, left) = split_restartable(running(), path_of, false);
+        assert_eq!(restartable, vec![("RiotClientServices.exe".to_owned(), 3)]);
+        assert!(left);
+    }
+
+    #[test]
+    fn the_user_is_told_to_restart_a_tencent_client_through_wegame() {
+        let text = bullet_platform::i18n::Language::English.text();
+        let mut report = RepairClientReport::default();
+        assert!(!format_client_feedback(&report, text).1.contains("WeGame"));
+        report.tencent_client_left = true;
+        assert!(format_client_feedback(&report, text).1.contains("WeGame"));
+    }
+
+    #[test]
+    fn an_unreadable_process_is_left_only_on_a_tencent_install() {
+        assert_eq!(
+            split_restartable(running(), |_| None, true),
+            (Vec::new(), true)
+        );
+        assert_eq!(
+            split_restartable(running(), |_| None, false),
+            (running(), false)
+        );
+    }
+}

@@ -231,6 +231,7 @@ pub(crate) static JAPANESE: Text = Text {
     panel_repair_client_running: "クライアントキャッシュとオーバーレイ状態を削除し、ブリッジをリセットしています…",
     panel_repair_client_done: "クライアントを修復しました: キャッシュ {caches} 件を削除し、次の対戦に向けてブリッジの準備が完了しました。",
     panel_repair_client_partial: "クライアントを一部修復しました（キャッシュ {caches} 件削除）が、一部のファイルが使用中でした: {error}",
+    panel_repair_client_wegame: "中国版（Tencent）クライアントは終了していません。閉じてから WeGame で起動し直してください。",
     panel_stats_title: "スキン成績",
     panel_stats_empty: "対戦をプレイすると、スキンごとの勝利数・敗北数・勝率が記録されます。",
     panel_stats_games: "戦",

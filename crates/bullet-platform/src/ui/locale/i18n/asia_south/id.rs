@@ -231,6 +231,7 @@ pub(crate) static INDONESIAN: Text = Text {
     panel_repair_client_running: "Membersihkan cache klien, status overlay, dan mengatur ulang bridge…",
     panel_repair_client_done: "Klien diperbaiki: {caches} cache dibersihkan dan bridge siap untuk pertandingan berikutnya.",
     panel_repair_client_partial: "Klien sebagian diperbaiki ({caches} cache dibersihkan), tetapi beberapa berkas sedang digunakan: {error}",
+    panel_repair_client_wegame: "Klien Tiongkok (Tencent) dibiarkan terbuka: tutup lalu jalankan lagi dari WeGame.",
     panel_stats_title: "Performa skin",
     panel_stats_empty: "Mainkan satu pertandingan untuk melacak kemenangan, kekalahan, dan rasio kemenangan per skin.",
     panel_stats_games: "pertandingan",

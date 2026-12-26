@@ -231,6 +231,7 @@ pub(crate) static SWEDISH: Text = Text {
     panel_repair_client_running: "Rensar klientcache och överläggsstatus samt återställer bryggan…",
     panel_repair_client_done: "Klienten reparerad: {caches} cacheminnen rensade och bryggan redo för nästa match.",
     panel_repair_client_partial: "Klienten delvis reparerad ({caches} cacheminnen rensade), men vissa filer användes: {error}",
+    panel_repair_client_wegame: "Den kinesiska klienten (Tencent) lämnades öppen: stäng den och starta den igen via WeGame.",
     panel_stats_title: "Skinstatistik",
     panel_stats_empty: "Spela en match för att följa vinster, förluster och vinstprocent per skin.",
     panel_stats_games: "matcher",

@@ -231,6 +231,7 @@ pub(crate) static ROMANIAN: Text = Text {
     panel_repair_client_running: "Se șterg memoriile cache ale clientului, starea overlay-ului și se resetează puntea…",
     panel_repair_client_done: "Client reparat: {caches} cache-uri șterse și puntea este pregătită pentru următorul meci.",
     panel_repair_client_partial: "Client reparat parțial ({caches} cache-uri șterse), dar unele fișiere erau utilizate: {error}",
+    panel_repair_client_wegame: "Clientul chinezesc (Tencent) a rămas deschis: închide-l și pornește-l din nou din WeGame.",
     panel_stats_title: "Performanța skinurilor",
     panel_stats_empty: "Joacă un meci pentru a urmări victoriile, înfrângerile și rata de câștig pentru fiecare skin.",
     panel_stats_games: "meciuri",

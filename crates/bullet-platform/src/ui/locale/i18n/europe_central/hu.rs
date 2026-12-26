@@ -231,6 +231,7 @@ pub(crate) static HUNGARIAN: Text = Text {
     panel_repair_client_running: "Kliens gyorsítótárak és átfedés állapotának törlése, valamint a híd visszaállítása…",
     panel_repair_client_done: "Kliens javítva: {caches} gyorsítótár törölve, és a híd készen áll a következő meccsre.",
     panel_repair_client_partial: "A kliens részben javítva ({caches} gyorsítótár törölve), de néhány fájl használatban volt: {error}",
+    panel_repair_client_wegame: "A kínai (Tencent) kliens nyitva maradt: zárd be, majd indítsd újra a WeGame-ből.",
     panel_stats_title: "Kinézet statisztikák",
     panel_stats_empty: "Játssz egy meccset, hogy kövesd a győzelmeket, vereségeket és a győzelmi arányt kinézetenként.",
     panel_stats_games: "meccs",

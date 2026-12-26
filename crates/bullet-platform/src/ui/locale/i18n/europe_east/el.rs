@@ -231,6 +231,7 @@ pub(crate) static GREEK: Text = Text {
     panel_repair_client_running: "Εκκαθάριση προσωρινής μνήμης client, κατάστασης επικάλυψης και επαναφορά γέφυρας…",
     panel_repair_client_done: "Ο client επιδιορθώθηκε: {caches} προσωρινές μνήμες εκκαθαρίστηκαν και η γέφυρα είναι έτοιμη για τον επόμενο αγώνα.",
     panel_repair_client_partial: "Ο client επιδιορθώθηκε μερικώς ({caches} προσωρινές μνήμες εκκαθαρίστηκαν), αλλά ορισμένα αρχεία χρησιμοποιούνταν: {error}",
+    panel_repair_client_wegame: "Ο κινεζικός client (Tencent) έμεινε ανοιχτός: κλείστε τον και ανοίξτε τον ξανά από το WeGame.",
     panel_stats_title: "Απόδοση αμφιέσεων",
     panel_stats_empty: "Παίξε έναν αγώνα για να παρακολουθείς νίκες, ήττες και ποσοστό νικών ανά αμφίεση.",
     panel_stats_games: "αγώνες",

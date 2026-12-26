@@ -231,6 +231,7 @@ pub(crate) static KOREAN: Text = Text {
     panel_repair_client_running: "클라이언트 캐시 및 오버레이 상태를 지우고 브리지를 초기화하는 중…",
     panel_repair_client_done: "클라이언트 복구 완료: 캐시 {caches}개를 삭제했으며 다음 대전을 위한 브리지가 준비되었습니다.",
     panel_repair_client_partial: "클라이언트를 부분적으로 복구했습니다 (캐시 {caches}개 삭제). 일부 파일이 사용 중이었습니다: {error}",
+    panel_repair_client_wegame: "중국(Tencent) 클라이언트는 그대로 두었습니다. 종료한 뒤 WeGame에서 다시 실행하세요.",
     panel_stats_title: "스킨 전적",
     panel_stats_empty: "게임을 플레이하면 스킨별 승, 패, 승률이 기록됩니다.",
     panel_stats_games: "게임",
