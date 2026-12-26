@@ -30,6 +30,13 @@ struct MapWad {
     named: HashMap<u64, Names>,
 }
 
+fn checkpoint(cancel: &AtomicBool) -> Result<(), WadError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(WadError::Cancelled);
+    }
+    Ok(())
+}
+
 enum Completion {
     NotNeeded,
     Completed {
@@ -43,6 +50,7 @@ enum Completion {
 pub(super) fn complete_map_materials(
     game: &GameIndexMap,
     queue: &mut [ModIndex],
+    cancel: &AtomicBool,
 ) -> Result<(), InjectError> {
     for (mount, game_wad) in game {
         let list = wad_path_hash(&format!("data/maps/shipping/{mount}/{mount}.bin"));
@@ -53,12 +61,14 @@ pub(super) fn complete_map_materials(
         if replaced.is_empty() {
             continue;
         }
-        let failed = |e: WadError| {
-            InjectError::Overlay(format!(
-                "could not read the map materials of '{}': {e}",
+        let failed = |e: WadError| match e {
+            WadError::Cancelled => InjectError::Cancelled,
+            other => InjectError::Overlay(format!(
+                "could not read the map materials of '{}': {other}",
                 game_wad.path.display()
-            ))
+            )),
         };
+        checkpoint(cancel).map_err(failed)?;
         let (mut wad, maps) = MapWad::open(&game_wad.path, list).map_err(failed)?;
         let mut slots: BTreeMap<Option<usize>, Vec<&MapFiles>> = BTreeMap::new();
         for map in maps.iter().filter(|map| replaced.contains(&map.geometry)) {
@@ -66,7 +76,7 @@ pub(super) fn complete_map_materials(
             slots.entry(offset).or_default().push(map);
         }
         for maps in slots.values() {
-            complete_slot(&mut wad, maps, queue).map_err(failed)?;
+            complete_slot(&mut wad, maps, queue, cancel).map_err(failed)?;
         }
     }
     Ok(())
@@ -96,13 +106,15 @@ fn complete_slot(
     wad: &mut MapWad,
     maps: &[&MapFiles],
     queue: &mut [ModIndex],
+    cancel: &AtomicBool,
 ) -> Result<(), WadError> {
     let mut completed = Vec::new();
     for map in maps {
+        checkpoint(cancel)?;
         let Some((mod_name, geometry)) = winner(queue, map.geometry) else {
             continue;
         };
-        let completion = match wad.completion(map, geometry, queue) {
+        let completion = match wad.completion(map, geometry, queue, cancel) {
             Err(WadError::InvalidProp(reason)) => Completion::Refused(reason),
             other => other?,
         };
@@ -184,6 +196,7 @@ impl MapWad {
         map: &MapFiles,
         geometry: &WriterEntry,
         queue: &[ModIndex],
+        cancel: &AtomicBool,
     ) -> Result<Completion, WadError> {
         let Payload::Memory(stored) = &geometry.payload else {
             return Ok(Completion::NotNeeded);
@@ -215,6 +228,7 @@ impl MapWad {
             if missing.is_empty() {
                 break;
             }
+            checkpoint(cancel)?;
             take_from(self.materials(*donor)?, &mut file, &mut missing)?;
         }
         if !missing.is_empty() {
@@ -233,6 +247,7 @@ impl MapWad {
         let Some(slot) = self.slot(map.materials) else {
             return Ok(Completion::NotNeeded);
         };
+        checkpoint(cancel)?;
         if has_room(&file, &slot)? {
             return Ok(Completion::Completed {
                 file,
@@ -241,7 +256,7 @@ impl MapWad {
             });
         }
         let game_named = self.game_names(map.geometry)?;
-        match drop_unnamed(&file, &wanted, &game_named, &slot)? {
+        match drop_unnamed(&file, &wanted, &game_named, &slot, cancel)? {
             Some(smaller) if !smaller.game_needs || self.geometry_is_placed(map, queue) => {
                 Ok(Completion::Completed {
                     file: smaller.file,

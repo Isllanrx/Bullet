@@ -224,9 +224,41 @@ fn found(
     Some((dir, source))
 }
 
-#[must_use]
-pub fn discover_game_dir_with_source() -> Option<(PathBuf, &'static str)> {
-    let mut notes = Vec::new();
+fn installed_game_dir(
+    chosen: Option<PathBuf>,
+    registered: Vec<PathBuf>,
+    seen: Option<PathBuf>,
+    notes: &mut Vec<String>,
+) -> Option<(PathBuf, &'static str)> {
+    if let Some(dir) = chosen.filter(|d| is_valid_game_dir(d)) {
+        return Some((dir, "user_choice"));
+    }
+    for install in registered {
+        match normalize_game_dir(&install) {
+            Some(dir) => return Some((dir, "riot_client_installs")),
+            None => notes.push(format!(
+                "registered install {} is not a game install",
+                install.display()
+            )),
+        }
+    }
+    seen.filter(|d| is_valid_game_dir(d))
+        .map(|dir| (dir, "last_seen"))
+}
+
+fn game_dir_for(
+    running: Option<PathBuf>,
+    chosen: Option<PathBuf>,
+    cached: &Path,
+    discover: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    running
+        .or_else(|| chosen.filter(|d| is_valid_game_dir(d)))
+        .or_else(|| normalize_game_dir(cached))
+        .or_else(discover)
+}
+
+fn running_install(notes: &mut Vec<String>) -> Option<(PathBuf, &'static str)> {
     for exe in crate::game_version::GAME_EXES
         .into_iter()
         .chain(crate::game_version::CLIENT_EXES)
@@ -235,7 +267,7 @@ pub fn discover_game_dir_with_source() -> Option<(PathBuf, &'static str)> {
             Ok(Some(path)) => match path.parent().and_then(normalize_game_dir) {
                 Some(valid) => {
                     super::game_choice::remember_seen_game_dir(&valid);
-                    return found(valid, exe, &notes);
+                    return Some((valid, exe));
                 }
                 None => notes.push(format!(
                     "{exe} runs from {}, which is not a game install",
@@ -246,20 +278,34 @@ pub fn discover_game_dir_with_source() -> Option<(PathBuf, &'static str)> {
             Err(e) => notes.push(format!("{exe} lookup failed: {e}")),
         }
     }
-    for install in riot_installs(&mut notes) {
-        match normalize_game_dir(&install) {
-            Some(dir) => return found(dir, "riot_client_installs", &notes),
-            None => notes.push(format!(
-                "registered install {} is not a game install",
-                install.display()
-            )),
-        }
+    None
+}
+
+#[must_use]
+pub fn current_game_dir(cached: &Path) -> Option<PathBuf> {
+    let running = running_install(&mut Vec::new()).map(|(dir, _)| dir);
+    game_dir_for(
+        running,
+        super::game_choice::chosen_game_dir(),
+        cached,
+        discover_game_dir,
+    )
+}
+
+#[must_use]
+pub fn discover_game_dir_with_source() -> Option<(PathBuf, &'static str)> {
+    let mut notes = Vec::new();
+    if let Some((dir, exe)) = running_install(&mut notes) {
+        return found(dir, exe, &notes);
     }
-    if let Some(dir) = super::game_choice::chosen_game_dir().filter(|d| is_valid_game_dir(d)) {
-        return found(dir, "user_choice", &notes);
-    }
-    if let Some(dir) = super::game_choice::seen_game_dir().filter(|d| is_valid_game_dir(d)) {
-        return found(dir, "last_seen", &notes);
+    let registered = riot_installs(&mut notes);
+    if let Some((dir, source)) = installed_game_dir(
+        super::game_choice::chosen_game_dir(),
+        registered,
+        super::game_choice::seen_game_dir(),
+        &mut notes,
+    ) {
+        return found(dir, source, &notes);
     }
     remember_miss(&notes.join("; "));
     None

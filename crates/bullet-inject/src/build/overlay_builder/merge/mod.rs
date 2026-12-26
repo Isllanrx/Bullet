@@ -18,12 +18,17 @@ pub(super) fn add_overlay_mod(
     for (mount, content) in &index.mounts {
         let base_name = match game.get(mount) {
             Some(_) => mount.clone(),
-            None => find_by_overlap(game, &content.entries).ok_or_else(|| {
-                InjectError::Overlay(format!(
-                    "mod '{}': no game WAD for '{mount}' (no name match, no shared entry)",
-                    index.name
-                ))
-            })?,
+            None => match find_by_overlap(game, &content.entries) {
+                Some(found) => found,
+                None => {
+                    debug!(
+                        mod_name = %index.name,
+                        mount = %mount,
+                        "Nothing left in this mount replaces a game entry; it is not merged"
+                    );
+                    continue;
+                }
+            },
         };
 
         let (entries, identical) =

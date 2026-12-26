@@ -318,3 +318,38 @@ async fn the_running_game_is_reached_without_the_environment_proxy() {
     assert_eq!(proxied.load(std::sync::atomic::Ordering::SeqCst), 0);
     assert!(reached.load(std::sync::atomic::Ordering::SeqCst) > 0);
 }
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("captured").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_missing_game_log_folder_is_reported_once_with_the_folder_that_was_tried() {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let game = std::env::temp_dir()
+        .join(format!("bullet_no_logs_{}", std::process::id()))
+        .join("Game");
+    tracing::subscriber::with_default(subscriber, || {
+        super::logs::report_game_log(&game, SystemTime::now());
+        super::logs::report_game_log(&game, SystemTime::now());
+    });
+    let text = String::from_utf8(captured.0.lock().expect("captured").clone()).expect("utf8");
+    assert_eq!(text.matches("has no log folder").count(), 1, "{text}");
+    assert!(text.contains("GameLogs"), "{text}");
+}

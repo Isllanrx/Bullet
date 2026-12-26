@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::build::wadalign;
+use crate::build::wadalign::{self, SlotKeys, kept};
 use crate::error::InjectError;
 use crate::pipeline::PipelineConfig;
 
@@ -62,7 +62,7 @@ pub async fn warm_plan(
     let mods_dir = config.overlay_config.mods_dir.clone();
     let mods = mods.to_vec();
     tokio::task::spawn_blocking(move || {
-        let store = wadalign::kept::plans_folder();
+        let store = kept::plans_folder();
         let (outcome, wads) = plan_ahead(store, &game_dir, &mods_dir, &mods, &cancel)?;
         Ok(match outcome {
             WarmOutcome::Done(report) => {
@@ -73,6 +73,22 @@ pub async fn warm_plan(
     })
     .await
     .map_err(|e| InjectError::Process(format!("wadalign warm task panicked: {e}")))?
+}
+
+pub async fn warm_spare(
+    config: &PipelineConfig,
+    mods: &[String],
+    cancel: Arc<AtomicBool>,
+) -> Result<WarmOutcome, InjectError> {
+    let game_dir = bullet_platform::paths::normalize_game_dir(&config.overlay_config.game_dir)
+        .unwrap_or_else(|| config.overlay_config.game_dir.clone());
+    let mods_dir = config.overlay_config.mods_dir.clone();
+    let mods = mods.to_vec();
+    tokio::task::spawn_blocking(move || {
+        plan_spare(kept::plans_folder(), &game_dir, &mods_dir, &mods, &cancel)
+    })
+    .await
+    .map_err(|e| InjectError::Process(format!("wadalign spare warm task panicked: {e}")))?
 }
 
 pub fn warm_blocking(
@@ -92,12 +108,7 @@ pub(super) fn plan_ahead(
     cancel: &AtomicBool,
 ) -> Result<(WarmOutcome, Vec<PathBuf>), InjectError> {
     let gate = plan_gate();
-    if cancel.load(Ordering::Relaxed) || an_arm_runs() {
-        return Err(InjectError::Cancelled);
-    }
-    if crate::ltf::sources::is_prepared()
-        || patched_under(&wadalign::scan_unrestored(game_dir), game_dir)
-    {
+    if patch_on_disk(game_dir, cancel)? {
         return Ok((WarmOutcome::PatchOnDisk, Vec::new()));
     }
     wadalign::stats::begin();
@@ -120,6 +131,64 @@ pub(super) fn plan_ahead(
     };
     let wads = planned.patch.wads.keys().cloned().collect();
     Ok((WarmOutcome::Done(report), wads))
+}
+
+fn patch_on_disk(game_dir: &Path, cancel: &AtomicBool) -> Result<bool, InjectError> {
+    if cancel.load(Ordering::Relaxed) || an_arm_runs() {
+        return Err(InjectError::Cancelled);
+    }
+    Ok(crate::ltf::sources::is_prepared()
+        || patched_under(&wadalign::scan_unrestored(game_dir), game_dir))
+}
+
+pub(super) fn plan_spare(
+    store: Option<&Path>,
+    game_dir: &Path,
+    mods_dir: &Path,
+    mods: &[String],
+    cancel: &AtomicBool,
+) -> Result<WarmOutcome, InjectError> {
+    let _gate = plan_gate();
+    if patch_on_disk(game_dir, cancel)? {
+        return Ok(WarmOutcome::PatchOnDisk);
+    }
+    let found = store.and_then(|dir| {
+        let key = super::plan::current_key(game_dir, mods_dir, mods, cancel)?;
+        Some((dir, key))
+    });
+    let Some((dir, key)) = found else {
+        return Ok(WarmOutcome::Done(WarmReport::default()));
+    };
+    if kept::is_kept(dir, key) {
+        return Ok(WarmOutcome::Done(WarmReport {
+            reused: true,
+            kept: true,
+            ..WarmReport::default()
+        }));
+    }
+    wadalign::stats::begin();
+    let taken = SlotKeys::new();
+    let planned = super::plan::plan_now(game_dir, mods_dir, mods, Some(key), &taken, cancel);
+    let stats = wadalign::stats::finish();
+    let (fresh, entries) = planned?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(InjectError::Cancelled);
+    }
+    let kept = fresh.key.is_some_and(|key| {
+        matches!(
+            kept::store_spare(dir, key, &fresh.patch),
+            kept::Kept::Written(_) | kept::Kept::Present
+        )
+    });
+    Ok(WarmOutcome::Done(WarmReport {
+        entries,
+        placed: fresh.patch.slot_count(),
+        hits: stats.align.mem_hits + stats.align.disk_hits,
+        misses: stats.align.misses,
+        own_ms: stats.step_ms(wadalign::stats::Step::Own),
+        kept,
+        ..WarmReport::default()
+    }))
 }
 
 fn ready_files(

@@ -9,14 +9,25 @@ pub(crate) struct Markers {
 }
 
 impl StandardChampion {
-    pub(crate) fn animations(&self, links: &[String]) -> Result<Animations, ClassicError> {
+    pub(crate) fn animations(
+        &self,
+        links: &[String],
+        wad_root: &Path,
+    ) -> Result<Animations, ClassicError> {
         let mut out = Vec::new();
         for link in links {
             let path = link.to_ascii_lowercase();
             if !path.contains("/animations/") {
                 continue;
             }
-            if let Some(bytes) = self.wad.read(wad_path_hash(&path))? {
+            let bytes = match std::fs::read(wad_root.join(&path)) {
+                Ok(repaired) => Some(repaired),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    self.wad.read(wad_path_hash(&path))?
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if let Some(bytes) = bytes {
                 out.push((path, bytes));
             }
         }
@@ -50,30 +61,41 @@ impl StandardChampion {
         links: &[String],
         markers: usize,
         copies: &[(String, String)],
-    ) -> Result<Vec<u8>, ClassicError> {
+        hidden: &BTreeSet<u32>,
+    ) -> Result<(Vec<u8>, Vec<String>), ClassicError> {
+        let kept = |skn| Ok((skn, Vec::new()));
         let wanted = crate::form_marker::parts_over_limit(&skn, markers + copies.len());
         if wanted == 0 {
-            return Ok(skn);
+            return kept(skn);
         }
         let mut uses = crate::part_join::PartUses::default();
         uses.add(source)?;
         for link in links {
             let Some(bytes) = self.wad.read(wad_path_hash(&link.to_ascii_lowercase()))? else {
                 debug!(alias = %self.alias, file = %link, "Mesh parts not joined: a linked file is not in the archive of the champion");
-                return Ok(skn);
+                return kept(skn);
             };
             uses.add(&bytes)?;
         }
-        let copied = |part: &str| copies.iter().any(|(s, _)| s.eq_ignore_ascii_case(part));
-        let joined = crate::part_join::join_parts(&skn, wanted, |a, b| {
-            !copied(a) && !copied(b) && uses.always_together(prop_key_hash(a), prop_key_hash(b))
-        })?;
-        let Some(crate::part_join::Joined { mesh, parts }) = joined else {
-            debug!(alias = %self.alias, wanted, "Mesh parts not joined: too few of them always appear together");
-            return Ok(skn);
+        let rules = crate::part_join::PartRules {
+            copies: |part: &str| {
+                copies
+                    .iter()
+                    .filter(|(s, _)| s.eq_ignore_ascii_case(part))
+                    .count()
+            },
+            together: |a: &str, b: &str| uses.always_together(prop_key_hash(a), prop_key_hash(b)),
+            unseen: |part: &str| {
+                let part = prop_key_hash(part);
+                hidden.contains(&part) && uses.never_drawn(part)
+            },
         };
-        debug!(alias = %self.alias, parts = ?parts, "Mesh parts that always appear together joined to make room for the forms");
-        Ok(mesh)
+        let Some(joined) = crate::part_join::join_parts(&skn, wanted, &rules)? else {
+            debug!(alias = %self.alias, wanted, "Mesh parts not joined: too few of them always appear together or are never drawn");
+            return kept(skn);
+        };
+        info!(alias = %self.alias, parts = ?joined.parts, "Mesh parts that always appear together, or that nothing ever draws, gave their room to the forms");
+        Ok((joined.mesh, joined.parts))
     }
 
     pub(crate) fn cycle_markers(
@@ -119,6 +141,7 @@ impl StandardChampion {
             Some(_) => crate::form_transition::situation_keys(source)?,
             None => BTreeSet::new(),
         };
+        let mut bones = None;
         for (path, bytes) in &animations.0 {
             let transitioned;
             let swaps = match merged {
@@ -141,7 +164,18 @@ impl StandardChampion {
             let build =
                 |joints| crate::form_graph::build_form_graph(bytes, graph, swaps, markers, joints);
             let built = match (build(merged.map(|m| m.joints))?, merged) {
-                (None, None) => build(Some(self.bone_names(source)?.len()))?,
+                (None, None) => {
+                    let joints = *bones.get_or_insert_with(|| {
+                        self.bone_names(source)
+                            .inspect_err(|e| warn!(alias = %self.alias, error = %e, "Skeleton unreadable; only graphs with their own bone masks can take the form cycle"))
+                            .ok()
+                            .map(|names| names.len())
+                    });
+                    match joints {
+                        Some(_) => build(joints)?,
+                        None => None,
+                    }
+                }
                 (built, _) => built,
             };
             if let Some((graph_bin, _)) = built {

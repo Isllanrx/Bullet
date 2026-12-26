@@ -1,10 +1,12 @@
 use super::*;
+use bullet_core::mods::{ModCategory, ModPackage, ModSource};
 
 fn installed_mod(id: &str, skin: bool, bytes: u64) -> LibraryMod {
     LibraryMod {
         id: id.to_owned(),
         skin,
         bytes,
+        stamp: 0,
     }
 }
 
@@ -71,7 +73,7 @@ fn nothing_is_planned_ahead_once_champion_select_starts() {
             std::time::Instant::now(),
             vec![installed_mod("bullet:maps/Rift", false, 1)],
         )),
-        plans: Vec::new(),
+        ..Library::default()
     };
     let mut state = bullet_core::state::AppState {
         lcu_connected: true,
@@ -83,4 +85,44 @@ fn nothing_is_planned_ahead_once_champion_select_starts() {
     assert!(library.selection_of(picks[0].0).is_some());
     state.phase = GamePhase::ChampSelect;
     assert!(library.picks(&[], &state).is_empty());
+}
+
+#[test]
+fn a_mod_installed_as_a_folder_weighs_what_its_files_weigh() {
+    let root = std::env::temp_dir().join(format!("bullet_library_folder_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root); // ignore-ok: the fixture may not exist yet
+    std::fs::create_dir_all(root.join("WAD").join("Zed.wad.client")).expect("folders");
+    std::fs::write(
+        root.join("WAD").join("Zed.wad.client").join("a"),
+        [0u8; 700],
+    )
+    .expect("a");
+    std::fs::write(root.join("WAD").join("b"), [0u8; 300]).expect("b");
+    let weighed = content_of(&root).expect("content");
+    assert_eq!(weighed.bytes, 1000);
+    std::fs::write(root.join("WAD").join("b"), [0u8; 301]).expect("b");
+    assert_ne!(content_of(&root).expect("content").stamp, weighed.stamp);
+    let entry = ModEntry {
+        id: "bullet:maps/folder".into(),
+        name: "folder".into(),
+        category: ModCategory::Map,
+        source: ModSource::Bullet,
+        path: root.clone(),
+        package: ModPackage::Directory,
+        description: None,
+    };
+    assert_eq!(LibraryMod::of(&entry, false).bytes, 1001);
+    let _ = std::fs::remove_dir_all(&root); // ignore-ok: fixture cleanup
+}
+
+#[test]
+fn a_library_that_changed_on_disk_is_reported_once() {
+    let mut library = Library::default();
+    library.relist(vec![installed_mod("bullet:maps/Rift", false, 1)]);
+    assert!(!library.take_changed(), "the first listing is not a change");
+    library.relist(vec![installed_mod("bullet:maps/Rift", false, 1)]);
+    assert!(!library.take_changed());
+    library.relist(vec![installed_mod("bullet:maps/Rift", false, 2)]);
+    assert!(library.take_changed());
+    assert!(!library.take_changed());
 }
