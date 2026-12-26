@@ -6,7 +6,9 @@ use bullet_wad::prop::{parse_prop_file, serialize_prop_file};
 use super::{SpellState, has_buff};
 use crate::clip_alias::{clip_entries, clip_keys, spell_slot_clip};
 use crate::error::ClassicError;
-use crate::gear_toggle::{bin_error, clip_at, clip_refs, h, hash_value, named, pointer};
+use crate::gear_toggle::{
+    ClipEntries, bin_error, clip_at, clip_refs, h, hash_value, named, pointer, rename_refs,
+};
 
 const PRIME: u32 = 0x0100_0193;
 const PRIME_INVERSE: u32 = 0x359c_449b;
@@ -114,6 +116,30 @@ pub(super) fn conditional(updater: Value, during: u32, otherwise: u32) -> Value 
     )
 }
 
+pub(super) fn cut_loops(entries: &mut ClipEntries, branches: [u32; 2], clip: u32, kept: u32) {
+    let mut queue = branches.to_vec();
+    let mut seen = BTreeSet::new();
+    let mut refs = Vec::new();
+    while let Some(next) = queue.pop() {
+        if !seen.insert(next) {
+            continue;
+        }
+        let Some(at) = clip_at(entries, next) else {
+            continue;
+        };
+        refs.clear();
+        clip_refs(&entries[at].1, &mut refs);
+        if refs.contains(&clip) {
+            let renames = BTreeMap::from([(clip, kept)]);
+            for (_, other) in entries.iter_mut() {
+                rename_refs(other, &renames);
+            }
+            return;
+        }
+        queue.extend_from_slice(&refs);
+    }
+}
+
 fn uncovered(
     suffix: &[u8],
     spells: &[(usize, u32)],
@@ -149,14 +175,14 @@ pub fn clip_family(
         return Ok(Err("no_graph"));
     };
     let mut graph = tree::parse_fields(&file.entries[at].body).map_err(bin_error)?;
+    let mut used = Vec::new();
+    for field in &graph {
+        clip_refs(&field.value, &mut used);
+    }
     let Some(entries) = clip_entries(&mut graph) else {
         return Ok(Err("no_clips"));
     };
     let present: BTreeSet<u32> = entries.iter().filter_map(|(k, _)| k.as_u32()).collect();
-    let mut used = Vec::new();
-    for (_, clip) in entries.iter() {
-        clip_refs(clip, &mut used);
-    }
     let unused: BTreeSet<u32> = present
         .iter()
         .copied()
@@ -200,6 +226,7 @@ pub fn clip_family(
             continue;
         };
         let kept = h(&format!("Bullet/Resting_{clip:08x}"));
+        cut_loops(entries, [variant, kept], clip, kept);
         let original = std::mem::replace(
             &mut entries[at].1,
             conditional(while_buff(&state.script), variant, kept),

@@ -33,6 +33,7 @@ pub struct Model<'a> {
     pub bones: &'a [String],
     pub parts: &'a [String],
     pub record: &'a [u8],
+    pub clips: &'a BTreeSet<u32>,
 }
 
 #[must_use]
@@ -146,12 +147,21 @@ fn missing_from_model(
     if !named_parts.all(|part| model.parts.iter().any(|own| own.eq_ignore_ascii_case(part))) {
         return Ok(Some("special_look_part_missing"));
     }
+    let played = match &look.when {
+        When::ClipPlays(clip) => vec![*clip],
+        When::PlayingWithout { clips, without } => [*clips, *without].concat(),
+        _ => Vec::new(),
+    };
+    if !played.iter().all(|clip| model.clips.contains(clip)) {
+        return Ok(Some("special_look_clip_missing"));
+    }
     let buffs = match &look.when {
         When::AnyBuff(buffs) => *buffs,
         When::WithoutBuff(buff) | When::FormWithBuff { buff, .. } => std::slice::from_ref(buff),
+        When::Stacks { script, .. } => std::slice::from_ref(script),
         _ => return Ok(None),
     };
-    let declared = !matches!(look.when, When::FormWithBuff { .. });
+    let declared = matches!(look.when, When::AnyBuff(_) | When::WithoutBuff(_));
     let known = scripts(model.record)?;
     let all_known = buffs.iter().all(|buff| {
         known
