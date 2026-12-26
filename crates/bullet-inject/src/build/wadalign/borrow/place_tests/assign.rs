@@ -110,3 +110,14 @@ fn a_bank_repeated_under_two_names_takes_one_donor() {
     assert_eq!(outcome.placements.len(), 1);
     assert_eq!(outcome.redirects.len(), 2);
 }
+
+#[test]
+fn a_static_mesh_gets_the_large_slot_before_a_texture_that_can_shrink() {
+    let mut pool = pool_of(&[spec(250_000, 262_156)]);
+    let mut mesh = b"r3d2Mesh".to_vec();
+    mesh.extend(noise(200_000));
+    let mut texture = b"DDS ".to_vec();
+    texture.extend(noise(220_000));
+    let outcome = hosted(&mut pool, &[texture, mesh]);
+    assert_eq!(outcome.redirects[&0x102].path_hash, 1);
+}

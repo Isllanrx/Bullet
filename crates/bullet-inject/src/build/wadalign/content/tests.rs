@@ -206,3 +206,21 @@ fn an_unreferenced_file_is_counted_apart_and_a_full_pool_is_named_as_the_reason(
         ]
     );
 }
+
+#[test]
+fn a_file_mounted_in_many_archives_is_reported_once() {
+    let entries: Vec<ModEntry> = (0..3)
+        .map(|_| entry("assets/characters/zed/item_metadata.rec", 9, 2059))
+        .collect();
+    let unplaced = report_unplaced(&entries, &[0, 1, 2], &HashSet::new());
+    let content = report(
+        &entries,
+        &HashSet::new(),
+        &[0, 1, 2],
+        &[],
+        &HashMap::new(),
+        &HashSet::new(),
+    );
+    assert_eq!(unplaced.len(), 1);
+    assert_eq!(content.kept_total, 1);
+}

@@ -1,14 +1,12 @@
 use super::super::stage::collect_bin_references;
 use crate::build::wadalign::borrow::freed::reachable;
-use crate::build::wadalign::host_index::HostIndex;
+use crate::build::wadalign::host_index::{GameArchives, HostIndex};
 use crate::build::wadalign::plan::ModEntry;
 use crate::build::wadalign::skin0;
-use bullet_wad::WadFile;
 use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::is_prop;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use tracing::debug;
 
 const LAST_SKIN: u32 = 999;
 
@@ -24,27 +22,22 @@ pub struct Demand {
     own_slots: HashSet<u64>,
 }
 
-struct GameFiles<'a> {
+struct GameFiles {
     listed: HashSet<u64>,
-    archives: HashMap<&'a Path, Option<WadFile>>,
+    archives: GameArchives,
 }
 
-impl<'a> GameFiles<'a> {
-    fn holds(&mut self, entry: &'a ModEntry) -> bool {
+impl GameFiles {
+    fn holds(&mut self, entry: &ModEntry) -> bool {
         if self.listed.contains(&entry.hash) {
             return true;
         }
         let Some(path) = entry.game_wad.as_deref() else {
             return false;
         };
-        let archive = self.archives.entry(path).or_insert_with(|| {
-            WadFile::open_toc_only(path)
-                .inspect_err(|e| {
-                    debug!(wad = %path.display(), error = %e, "Game archive not readable; its files are not looked up");
-                })
-                .ok()
-        });
-        archive.as_ref().is_some_and(|wad| wad.contains(entry.hash))
+        self.archives
+            .get(path)
+            .is_some_and(|wad| wad.contains(entry.hash))
     }
 }
 
@@ -80,7 +73,7 @@ impl Demand {
         let slots = || hosts.values().flatten();
         let mut game = GameFiles {
             listed: slots().map(|slot| slot.path_hash).collect(),
-            archives: HashMap::new(),
+            archives: GameArchives::default(),
         };
         let mut demand = Self {
             skin0: entries
@@ -123,11 +116,11 @@ impl Demand {
         demand
     }
 
-    fn by_priority<'a>(
+    fn by_priority(
         &self,
-        entries: &'a [ModEntry],
+        entries: &[ModEntry],
         wanted: Vec<usize>,
-        game: &mut GameFiles<'a>,
+        game: &mut GameFiles,
     ) -> [Vec<usize>; 2] {
         let bins = || entries.iter().zip(&self.is_bin).filter(|(_, bin)| **bin);
         if !bins().any(|(entry, _)| self.unreferenced.contains(&entry.hash)) {
