@@ -132,6 +132,7 @@ fn patch_of(
         .map(|e| format!("{} ({} B)", entry_name(e), e.uncompressed_size))
         .collect();
     unreferenced.sort_unstable();
+    unreferenced.dedup();
     let unplaced = report_unplaced(mod_entries, &pass.plan.overflow, &placed_entries);
     let left_out = pass.refused.len() + pass.dropped.len() + unplaced.len();
     let mut stats = PatchStats {

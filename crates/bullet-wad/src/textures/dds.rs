@@ -1,8 +1,11 @@
 use super::tex::{TEX_BGRA8, TEX_DXT1, TEX_DXT5, TEX_HEADER, TEX_MAGIC};
 use crate::error::WadError;
 
+mod opaque;
+mod shrink;
 mod to_tex;
 
+pub use opaque::opaque_bc3_as_bc1;
 pub use to_tex::{dds_to_tex, is_dds};
 
 const DDS_MAGIC: [u8; 4] = *b"DDS ";
@@ -237,6 +240,8 @@ pub fn smaller_textures(data: &[u8]) -> Vec<(Vec<u8>, u32, u32)> {
             out.push((frame, cur_w as u32, cur_h as u32));
             cur_body = next;
         }
+    } else if out.is_empty() && mips <= 1 && fourcc == *b"DXT5" {
+        out = shrink::halved_bc3(&header, &body, w, h);
     }
     out
 }

@@ -13,10 +13,11 @@ use tracing::debug;
 
 const TEX_SIGNATURE: &[u8; 4] = b"TEX\0";
 const DDS_SIGNATURE: &[u8; 4] = b"DDS ";
-const MESH_SIGNATURES: [&[u8]; 3] = [
+const MESH_SIGNATURES: [&[u8]; 4] = [
     &[0x33, 0x22, 0x11, 0x00],
     &[0x74, 0x27, 0x00, 0x00],
     b"r3d2sklt",
+    b"r3d2Mesh",
 ];
 const ANIMATION_SIGNATURES: [&[u8]; 2] = [b"r3d2anmd", b"r3d2canm"];
 

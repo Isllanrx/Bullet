@@ -1,7 +1,6 @@
 use crate::build::wadalign::borrow::banks::audit::BankAudit;
 use crate::build::wadalign::plan::ModEntry;
 use crate::build::wadalign::stats::entry_name;
-use std::cmp::Reverse;
 use std::collections::HashSet;
 
 #[derive(Debug, Default, Clone)]
@@ -46,7 +45,8 @@ pub fn report_unplaced(
         .filter(|e| !in_game.contains(&e.hash))
         .map(|e| (e.uncompressed_size, entry_name(e)))
         .collect();
-    unplaced.sort_unstable_by_key(|(size, _)| Reverse(*size));
+    unplaced.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    unplaced.dedup();
     unplaced
         .iter()
         .map(|(size, name)| format!("{name} ({size} B)"))
