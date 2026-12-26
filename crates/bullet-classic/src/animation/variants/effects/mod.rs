@@ -3,8 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use bullet_wad::prop::tree::{self, Field, Value};
 use bullet_wad::prop::{PropFile, parse_prop_file};
 
+use self::camera_effects::mentions;
 use super::add_conditions;
 use crate::error::ClassicError;
+use crate::form_vfx::form_key_aliases;
 use crate::gear_toggle::{bin_error, h, named, pointer};
 use crate::vfx_markers::{FIELD_EMBED, FIELD_LIST2, embed, raw_text};
 
@@ -76,6 +78,30 @@ pub fn own_effects(skin_bin: &[u8], default_bin: &[u8]) -> Result<EffectKeys, Cl
     let default = keys(default_bin)?;
     let mut own = keys(skin_bin)?;
     own.retain(|key, _| !default.contains_key(key));
+    Ok(own)
+}
+
+pub fn unplayed_effects(
+    skin_bin: &[u8],
+    default_bin: &[u8],
+    graphs: &[Vec<u8>],
+) -> Result<EffectKeys, ClassicError> {
+    let mut own = own_effects(skin_bin, default_bin)?;
+    if own.is_empty() {
+        return Ok(own);
+    }
+    let file = parse_prop_file(skin_bin).map_err(bin_error)?;
+    let aliases = resolver_of(&file)?
+        .map(|(_, keys)| form_key_aliases(keys.into_keys()))
+        .unwrap_or_default();
+    own.retain(|key, _| {
+        !aliases.contains(key)
+            && !graphs.iter().any(|graph| mentions(graph, *key))
+            && !file
+                .entries
+                .iter()
+                .any(|e| e.class_hash == h(SKIN_CLASS) && mentions(&e.body, *key))
+    });
     Ok(own)
 }
 
