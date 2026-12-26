@@ -15,7 +15,8 @@ use super::overlay_model as model;
 use super::runtime;
 use super::views::{self, ChromaGem, LobbyChoice, OverlayLabels, SkinCard, SkinRow};
 use crate::client_window::{
-    ClientWindowState, WindowRect, client_window_state, overlay_placement, overlay_placement_on,
+    ClientWindowState, WindowRect, client_scale, client_window_state, overlay_placement,
+    overlay_placement_on,
 };
 use crate::error::PlatformError;
 use crate::i18n::{Language, Text};
@@ -31,6 +32,8 @@ pub const OVERLAY_MIN_WIDTH: i32 = 320;
 pub const OVERLAY_MIN_HEIGHT: i32 = 380;
 
 static REPOSITION_FAILED: AtomicBool = AtomicBool::new(false);
+
+static DISMISSED: AtomicBool = AtomicBool::new(false);
 
 static OVERLAY_SIZE: (AtomicI32, AtomicI32) = (
     AtomicI32::new(OVERLAY_WIDTH),
@@ -106,7 +109,11 @@ impl OverlayController {
     }
 
     pub fn show_at(&self, rect: WindowRect) {
-        self.post(move |overlay| overlay.show_at(rect));
+        self.post(move |overlay| {
+            if !DISMISSED.load(Ordering::Relaxed) {
+                overlay.show_at(rect);
+            }
+        });
     }
 
     pub fn hide(&self) {
@@ -114,6 +121,7 @@ impl OverlayController {
     }
 
     pub fn set_catalog(&self, catalog: Catalog) {
+        DISMISSED.store(false, Ordering::Relaxed);
         self.post(move |overlay| overlay.set_catalog(catalog));
     }
 

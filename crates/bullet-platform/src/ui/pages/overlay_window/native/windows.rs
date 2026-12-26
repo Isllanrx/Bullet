@@ -1,7 +1,8 @@
 use slint::winit_030::{WinitWindowAccessor, winit};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetWindowPos, ShowWindow,
+    HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowPos, ShowWindow,
 };
 
 use crate::client_window::WindowRect;
@@ -21,16 +22,28 @@ pub(in super::super) fn show_at(
 ) -> Result<(), String> {
     let target = HWND(hwnd as *mut _);
     unsafe {
-        let placed = SetWindowPos(
+        let moved = SetWindowPos(
             target,
-            Some(HWND_TOPMOST),
+            None,
             rect.left,
             rect.top,
-            rect.width(),
-            rect.height(),
-            SWP_NOACTIVATE,
-        )
-        .map_err(|e| e.to_string());
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        let placed = moved
+            .and_then(|()| {
+                SetWindowPos(
+                    target,
+                    Some(HWND_TOPMOST),
+                    rect.left,
+                    rect.top,
+                    rect.width(),
+                    rect.height(),
+                    SWP_NOACTIVATE,
+                )
+            })
+            .map_err(|e| e.to_string());
         let _ = ShowWindow(target, SW_SHOWNOACTIVATE); // ignore-ok: returns the previous visibility, not an error
         placed
     }
