@@ -47,9 +47,7 @@ impl OverlaySession {
         let Some(alias) = alias else {
             return;
         };
-        let Some(game_dir) = bullet_platform::paths::normalize_game_dir(&self.mods.game_dir)
-            .or_else(bullet_platform::paths::discover_game_dir)
-        else {
+        let Some(game_dir) = bullet_platform::paths::current_game_dir(&self.mods.game_dir) else {
             debug!("The game folder is not known; the champion is not warmed");
             return;
         };

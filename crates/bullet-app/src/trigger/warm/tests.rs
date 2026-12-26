@@ -251,8 +251,8 @@ fn the_idle_queue_moves_past_a_planned_or_failed_champion() {
     tracker.stop();
     assert_eq!(
         tracker.next_of(&picks),
-        Some(first),
-        "after an arm every plan is checked again, the failed one too"
+        Some(second),
+        "after an arm only the failed plan is tried again; the warmed ones are not redone"
     );
 }
 

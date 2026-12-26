@@ -38,6 +38,13 @@ fn installed_skins_with_forms_cycle_all_of_them() {
         ("Lillia", 46, 5),
         ("Senna", 56, 2),
         ("Tristana", 80, 3),
+        ("Leona", 64, 2),
+        ("Leona", 65, 2),
+        ("Leona", 66, 2),
+        ("Leona", 67, 2),
+        ("Leona", 68, 2),
+        ("Leona", 69, 2),
+        ("Leona", 70, 2),
     ] {
         let last_form = h(&format!("BulletSwap{}", forms - 1)).to_le_bytes();
         let cycles = generated(&game, alias, skin)
@@ -97,4 +104,89 @@ fn installed_skins_with_effects_by_id_hold_them_in_the_final_file() {
         }
     }
     assert_eq!(unchanged, Vec::new());
+}
+
+fn holds(driver: &Value, marker: Option<u32>, triggered: bool) -> bool {
+    let fields = driver.fields().unwrap_or_default();
+    let listed = |name: &str| {
+        tree::field(fields, h(name))
+            .and_then(Value::items)
+            .unwrap_or_default()
+    };
+    let inner = tree::field(fields, h("mDriver"));
+    let is = |class: &str| driver.class() == Some(h(class));
+    if is("OneTrueMaterialDriver") {
+        return listed("mDrivers")
+            .iter()
+            .any(|d| holds(d, marker, triggered));
+    }
+    if is("AllTrueMaterialDriver") {
+        return listed("mDrivers")
+            .iter()
+            .all(|d| holds(d, marker, triggered));
+    }
+    if is("NotMaterialDriver") {
+        return !inner.is_some_and(|d| holds(d, marker, triggered));
+    }
+    if is("IsAnimationPlayingDynamicMaterialBoolDriver") {
+        return false;
+    }
+    if is("SubmeshVisibilityBoolDriver") {
+        return listed("Submeshes").iter().any(|p| p.as_u32() == marker);
+    }
+    inner.map_or(triggered, |d| holds(d, marker, triggered))
+}
+
+fn clashing_parts(conditions: &[Value], marker: Option<u32>, triggered: bool) -> usize {
+    let mut shown = std::collections::BTreeSet::new();
+    let mut hidden = std::collections::BTreeSet::new();
+    for fields in conditions.iter().filter_map(Value::fields) {
+        let owner = tree::field(fields, h("OwnerCondition"));
+        if !owner.is_some_and(|driver| holds(driver, marker, triggered)) {
+            continue;
+        }
+        for (name, parts) in [
+            ("SubmeshesToShow", &mut shown),
+            ("SubmeshesToHide", &mut hidden),
+        ] {
+            let listed = tree::field(fields, h(name))
+                .and_then(Value::items)
+                .unwrap_or_default();
+            parts.extend(listed.iter().filter_map(Value::as_u32));
+        }
+    }
+    shown.intersection(&hidden).count()
+}
+
+#[test]
+fn installed_skins_whose_ability_and_forms_change_parts_never_hide_what_they_show() {
+    let Some(game) = installed_game() else {
+        return;
+    };
+    let mut clashes = Vec::new();
+    for (alias, base) in [("Senna", 56), ("Ashe", 17), ("Lillia", 46)] {
+        let champion = StandardChampion::open(&game, alias).expect("open the champion's archive");
+        let family: Vec<u32> = champion
+            .skin_numbers(100)
+            .into_iter()
+            .filter(|skin| {
+                let path = skin_bin(&alias.to_ascii_lowercase(), *skin);
+                let source = champion.game_file(&path).expect("skin");
+                *skin == base || slot_identity(&source).expect("identity").parent == base
+            })
+            .collect();
+        for skin in family {
+            let conditions = conditions(&game, alias, skin);
+            for form in 0..8 {
+                let marker = (form > 0).then(|| h(&format!("BulletForm{form}")));
+                for triggered in [false, true] {
+                    let parts = clashing_parts(&conditions, marker, triggered);
+                    if parts > 0 {
+                        clashes.push((alias, skin, form, triggered, parts));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(clashes, Vec::new());
 }

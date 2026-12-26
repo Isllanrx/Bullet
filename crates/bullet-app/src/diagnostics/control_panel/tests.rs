@@ -298,6 +298,7 @@ fn test_repair_feedback_formatting_covers_all_languages_and_outcomes() {
                 stopped_processes: 1,
                 reset_bridge: true,
                 warnings: Vec::new(),
+                tencent_client_left: false,
             },
             text,
         );

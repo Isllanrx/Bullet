@@ -231,6 +231,7 @@ pub(crate) static THAI: Text = Text {
     panel_repair_client_running: "กำลังล้างแคชไคลเอนต์ สถานะโอเวอร์เลย์ และรีเซ็ต bridge…",
     panel_repair_client_done: "ซ่อมแซมไคลเอนต์แล้ว: ล้างแคช {caches} รายการ และ bridge พร้อมสำหรับแมตช์ถัดไป",
     panel_repair_client_partial: "ซ่อมแซมไคลเอนต์บางส่วนแล้ว (ล้างแคช {caches} รายการ) แต่มีบางไฟล์ที่กำลังถูกใช้งาน: {error}",
+    panel_repair_client_wegame: "ไคลเอนต์จีน (Tencent) ยังเปิดอยู่: ปิดแล้วเปิดใหม่จาก WeGame",
     panel_stats_title: "สถิติสกิน",
     panel_stats_empty: "เล่นหนึ่งแมตช์เพื่อติดตามจำนวนชนะ แพ้ และอัตราการชนะของแต่ละสกิน",
     panel_stats_games: "เกม",
