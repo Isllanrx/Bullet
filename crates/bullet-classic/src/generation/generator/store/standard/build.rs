@@ -54,12 +54,12 @@ impl StandardChampion {
             "skin": skin,
             "base_skin": base_skin,
             "form": form,
-            "form_cycle": 4,
+            "form_cycle": 5,
             "game_wad": self.wad_stamp,
             "generator": reuse::generator_stamp(),
             "options": format!("{:?}", self.options),
             "baseskin_rebase": 12,
-            "state_variants": 9,
+            "state_variants": 10,
         });
         let claim = reuse::Claim::wait_for(&final_dir);
         let Some(rebuild) = reuse::stale_reason(&final_dir, &key) else {
@@ -100,15 +100,27 @@ impl StandardChampion {
             (retargeted, "graph_in_slot0")
         } else {
             let stage = Instant::now();
-            let cycled = self.with_form_cycle(&source, &target_bin, skin, retargeted, &wad_root)?;
-            form_cycle_ms = ms_since(stage);
-            let stage = Instant::now();
             aliased_clips = self.with_missing_clips(&source, skin, &wad_root)?;
             missing_clips_ms = ms_since(stage);
-            let (cycled, form_cycle) = cycled;
             let stage = Instant::now();
-            let cycled =
-                self.with_state_variants(&source, skin, cycled, &wad_root, form_cycle != "added");
+            let clips = self.with_state_clips(&source, skin, &wad_root);
+            if let Err(e) = self.with_clip_looks(&source, skin, &wad_root) {
+                warn!(alias = %self.alias, skin, error = %e, "Special clips not checked; the skin goes without them");
+            }
+            state_variants_ms = ms_since(stage);
+            let stage = Instant::now();
+            let (cycled, form_cycle) =
+                self.with_form_cycle(&source, &target_bin, skin, retargeted, &wad_root)?;
+            form_cycle_ms = ms_since(stage);
+            let stage = Instant::now();
+            let cycled = self.with_state_variants(
+                &source,
+                skin,
+                cycled,
+                clips,
+                &wad_root,
+                form_cycle != "added",
+            );
             let cycled = match self.with_fixed_look(&source, skin, cycled.clone()) {
                 Ok(fixed) => fixed,
                 Err(e) => {
@@ -116,12 +128,9 @@ impl StandardChampion {
                     cycled
                 }
             };
-            let cycled = self.with_special_look(&source, skin, cycled);
-            if let Err(e) = self.with_clip_looks(&source, skin, &wad_root) {
-                warn!(alias = %self.alias, skin, error = %e, "Special clips not checked; the skin goes without them");
-            }
+            let cycled = self.with_special_look(&source, skin, cycled, form_cycle == "added");
             let cycled = self.with_own_graph(&source, skin, cycled, &wad_root)?;
-            state_variants_ms = ms_since(stage);
+            state_variants_ms += ms_since(stage);
             (cycled, form_cycle)
         };
         let stage = Instant::now();

@@ -134,3 +134,20 @@ async fn a_waiting_plan_starts_at_once_when_its_skin_is_picked() {
     ahead.cancel_running();
     assert!(!signals.wait(day).await);
 }
+
+#[test]
+fn a_skin_planned_while_unselected_is_prepared_in_full_once_it_is_selected() {
+    let mut tracker = WarmTracker::default();
+    let skin = key(81_005);
+    let spare = [(skin, WarmReason::Spare)];
+    let selected = [(skin, WarmReason::Idle)];
+    assert_eq!(tracker.observe(Some(skin), false).start, Some(skin));
+    assert_eq!(tracker.finished_spare(skin, true), None);
+    assert_eq!(tracker.next_of(&spare), None, "a spare plan is made once");
+    assert_eq!(tracker.next_of(&selected), Some(selected[0]));
+    assert_eq!(tracker.observe(Some(skin), false).start, Some(skin));
+    assert_eq!(tracker.finished(skin, true), None);
+    assert!(!tracker.stop());
+    assert_eq!(tracker.next_of(&selected), None, "an arm does not redo it");
+    assert_eq!(tracker.next_of(&spare), None);
+}

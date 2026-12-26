@@ -231,6 +231,7 @@ pub(crate) static TURKISH: Text = Text {
     panel_repair_client_running: "İstemci önbellekleri ve katman durumu temizleniyor, köprü sıfırlanıyor…",
     panel_repair_client_done: "İstemci onarıldı: {caches} önbellek temizlendi ve köprü bir sonraki maç için hazır.",
     panel_repair_client_partial: "İstemci kısmen onarıldı ({caches} önbellek temizlendi), ancak bazı dosyalar kullanımda: {error}",
+    panel_repair_client_wegame: "Çin (Tencent) istemcisi açık bırakıldı: kapatıp WeGame üzerinden yeniden başlatın.",
     panel_stats_title: "Kostüm performansı",
     panel_stats_empty: "Kostüm başına galibiyet, mağlubiyet ve kazanma oranını izlemek için bir maç oynayın.",
     panel_stats_games: "maç",

@@ -365,3 +365,25 @@ fn the_space_an_archive_needs_is_what_it_unpacks_to_not_its_file_size() {
         std::fs::metadata(&package).expect("meta").len().max(1000)
     );
 }
+
+#[test]
+fn a_file_name_in_any_language_is_kept_and_stays_a_valid_windows_name() {
+    let root = TempDir::new("unicode_names");
+    let import = |file: &str| {
+        let source = root.0.join(file);
+        make_archive(&source);
+        let imported = import_archive(&root.0, ModCategory::Map, None, &source).expect("import");
+        imported
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("name")
+            .to_owned()
+    };
+    assert_eq!(import("星之守护者.fantome"), "星之守护者.fantome");
+    assert_eq!(import("暗星.fantome"), "暗星.fantome");
+    assert_eq!(import("Jinx’s ไทย [v2].fantome"), "Jinx’s ไทย _v2_.fantome");
+    assert_eq!(import("con.fantome"), "_con.fantome");
+    assert_eq!(import("a\u{202e}b.fantome"), "a_b.fantome");
+    let long = import(&format!("{}.fantome", "𠀋".repeat(40)));
+    assert_eq!(long, format!("{}.fantome", "𠀋".repeat(30)));
+}

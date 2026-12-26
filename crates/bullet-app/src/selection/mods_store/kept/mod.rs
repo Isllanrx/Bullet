@@ -1,6 +1,10 @@
+mod content;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+pub use content::{Content, content_of};
 
 const IN_USE_FOR: Duration = Duration::from_secs(120);
 const KEPT_FOR: Duration = Duration::from_secs(600);

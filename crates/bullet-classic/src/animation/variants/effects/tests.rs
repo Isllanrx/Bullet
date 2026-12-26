@@ -274,3 +274,33 @@ fn a_pair_that_is_not_certain_is_refused() {
         assert_eq!(sided_effect(name), None, "{name}");
     }
 }
+
+fn keys_bin(keys: &[u32]) -> Vec<u8> {
+    let entries = keys
+        .iter()
+        .map(|key| {
+            let system = crate::vfx_markers::raw(FIELD_LINK, 9u32.to_le_bytes().to_vec());
+            (hash_value(*key), system)
+        })
+        .collect();
+    let map = Value::Map {
+        key: FIELD_HASH,
+        value: FIELD_LINK,
+        entries,
+    };
+    let fields = vec![named("resourceMap", map)];
+    bin(vec![entry("ResourceResolver", 1, fields)])
+}
+
+#[test]
+fn an_effect_played_by_either_graph_or_a_form_alias_is_not_unused() {
+    let skin = keys_bin(&[
+        h("Shared"),
+        h("Own"),
+        h(&format!("Bullet/FormKey1_{:08x}", h("Shared"))),
+        h("Fired"),
+    ]);
+    let graphs = [Vec::new(), h("Fired").to_le_bytes().to_vec()];
+    let own = unplayed_effects(&skin, &keys_bin(&[h("Shared")]), &graphs).expect("keys");
+    assert_eq!(own.into_keys().collect::<Vec<_>>(), [h("Own")]);
+}
