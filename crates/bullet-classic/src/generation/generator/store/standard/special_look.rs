@@ -1,4 +1,5 @@
 use super::*;
+use crate::clip_alias::clip_keys;
 use crate::clip_looks::{clip_looks, clip_looks_of};
 use crate::effects::effect_systems;
 use crate::fixed_looks::{fixed_look, fixed_look_of};
@@ -28,11 +29,16 @@ impl StandardChampion {
             Some(mesh) => crate::forms::skn_submesh_names(&self.game_file(&mesh)?)?,
             None => Vec::new(),
         };
+        let clips = match self.skin_graph(source)? {
+            Some((path, graph)) => clip_keys(&self.game_file(&path)?, graph)?,
+            None => None,
+        };
         let model = Model {
             names: &self.effect_names(source, &effect_systems(generated)?)?,
             bones: &self.bone_names(source)?,
             parts: &parts,
             record: &self.game_file(&character_bin(&main))?,
+            clips: &clips.unwrap_or_default(),
         };
         apply(&model)
     }

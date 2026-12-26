@@ -9,8 +9,8 @@ use crate::error::ClassicError;
 use crate::gear_toggle::{bin_error, h, hash_value, named};
 
 use crate::vfx_markers::{
-    EMITTER_LISTS, FIELD_LINK, FIELD_LIST, FIELD_POINTER, FIELD_U8, MAX_DEPTH, STENCIL_EQUAL,
-    embed, form_stencil, hold_markers, marker_systems, raw, text,
+    EMITTER_LISTS, FIELD_LINK, FIELD_LIST, FIELD_POINTER, FIELD_U8, FORM_STENCILS, MAX_DEPTH,
+    STENCIL_EQUAL, embed, form_stencil, hold_markers, marker_systems, raw, text,
 };
 
 fn resource_map(value: &Value) -> BTreeMap<u32, u32> {
@@ -49,6 +49,11 @@ fn gated_key(path: u32, form: usize) -> u32 {
 
 fn form_key(key: u32, form: usize) -> u32 {
     h(&format!("Bullet/FormKey{form}_{key:08x}"))
+}
+
+pub fn form_key_aliases(keys: impl Iterator<Item = u32>) -> BTreeSet<u32> {
+    keys.flat_map(|key| (0..FORM_STENCILS.len()).map(move |form| form_key(key, form)))
+        .collect()
 }
 
 pub type FormKeys = BTreeMap<u32, Vec<Option<u32>>>;

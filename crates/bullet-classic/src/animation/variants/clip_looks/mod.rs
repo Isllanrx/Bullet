@@ -1,16 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use bullet_wad::prop::tree::{self, Field, Value};
 use bullet_wad::prop::{parse_prop_file, serialize_prop_file};
 
-use super::clip_family::{conditional, while_buff, while_true};
+use super::clip_family::{conditional, cut_loops, while_buff, while_true};
 use super::{all_true, has_buff, not, scripts};
 use crate::clip_alias::clip_entries;
 use crate::error::ClassicError;
 use crate::form_state::one_true;
-use crate::gear_toggle::{
-    bin_error, clip_at, clip_refs, h, hash_list, hash_value, named, pointer, rename_refs,
-};
+use crate::gear_toggle::{bin_error, clip_at, h, hash_list, hash_value, named, pointer};
 use crate::vfx_markers::{FIELD_EMBED, FIELD_LIST, FIELD_POINTER, raw};
 
 mod rework;
@@ -159,6 +157,14 @@ pub fn clip_looks(
         {
             return Ok(Err("clip_look_state_missing"));
         }
+        let watched = match look.when {
+            When::Playing(clips) => clips.to_vec(),
+            When::BuffUnlessPlaying { clips, unless, .. } => [clips, &[unless]].concat(),
+            _ => Vec::new(),
+        };
+        if !watched.iter().all(|clip| present.contains(clip)) {
+            return Ok(Err("clip_look_clip_missing"));
+        }
         for change in look.changes {
             let needed = [&change.during, &change.otherwise]
                 .into_iter()
@@ -219,21 +225,7 @@ pub fn clip_looks(
             {
                 fields.extend(CHANGE_MID_PLAY.map(|flag| plain(flag, raw(FIELD_BOOL, vec![1]))));
             }
-            let mut led_to = Vec::new();
-            for (key, clip) in entries.iter() {
-                if [during, otherwise]
-                    .into_iter()
-                    .any(|c| key.as_u32() == Some(c))
-                {
-                    clip_refs(clip, &mut led_to);
-                }
-            }
-            if led_to.contains(&change.clip) {
-                let renames = BTreeMap::from([(change.clip, kept)]);
-                for (_, clip) in entries.iter_mut() {
-                    rename_refs(clip, &renames);
-                }
-            }
+            cut_loops(entries, [during, otherwise], change.clip, kept);
             let original = std::mem::replace(&mut entries[at].1, chosen);
             entries.push((hash_value(kept), original));
         }
