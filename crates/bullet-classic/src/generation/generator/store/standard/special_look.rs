@@ -98,12 +98,21 @@ impl StandardChampion {
         source: &[u8],
         skin: u32,
         generated: Vec<u8>,
+        cycled: bool,
     ) -> Vec<u8> {
         let parent = slot_identity(source).map_or(0, |identity| identity.parent);
         special_looks_of(&self.alias, &[skin, parent])
             .into_iter()
             .fold(generated, |current, look| {
-                match self.shown_special_look(source, &current, look) {
+                let mut look = *look;
+                if cycled && look.changes_parts() {
+                    info!(alias = %self.alias, skin, parent, "The forms (Ctrl+5) keep this skin's parts; its special look does not change them while they cycle");
+                    let Some(effects_alone) = look.without_parts() else {
+                        return current;
+                    };
+                    look = effects_alone;
+                }
+                match self.shown_special_look(source, &current, &look) {
                     Ok(Ok((next, effects))) => {
                         info!(alias = %self.alias, skin, parent, effects = ?effects, "The special look the game keeps for this skin now follows its state");
                         next

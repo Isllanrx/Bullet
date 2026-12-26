@@ -12,6 +12,12 @@ use crate::paired_effects::{paired_effect, sided_effect};
 use crate::part_family::{part_family, shown_parts};
 use crate::variants::{SpellState, spell_states};
 
+pub(super) struct StateClips {
+    record: Vec<u8>,
+    states: Vec<SpellState>,
+    followed: Option<SpellState>,
+}
+
 impl StandardChampion {
     pub(super) fn game_file(&self, path: &str) -> Result<Vec<u8>, ClassicError> {
         self.wad
@@ -293,14 +299,12 @@ impl StandardChampion {
         }
     }
 
-    pub(crate) fn with_state_variants(
+    pub(super) fn with_state_clips(
         &self,
         source: &[u8],
         skin: u32,
-        generated: Vec<u8>,
         wad_root: &Path,
-        second_look: bool,
-    ) -> Vec<u8> {
+    ) -> Option<StateClips> {
         let main = self.alias.to_ascii_lowercase();
         let (record, states) = match self.game_file(&character_bin(&main)).and_then(|record| {
             let states = spell_states(&record, &self.alias)?;
@@ -309,15 +313,38 @@ impl StandardChampion {
             Ok(found) => found,
             Err(e) => {
                 warn!(alias = %self.alias, skin, error = %e, "Spell states unreadable; looks tied to spells are not brought back");
-                return generated;
+                return None;
             }
         };
-        let state = self
+        let followed = self
             .state_clips(skin, source, &states, wad_root)
             .unwrap_or_else(|e| {
                 warn!(alias = %self.alias, skin, error = %e, "Clip variants not checked; the skin keeps its default clips");
                 None
             });
+        Some(StateClips {
+            record,
+            states,
+            followed,
+        })
+    }
+
+    pub(super) fn with_state_variants(
+        &self,
+        source: &[u8],
+        skin: u32,
+        generated: Vec<u8>,
+        clips: Option<StateClips>,
+        second_look: bool,
+    ) -> Vec<u8> {
+        let Some(StateClips {
+            record,
+            states,
+            followed,
+        }) = clips
+        else {
+            return generated;
+        };
         let mut skin_bin = match self.state_keys(skin, source, generated.clone(), &record) {
             Ok(next) => next,
             Err(e) => {
@@ -341,7 +368,7 @@ impl StandardChampion {
                 skin_bin
             }
         };
-        let Some(state) = state else {
+        let Some(state) = followed else {
             return skin_bin;
         };
         match self.state_effects(skin, source, skin_bin.clone(), &state) {

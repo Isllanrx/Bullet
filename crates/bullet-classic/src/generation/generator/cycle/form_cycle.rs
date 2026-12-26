@@ -51,6 +51,7 @@ impl StandardChampion {
         source_path: &str,
         skin_num: u32,
         generated: &[u8],
+        wad_root: &Path,
     ) -> Result<Result<FormCycle, &'static str>, ClassicError> {
         let Some(super::form_models::FormGears {
             bodies: gear_bodies,
@@ -102,7 +103,7 @@ impl StandardChampion {
             .map(|name| name.to_ascii_lowercase())
             .collect();
         let parsed = parse_prop_file(source).map_err(bin_error)?;
-        let animations = self.animations(&parsed.links)?;
+        let animations = self.animations(&parsed.links, wad_root)?;
         let Some(super::form_steps::Markers {
             names,
             keys: markers,
@@ -115,16 +116,28 @@ impl StandardChampion {
         materials
             .copies
             .retain(|copy| mesh_parts.contains(&copy.source.to_ascii_lowercase()));
-        let swaps = crate::form_gear::with_copies(&swaps, &materials.copies);
-        let copies: Vec<(String, String)> = materials
-            .copies
-            .iter()
-            .map(|c| (c.source.clone(), c.name.clone()))
-            .collect();
-        let skn = match &merged {
-            Some(_) => skn,
-            None => self.mesh_with_room(skn, source, &parsed.links, names.len(), &copies)?,
+        let pairs = |copies: &[crate::form_gear::PartCopy]| -> Vec<(String, String)> {
+            copies
+                .iter()
+                .map(|c| (c.source.clone(), c.name.clone()))
+                .collect()
         };
+        let (skn, gone) = match &merged {
+            Some(_) => (skn, Vec::new()),
+            None => self.mesh_with_room(
+                skn,
+                source,
+                &parsed.links,
+                names.len(),
+                &pairs(&materials.copies),
+                &initially_hidden,
+            )?,
+        };
+        materials
+            .copies
+            .retain(|c| !gone.iter().any(|part| part.eq_ignore_ascii_case(&c.source)));
+        let swaps = crate::form_gear::with_copies(&swaps, &materials.copies);
+        let copies = pairs(&materials.copies);
         let mesh = if names.is_empty() && copies.is_empty() {
             Some(skn)
         } else {
@@ -323,7 +336,7 @@ impl StandardChampion {
         wad_root: &Path,
     ) -> Result<(Vec<u8>, &'static str), ClassicError> {
         let started = std::time::Instant::now();
-        match self.form_cycle(source, source_path, skin, &generated) {
+        match self.form_cycle(source, source_path, skin, &generated, wad_root) {
             Ok(Ok(plan)) => {
                 for (path, bytes) in &plan.files {
                     let target = wad_root.join(path);
