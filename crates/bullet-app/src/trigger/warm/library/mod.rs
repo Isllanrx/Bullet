@@ -1,5 +1,6 @@
 use super::plan::ANY_CHAMPION;
 use super::*;
+use bullet_app::mods_store::{Content, content_of};
 use bullet_core::mods::{ModEntry, ModRoot, ModSelection};
 
 const LISTED_FOR: Duration = Duration::from_secs(60);
@@ -11,14 +12,23 @@ pub(super) struct LibraryMod {
     pub(super) id: String,
     pub(super) skin: bool,
     pub(super) bytes: u64,
+    pub(super) stamp: u64,
 }
 
 impl LibraryMod {
     fn of(entry: &ModEntry, skin: bool) -> Self {
+        let content = content_of(&entry.path).unwrap_or_else(|e| {
+            debug!(mod_id = %entry.id, error = %e, "A mod could not be read; it is not planned ahead");
+            Content {
+                bytes: u64::MAX,
+                stamp: 0,
+            }
+        });
         Self {
             id: entry.id.clone(),
             skin,
-            bytes: std::fs::metadata(&entry.path).map_or(0, |file| file.len()),
+            bytes: content.bytes,
+            stamp: content.stamp,
         }
     }
 
@@ -74,6 +84,7 @@ pub(super) fn plans_of(
 pub(super) struct Library {
     listed: Option<(std::time::Instant, Vec<LibraryMod>)>,
     plans: Vec<(ArmKey, ModSelection)>,
+    changed: bool,
 }
 
 impl Library {
@@ -95,15 +106,24 @@ impl Library {
             .as_ref()
             .is_none_or(|(at, _)| at.elapsed() >= LISTED_FOR)
         {
-            self.listed = Some((std::time::Instant::now(), installed(roots)));
+            self.relist(installed(roots));
         }
         let mods = self.listed.as_ref().map_or(&[][..], |(_, mods)| mods);
         self.plans = plans_of(mods, &state.mods);
         self.known().collect()
     }
 
+    fn relist(&mut self, mods: Vec<LibraryMod>) {
+        self.changed |= self.listed.as_ref().is_some_and(|(_, seen)| *seen != mods);
+        self.listed = Some((std::time::Instant::now(), mods));
+    }
+
+    pub(super) fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
     pub(super) fn known(&self) -> impl Iterator<Item = (ArmKey, WarmReason)> + '_ {
-        self.plans.iter().map(|(key, _)| (*key, WarmReason::Idle))
+        self.plans.iter().map(|(key, _)| (*key, WarmReason::Spare))
     }
 
     pub(super) fn selection_of(&self, key: ArmKey) -> Option<ModSelection> {

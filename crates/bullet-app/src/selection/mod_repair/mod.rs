@@ -161,7 +161,7 @@ fn repair_one(
                 .file_stem()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            unpack_modpkg(path, &name, &cx.work)?;
+            unpack_modpkg(path, &name, &cx.work, &Default::default())?;
         }
     }
 

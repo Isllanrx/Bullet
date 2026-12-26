@@ -8,7 +8,7 @@ mod tests;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use tracing::{debug, info, warn};
 
@@ -20,6 +20,7 @@ const EXTENSION: &str = "plan";
 const PARTIAL: &str = "partial";
 const CAP_BYTES: u64 = 1 << 30;
 const FREE_MARGIN_BYTES: u64 = 2 << 30;
+const SPARE_AGE: Duration = Duration::from_secs(10 * 365 * 24 * 60 * 60);
 
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -51,12 +52,15 @@ fn file_of(dir: &Path, key: PlanKey) -> PathBuf {
     ))
 }
 
-fn touch(path: &Path) {
-    let touched = std::fs::OpenOptions::new()
+fn set_used(path: &Path, used: SystemTime) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
         .write(true)
         .open(path)
-        .and_then(|file| file.set_modified(SystemTime::now()));
-    if let Err(e) = touched {
+        .and_then(|file| file.set_modified(used))
+}
+
+fn touch(path: &Path) {
+    if let Err(e) = set_used(path, SystemTime::now()) {
         debug!(plan = %path.display(), error = %e, "A kept plan's last-use time was not updated");
     }
 }
@@ -93,6 +97,11 @@ pub fn load(dir: &Path, key: PlanKey, game_dir: &Path) -> Option<WadAlignPatch> 
     }
 }
 
+#[must_use]
+pub fn is_kept(dir: &Path, key: PlanKey) -> bool {
+    file_of(dir, key).is_file()
+}
+
 pub fn forget(dir: &Path, key: PlanKey) {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     warn_not_removed(remove(&file_of(dir, key)).err().into_iter().collect());
@@ -113,7 +122,13 @@ fn warn_not_removed(errors: Vec<String>) {
     }
 }
 
-fn make_room(dir: &Path, incoming: u64, cap: u64, free: Option<u64>) -> bool {
+fn make_room(
+    dir: &Path,
+    incoming: u64,
+    cap: u64,
+    free: Option<u64>,
+    used_before: Option<SystemTime>,
+) -> bool {
     let needed = incoming.saturating_add(FREE_MARGIN_BYTES);
     let fits = |total: u64, free: u64| total.saturating_add(incoming) <= cap && free >= needed;
     let mut free = free.unwrap_or(u64::MAX);
@@ -149,6 +164,16 @@ fn make_room(dir: &Path, incoming: u64, cap: u64, free: Option<u64>) -> bool {
     }
     plans.sort();
     let mut total = stuck + plans.iter().map(|(_, len, _)| len).sum::<u64>();
+    let may_go = |used: SystemTime| used_before.is_none_or(|before| used <= before);
+    plans.retain(|(used, _, _)| may_go(*used));
+    let reclaimable = plans.iter().map(|(_, len, _)| len).sum::<u64>();
+    if !fits(
+        total.saturating_sub(reclaimable),
+        free.saturating_add(reclaimable),
+    ) {
+        warn_not_removed(errors);
+        return false;
+    }
     for (_, len, path) in plans {
         if fits(total, free) {
             break;
@@ -191,7 +216,33 @@ fn write(path: &Path, key: PlanKey, patch: &WadAlignPatch) -> std::io::Result<u6
     written
 }
 
+#[cfg(not(test))]
+fn free_space(dir: &Path) -> Option<u64> {
+    bullet_platform::fs::get_disk_free_space(dir).ok()
+}
+
+#[cfg(test)]
+fn free_space(_dir: &Path) -> Option<u64> {
+    None
+}
+
 pub fn store(dir: &Path, key: PlanKey, patch: &WadAlignPatch) -> Kept {
+    store_ranked(dir, key, patch, false)
+}
+
+pub fn store_spare(dir: &Path, key: PlanKey, patch: &WadAlignPatch) -> Kept {
+    store_ranked(dir, key, patch, true)
+}
+
+fn rank_last(path: &Path) -> std::io::Result<()> {
+    let ranked = set_used(path, SystemTime::now() - SPARE_AGE);
+    if ranked.is_err() {
+        warn_not_removed(remove(path).err().into_iter().collect());
+    }
+    ranked
+}
+
+fn store_ranked(dir: &Path, key: PlanKey, patch: &WadAlignPatch, spare: bool) -> Kept {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     let path = file_of(dir, key);
     if path.is_file() {
@@ -201,24 +252,42 @@ pub fn store(dir: &Path, key: PlanKey, patch: &WadAlignPatch) -> Kept {
         return Kept::Skipped("empty");
     }
     let size = codec::encoded_len(patch);
+    let refused = |reason: &'static str| {
+        if spare {
+            debug!(
+                reason,
+                bytes = size,
+                "The plan of an unselected mod was not kept"
+            );
+            return Kept::Skipped(reason);
+        }
+        not_kept(reason, size)
+    };
     if size > CAP_BYTES / 2 {
-        return not_kept("too_large", size);
+        return refused("too_large");
     }
     let started = Instant::now();
     if let Err(e) = std::fs::create_dir_all(dir) {
         return failed(dir, &e);
     }
-    let free = bullet_platform::fs::get_disk_free_space(dir).ok();
-    if !make_room(dir, size, CAP_BYTES, free) {
-        return not_kept("disk_space", size);
+    let used_before = spare.then(|| SystemTime::now() - SPARE_AGE / 2);
+    if !make_room(dir, size, CAP_BYTES, free_space(dir), used_before) {
+        return refused("disk_space");
     }
-    match write(&path, key, patch) {
+    let written = write(&path, key, patch).and_then(|bytes| {
+        if spare {
+            rank_last(&path)?;
+        }
+        Ok(bytes)
+    });
+    match written {
         Ok(bytes) => {
             info!(
                 slots = patch.slot_count(),
                 wads = patch.wads.len(),
                 bytes,
                 elapsed_ms = started.elapsed().as_millis(),
+                spare,
                 "The plan for these mods and this game version is kept; the next arm reuses it"
             );
             Kept::Written(bytes)

@@ -1,4 +1,4 @@
-use super::super::stage::make_room;
+use super::super::stage::{make_room, stage_one};
 use super::super::*;
 use super::*;
 
@@ -156,4 +156,74 @@ fn work_done_ahead_never_removes_a_recent_extraction_even_when_space_stays_short
     assert_eq!(free, Ok(10));
     assert!(!old.exists(), "an old extraction still makes room");
     assert!(recent.exists(), "a running arm may be reading this one");
+}
+
+#[test]
+fn a_folder_mod_is_copied_again_only_after_its_files_change() {
+    let root = TempDir::new("folder_root");
+    let staging = TempDir::new("folder_staging");
+    let source = root.0.join("ui").join("Flat HUD");
+    std::fs::create_dir_all(source.join("META")).expect("meta");
+    std::fs::create_dir_all(source.join("WAD")).expect("wad");
+    std::fs::write(source.join("META").join("info.json"), b"{}").expect("info");
+    std::fs::write(source.join("WAD").join("UI.wad.client"), b"x").expect("wad file");
+    let roots = [ModRoot {
+        path: root.0.clone(),
+        source: ModSource::Bullet,
+    }];
+    let catalog = scan_catalog(&roots, Some(238), &|_| false);
+    let selection = ModSelection {
+        others: vec!["bullet:ui/Flat HUD".into()],
+        ..Default::default()
+    };
+
+    let staged = stage_selected(&catalog, &selection, Some(238), &staging.0);
+    assert_eq!(staged.len(), 1);
+    let marker = staging.0.join(&staged[0]).join("marker");
+    std::fs::write(&marker, b"being read by a plan").expect("marker");
+    let again = stage_selected(&catalog, &selection, Some(238), &staging.0);
+    assert_eq!(again, staged);
+    assert!(marker.is_file(), "an unchanged folder is not rebuilt");
+
+    std::fs::write(source.join("WAD").join("UI.wad.client"), b"changed").expect("edit");
+    let changed = stage_selected(&catalog, &selection, Some(238), &staging.0);
+    assert_ne!(changed, staged);
+    let copy = staging
+        .0
+        .join(&changed[0])
+        .join("WAD")
+        .join("UI.wad.client");
+    assert_eq!(std::fs::read(copy).expect("copy"), b"changed");
+}
+
+#[test]
+fn a_stopped_extraction_leaves_nothing_behind() {
+    let root = TempDir::new("stopped_root");
+    let staging = TempDir::new("stopped_staging");
+    std::fs::create_dir_all(root.0.join("ui")).expect("ui");
+    let mut writer = zip::ZipWriter::new(
+        std::fs::File::create(root.0.join("ui").join("Big HUD.fantome")).expect("archive"),
+    );
+    let options: zip::write::FileOptions<'_, '_, ()> = zip::write::FileOptions::default();
+    for (name, body) in [("META/info.json", &b"{}"[..]), ("WAD/UI.wad.client", b"x")] {
+        writer.start_file(name, options).expect("entry");
+        std::io::Write::write_all(&mut writer, body).expect("body");
+    }
+    writer.finish().expect("finish");
+    let roots = [ModRoot {
+        path: root.0.clone(),
+        source: ModSource::Bullet,
+    }];
+    let catalog = scan_catalog(&roots, Some(238), &|_| false);
+    let entry = catalog.find("bullet:ui/Big HUD").expect("entry");
+
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    let refused = stage_one(entry, &staging.0, &[], Staging::InBackground, &stop);
+    assert!(refused.is_err(), "{refused:?}");
+    let left = std::fs::read_dir(&staging.0).expect("staging").count();
+    assert_eq!(left, 0, "no half extraction stays on disk");
+
+    let go = std::sync::atomic::AtomicBool::new(false);
+    let staged = stage_one(entry, &staging.0, &[], Staging::ForTheArm, &go).expect("staged");
+    assert!(is_valid_mod_dir(&staging.0.join(staged)));
 }

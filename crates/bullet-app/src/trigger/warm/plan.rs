@@ -12,10 +12,17 @@ pub(crate) enum WarmReason {
     ChampSelect,
     Reconnect,
     Idle,
+    Spare,
+}
+
+impl WarmReason {
+    pub(super) fn waits(self) -> bool {
+        matches!(self, Self::Idle | Self::Spare)
+    }
 }
 
 pub(crate) fn settle_left(reason: WarmReason, connected_for: Duration) -> Duration {
-    if reason == WarmReason::Idle {
+    if reason.waits() {
         CLIENT_SETTLE.saturating_sub(connected_for)
     } else {
         Duration::ZERO
@@ -135,6 +142,7 @@ pub(crate) struct WarmTracker {
     cancelled: bool,
     queued: Option<ArmKey>,
     warmed: Vec<ArmKey>,
+    spared: Vec<ArmKey>,
     given_up: Vec<ArmKey>,
 }
 
@@ -142,11 +150,15 @@ impl WarmTracker {
     pub(crate) fn next_of(&self, picks: &[(ArmKey, WarmReason)]) -> Option<(ArmKey, WarmReason)> {
         picks
             .iter()
-            .find(|(key, _)| !self.warmed.contains(key) && !self.given_up.contains(key))
+            .find(|(key, reason)| {
+                !self.warmed.contains(key)
+                    && !self.given_up.contains(key)
+                    && !(*reason == WarmReason::Spare && self.spared.contains(key))
+            })
             .or_else(|| {
-                picks.first().filter(|(key, reason)| {
-                    *reason != WarmReason::Idle && self.warmed.contains(key)
-                })
+                picks
+                    .first()
+                    .filter(|(key, reason)| !reason.waits() && self.warmed.contains(key))
             })
             .copied()
     }
@@ -198,12 +210,23 @@ impl WarmTracker {
         Some(next)
     }
 
+    pub(crate) fn finished_spare(&mut self, key: ArmKey, planned: bool) -> Option<ArmKey> {
+        if planned && !(self.running == Some(key) && self.cancelled) {
+            remember(&mut self.spared, key);
+        }
+        if self.seen == Some(key) {
+            self.seen = None;
+        }
+        self.finished(key, false)
+    }
+
     pub(crate) fn retry_later(&mut self) {
         self.seen = None;
     }
 
     pub(crate) fn forget_warmed(&mut self) {
         self.warmed.clear();
+        self.spared.clear();
         self.given_up.clear();
         self.seen = self.running.filter(|_| !self.cancelled);
     }
@@ -218,7 +241,7 @@ impl WarmTracker {
 
     pub(crate) fn stop(&mut self) -> bool {
         self.queued = None;
-        self.forget_warmed();
+        self.given_up.clear();
         self.seen = None;
         self.running.is_some()
     }

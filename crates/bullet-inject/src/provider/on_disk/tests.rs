@@ -1,4 +1,9 @@
+use super::plan::plan_or_load;
+use super::warm::{WarmOutcome, plan_spare};
+use super::warm_tests::{Fixture, skin_setup};
 use crate::provider::{InjectionProvider, ProviderKind};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 #[test]
 fn on_disk_kind_roundtrip() {
@@ -96,4 +101,38 @@ async fn live_restored_overlay_forces_reconnect_to_rearm() {
     assert!(hook().await);
     assert!(overlay.was_restored_live());
     assert_eq!(overlay.ready_for_next_game(), Err(0));
+}
+
+#[test]
+fn the_plan_of_an_unselected_mod_is_kept_as_older_than_any_selected_one() {
+    let fixture = Fixture::new("spare");
+    skin_setup(&fixture);
+    let (game, mods) = (fixture.game(), fixture.mods());
+    let names = ["zed_skin".to_owned()];
+    let cancel = AtomicBool::new(false);
+    let store = fixture.0.join("spare_plans");
+    let spare = || plan_spare(Some(&store), &game, &mods, &names, &cancel).expect("spare");
+    let used = || {
+        let plan = std::fs::read_dir(&store).expect("plans").flatten().next();
+        let meta = plan.expect("one plan").metadata().expect("meta");
+        meta.modified().expect("time").elapsed().expect("past")
+    };
+    let year = Duration::from_secs(365 * 24 * 60 * 60);
+
+    let first = spare();
+    assert!(
+        matches!(first, WarmOutcome::Done(r) if r.kept && !r.reused && r.staged == 0),
+        "{first:?}"
+    );
+    assert!(used() > year);
+    let again = spare();
+    assert!(
+        matches!(again, WarmOutcome::Done(r) if r.kept && r.reused),
+        "{again:?}"
+    );
+    assert!(used() > year, "planning it again does not raise its rank");
+
+    let read = plan_or_load(Some(&store), &game, &mods, &names, &cancel).expect("arm");
+    assert!(read.origin.is_kept());
+    assert!(used() < year, "a plan an arm reads is a selected one");
 }

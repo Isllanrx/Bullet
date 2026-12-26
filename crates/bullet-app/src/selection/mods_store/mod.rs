@@ -265,6 +265,7 @@ mod kept;
 mod stage;
 
 pub use import::{ImportRefusal, import_archive};
+pub use kept::{Content, content_of};
 pub(crate) use stage::{STAGING_HEADROOM, unpack_modpkg, unpacked_size};
 pub use stage::{Staging, prune_stale_staged, stage_selected, stage_selected_keep_existing};
 use stage::{is_modpkg_file, read_modpkg};
