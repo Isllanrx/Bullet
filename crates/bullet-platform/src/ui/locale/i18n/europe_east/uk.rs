@@ -231,6 +231,7 @@ pub(crate) static UKRAINIAN: Text = Text {
     panel_repair_client_running: "Очищення кешу клієнта, стану оверлея та скидання мосту…",
     panel_repair_client_done: "Клієнт відновлено: очищено кешів {caches}, міст готовий до наступного матчу.",
     panel_repair_client_partial: "Клієнт відновлено частково (очищено кешів: {caches}), але деякі файли зайняті: {error}",
+    panel_repair_client_wegame: "Китайський клієнт (Tencent) залишено відкритим: закрийте його та запустіть знову через WeGame.",
     panel_stats_title: "Статистика образів",
     panel_stats_empty: "Зіграйте матч, щоб відстежувати перемоги, поразки та відсоток перемог для кожного образу.",
     panel_stats_games: "матчів",

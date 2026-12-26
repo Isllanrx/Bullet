@@ -231,6 +231,7 @@ pub(crate) static CZECH: Text = Text {
     panel_repair_client_running: "Mazání mezipaměti klienta, stavu překrytí a resetování mostu…",
     panel_repair_client_done: "Klient opraven: vyčištěno {caches} mezipamětí a most je připraven na další zápas.",
     panel_repair_client_partial: "Klient částečně opraven (vyčištěno mezipamětí: {caches}), ale některé soubory se používaly: {error}",
+    panel_repair_client_wegame: "Čínský klient (Tencent) zůstal otevřený: zavřete ho a spusťte znovu přes WeGame.",
     panel_stats_title: "Statistiky skinů",
     panel_stats_empty: "Odehrajete-li zápas, můžete zde sledovat výhry, prohry a podíl výher pro každý skin.",
     panel_stats_games: "zápasů",

@@ -54,7 +54,8 @@ injector needs.
 ## Design notes
 
 - **No hardcoded locations.** Every path is discovered at runtime, because Bullet is meant to run on many
-  machines with different setups.
+  machines with different setups. With more than one install, the game folder is that of the running client, then
+  the folder the user chose, then the one the Riot Client registered, then the last one seen running.
 - **Text is never hardcoded in one language.** Anything the user reads goes through `ui/locale/i18n/mod.rs`. The selection
   window uses the client's language; dialogs that can open before the client is running use the Windows
   language.
