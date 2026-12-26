@@ -134,7 +134,24 @@ fn a_form_has_its_own_clips() {
 #[test]
 fn a_clip_without_the_named_event_is_refused() {
     let looks = clip_looks_of("Yasuo", &[9]);
-    let clips: Vec<u32> = looks[0].changes.iter().map(|change| change.clip).collect();
-    let result = clip_looks(&graph(&clips), GRAPH, &record(&["YasuoQ1"]), &looks).expect("parses");
+    let When::BuffUnlessPlaying { clips, unless, .. } = looks[0].when else {
+        panic!("Yasuo 9 watches its moves");
+    };
+    let changed: Vec<u32> = looks[0].changes.iter().map(|change| change.clip).collect();
+    let present = [&changed[..], clips, &[unless]].concat();
+    let result =
+        clip_looks(&graph(&present), GRAPH, &record(&["YasuoQ1"]), &looks).expect("parses");
     assert_eq!(result, Err("clip_look_event_missing"));
+}
+
+#[test]
+fn a_look_watching_a_clip_the_graph_dropped_is_refused() {
+    let looks = clip_looks_of("Lucian", &[72]);
+    let clips: Vec<u32> = looks
+        .iter()
+        .flat_map(|look| look.changes)
+        .map(|change| change.clip)
+        .collect();
+    let result = clip_looks(&graph(&clips), GRAPH, &record(&[]), &looks).expect("parses");
+    assert_eq!(result, Err("clip_look_clip_missing"));
 }

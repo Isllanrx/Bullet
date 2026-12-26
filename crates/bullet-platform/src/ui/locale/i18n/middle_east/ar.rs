@@ -231,6 +231,7 @@ pub(crate) static ARABIC: Text = Text {
     panel_repair_client_running: "جارٍ مسح ذاكرة التخزين المؤقت للعميل وحالة التراكب وإعادة ضبط الجسر…",
     panel_repair_client_done: "تم إصلاح العميل: تم مسح {caches} ذاكرة مؤقتة وأصبح الجسر جاهزًا للمباراة التالية.",
     panel_repair_client_partial: "تم إصلاح العميل جزئيًا (تم مسح {caches} ذاكرة مؤقتة)، لكن بعض الملفات قيد الاستخدام: {error}",
+    panel_repair_client_wegame: "تُرك العميل الصيني (Tencent) مفتوحًا: أغلقه ثم شغّله من جديد عبر WeGame.",
     panel_stats_title: "أداء المظاهر",
     panel_stats_empty: "العب مباراة لتتبع الانتصارات والهزائم ونسبة الفوز لكل مظهر.",
     panel_stats_games: "مباريات",

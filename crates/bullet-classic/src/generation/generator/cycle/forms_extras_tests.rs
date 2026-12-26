@@ -2,7 +2,8 @@ use super::forms_tests::{BANK, SKIN, elemental_build, elementalist_skin, maskles
 use super::tests::*;
 use super::*;
 use crate::form_state::{kick_key, state_key};
-use crate::gear_toggle::h;
+use crate::gear_toggle::{h, hash_value, named};
+use crate::vfx_markers::embed;
 use bullet_wad::prop::tree::{self, Value};
 
 fn sounds_of(clip: &Value) -> Vec<String> {
@@ -95,5 +96,80 @@ fn form_audio_counts_one_sound_event_per_form() {
         .expect("form audio");
     assert_eq!(audio.events, 2);
     assert_eq!(audio.bank_path, BANK);
+    let _ = std::fs::remove_dir_all(&game); // ignore-ok: fixture cleanup
+}
+
+#[test]
+fn the_form_cycle_reads_the_graph_the_earlier_repairs_wrote() {
+    let path = "data/characters/zed/animations/skin1.bin";
+    let dir = standard_game(
+        "repaired_graph",
+        &[(wad_path_hash(path), b"original".to_vec())],
+    );
+    let champion = StandardChampion::open(&dir, "Zed").expect("open");
+    let wad_root = dir.join("repaired");
+    let links = [path.to_owned()];
+    let read = || champion.animations(&links, &wad_root).expect("graphs").0;
+    assert_eq!(read(), [(path.to_owned(), b"original".to_vec())]);
+    std::fs::create_dir_all(wad_root.join("data/characters/zed/animations")).expect("dir");
+    std::fs::write(wad_root.join(path), b"repaired").expect("write");
+    assert_eq!(read(), [(path.to_owned(), b"repaired".to_vec())]);
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: fixture cleanup
+}
+
+#[test]
+fn an_unreadable_skeleton_leaves_the_cycle_to_a_graph_with_its_own_masks() {
+    let game = standard_game("unreadable_bones", &[]);
+    let champion = StandardChampion::open(&game, "Zed").expect("open");
+    let key = prop_key_hash(&format!("Characters/Zed/Animations/Skin{SKIN}"));
+    let mut masked = parse_prop_file(&maskless_graph()).expect("graph");
+    let mut fields = tree::parse_fields(&masked.entries[0].body).expect("fields");
+    let weight = Value::Raw {
+        kind: 10,
+        bytes: 1f32.to_le_bytes().to_vec(),
+    };
+    let weights = Value::List {
+        kind: 0x80,
+        element: 10,
+        items: vec![weight; 2],
+    };
+    fields.push(named(
+        "mMaskDataMap",
+        Value::Map {
+            key: crate::gear_toggle::FIELD_HASH,
+            value: 0x83,
+            entries: vec![(
+                hash_value(h("All")),
+                embed("MaskData", vec![named("mWeightList", weights)]),
+            )],
+        },
+    ));
+    masked.entries[0].body = tree::write_fields(&fields).expect("body");
+    let animations = super::form_steps::Animations(vec![
+        ("data/maskless.bin".into(), maskless_graph()),
+        (
+            "data/masked.bin".into(),
+            serialize_prop_file(&masked).expect("graph"),
+        ),
+    ]);
+    let swaps = ["Sword", "Lance"].map(|part| crate::gear_toggle::GearSwap {
+        show: vec![h(part)],
+        hide: Vec::new(),
+        equip: None,
+        transition: None,
+    });
+
+    let built = champion
+        .cycle_graph(
+            &skin_with_graph("Zed", SKIN, 1),
+            key,
+            None,
+            &swaps,
+            &[h("BulletForm1")],
+            &animations,
+        )
+        .expect("an unreadable skeleton is not a failure");
+
+    assert_eq!(built.map(|(path, _)| path), Some("data/masked.bin".into()));
     let _ = std::fs::remove_dir_all(&game); // ignore-ok: fixture cleanup
 }
