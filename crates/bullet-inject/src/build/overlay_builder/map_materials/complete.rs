@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
 
 use bullet_wad::align::{SlotSpec, align_zstd_chunk};
 use bullet_wad::error::WadError;
@@ -9,6 +10,8 @@ use bullet_wad::prop::{
     pad_prop_exact, reference_values, serialize_prop_file,
 };
 use bullet_wad::wad::CompressionType;
+
+use super::checkpoint;
 
 const MATERIAL_CLASS: &str = "StaticMaterialDef";
 const COMPRESSION_STEPS: usize = 8;
@@ -65,6 +68,7 @@ pub(super) fn drop_unnamed(
     named: &Names,
     game_named: &Names,
     slot: &SlotSpec,
+    cancel: &AtomicBool,
 ) -> Result<Option<Smaller>, WadError> {
     let spare = unnamed_materials(file, named, game_named)?;
     let mut len = serialize_prop_file(file)?.len();
@@ -77,6 +81,7 @@ pub(super) fn drop_unnamed(
             len -= next.cost;
             dropped += 1;
         }
+        checkpoint(cancel)?;
         let gone: HashSet<u32> = spare[..dropped].iter().map(|entry| entry.key).collect();
         let kept = PropFile {
             version: file.version,

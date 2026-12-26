@@ -85,6 +85,7 @@ pub(super) fn from_parts(
     let (mut sum, mut origin) = (Sum::default(), Origin::default());
     let (mut missing, mut unkept, mut entries) = (Vec::new(), 0usize, 0usize);
     let mut settled = true;
+    let mut failed = None;
     for group in &groups {
         let key = current_key(game_dir, mods_dir, group, cancel);
         if cancel.load(Ordering::Relaxed) {
@@ -103,7 +104,23 @@ pub(super) fn from_parts(
     }
     for (group, key) in missing {
         let planned = plan_now(game_dir, mods_dir, group, key, &sum.taken, cancel);
-        let (mut fresh, count) = planned.inspect_err(|_| origin.keep_later())?;
+        let (mut fresh, count) = match planned {
+            Ok(planned) => planned,
+            Err(error) => {
+                if matches!(error, InjectError::Cancelled) || cancel.load(Ordering::Relaxed) {
+                    origin.keep_later();
+                    return Err(InjectError::Cancelled);
+                }
+                warn!(
+                    mods = ?group,
+                    error = %error,
+                    "These mods could not be planned and were left out; the others apply"
+                );
+                settled = false;
+                failed.get_or_insert(error);
+                continue;
+            }
+        };
         settled &= fresh.key.is_some();
         fresh.key = fresh.key.filter(|_| !fresh.short_of_donors);
         if !sum.has_room_for(&fresh.patch) {
@@ -118,6 +135,12 @@ pub(super) fn from_parts(
         entries += count;
         unkept += usize::from(fresh.patch.is_empty() || fresh.short_of_donors);
         origin.fresh.push(fresh);
+    }
+    if let Some(error) = failed
+        && origin.read.is_empty()
+        && origin.fresh.is_empty()
+    {
+        return Err(error);
     }
     let patch = Arc::new(sum.into_patch());
     info!(

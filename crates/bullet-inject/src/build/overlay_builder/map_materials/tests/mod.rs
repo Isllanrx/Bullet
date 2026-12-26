@@ -1,3 +1,5 @@
+mod own_archive;
+
 use super::super::tests::{TempDir, make_mod};
 use super::*;
 use bullet_wad::prop::PropEntry;

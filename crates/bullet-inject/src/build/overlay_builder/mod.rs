@@ -190,7 +190,7 @@ fn plan(
     for index in &mut queue {
         retype_stale_bins(&game, index)?;
     }
-    map_materials::complete_map_materials(&game, &mut queue)?;
+    map_materials::complete_map_materials(&game, &mut queue, cancel)?;
 
     let mut overlay: BTreeMap<String, OverlayWad> = BTreeMap::new();
     let mut mounts = MountRoles::default();
