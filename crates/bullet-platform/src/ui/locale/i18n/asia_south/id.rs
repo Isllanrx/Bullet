@@ -273,6 +273,7 @@ pub(crate) static INDONESIAN: Text = Text {
     full_loading_title: "Pemuatan penuh",
     full_loading_warning: "Jangan buka League of Legends sampai pemuatan selesai.",
     full_loading_planning: "Menyiapkan file game",
+    disk_full_body: "Skin mungkin tidak dimuat: drive tempat game hampir penuh. Kosongkan setidaknya {n} GB.",
     full_loading_progress: "{percent}% · {done} dari {total} MiB",
     full_loading_eta: "Sekitar {seconds} dtk lagi",
     full_loading_progress_label: "Progres pemuatan",

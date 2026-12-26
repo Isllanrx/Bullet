@@ -2,7 +2,7 @@ name: macOS
 
 on:
   push:
-    branches: ['**']
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: macos-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -49,6 +49,7 @@ jobs:
 
       - name: Test
         run: cargo test --locked --target "$MACOS_TARGET" -p bullet-core -p bullet-wad -p bullet-classic -p bullet-party -p bullet-relay
+
       - name: Save cargo registry & build
         if: github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

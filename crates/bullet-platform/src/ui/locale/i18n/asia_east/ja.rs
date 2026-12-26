@@ -273,6 +273,7 @@ pub(crate) static JAPANESE: Text = Text {
     full_loading_title: "完全読み込み",
     full_loading_warning: "読み込みが終わるまで League of Legends を開かないでください。",
     full_loading_planning: "ゲームファイルを準備しています",
+    disk_full_body: "スキンを読み込めない場合があります。ゲームのドライブの空き容量が足りません。少なくとも {n} GB を空けてください。",
     full_loading_progress: "{percent}% · {done} / {total} MiB",
     full_loading_eta: "残り約 {seconds} 秒",
     full_loading_progress_label: "読み込みの進行状況",

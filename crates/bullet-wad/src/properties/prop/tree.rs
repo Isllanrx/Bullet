@@ -350,7 +350,9 @@ pub fn write_fields(fields: &[Field]) -> Result<Vec<u8>, WadError> {
 mod shapes;
 mod widths;
 
-pub use shapes::{FIELD_FILE, FieldShapes};
+pub use shapes::{
+    FIELD_FILE, FieldShapes, Texts, record_field_shapes, record_text_fields, to_current_types,
+};
 pub use widths::hash_widths;
 
 #[cfg(test)]

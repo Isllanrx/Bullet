@@ -6,7 +6,7 @@ Project automation, run through Cargo: `cargo xtask <command>`. Nothing here shi
 
 | Command | What it does |
 | --- | --- |
-| `check` | The error-handling sweep, the comment check, the file size check (no code file over 400 lines, no folder over 5 code files, tests included), formatting, clippy with warnings as errors and the full test suite |
+| `check` | The error-handling sweep, the comment check, the file size check (no code file over 400 lines, no folder over 5 code files, tests included), formatting, clippy with warnings as errors and the full test suite. `check lint` runs everything but the tests and `check test` only the tests, so the CI runs both parts at the same time |
 | `adr008` | Only the error-handling sweep: fails if any discarded `Result` lacks a `// ignore-ok: <reason>` marker |
 | `comments` | Fails on any comment in a code file that git tracks or that is untracked and not ignored, other than a one-line tool directive. `--strip` removes them: each file is read by a lexer for its language (Rust, JS/TS, CSS, HTML, TOML, YAML with the bash or PowerShell inside `run:`, Inno Setup), so text inside strings, raw strings, regular expressions, template literals and heredocs is never touched. A file is written only after it lexes again with the same directives and exactly the same code lines. The removed text goes to `target/comments-removed.md` (`--report <file>`) so it can be moved into the docs |
 | `package` | Locked release build into `dist\`: `bullet.exe`, `bullet-relay.exe` and a default `party.json`, plus `SHA256SUMS`. Fails when the relay binary was not built, so a package never ships without it |
@@ -26,6 +26,10 @@ rather than an assumption.
 | `wad-probe <filter…>` | Every matching entry in the game archives decodes |
 | `wad-types` | How many entries of each storage type the installed game uses |
 | `wad-writer-probe` | Copying real archives through the writer reproduces every entry |
+| `game-index [--root <game>] [--out <dir>]` | Read-only inventory of the game archives and the run-time donors, written outside the League folder |
+| `wadalign-probe [--root <game>] [--mods-dir <dir>] [--repeat <n>] [--cache <dir>] [--kept <dir>] [--warm] [Alias:Skin …]` | Plans skins, or extracted mod folders with `--mods-dir`, against the installed game in memory and prints placed, dropped and unplaced counts and times. Writes nothing to the game |
+| `wadalign-audit [--root <game>] [--loading-name] [--stride <n>] [--digests <file>] [--out <json>] [Alias …]` | Plans every skin (or one in `n`) and checks each placed file byte for byte. `--digests` writes one hash per plan, to compare two builds of the planner |
+| `wadalign-donors [--root <game>] [--out <json>]` | Reads every BIN of the installed game and lists who names each file of the archive that lends slots. Reads the whole install: about 12 minutes on a hard disk |
 | `classic-probe <Name…>` | Classic Rift mods can be built from the installed game |
 | `client-probe` | Where the League client window is and where the selection window would sit |
 | `overlay-demo` | Shows the selection window attached to the client for 30 seconds |
@@ -38,7 +42,7 @@ rather than an assumption.
 | `prop-roundtrip [--root <game>]` | Every object of every champion and map bin is read into the property tree and written back; fails on any byte that differs |
 | `fuzz [iterations] [seed]` | Mutates real game WADs and property files into the parsers; fails on any panic or on a broken round trip of a real skin bin |
 | `client-dump <client dir> <path…>` | Prints files of the installed client's game data, such as `v1/champions/99.json` |
-| `skin-audit [--root <game>] [--out <file>] [Name…]` | Generates every skin and chroma of every champion from the installed game and reports, per skin: build errors, companion characters and whether each got its `skin0.bin`, skins whose `skin0.bin` dropped a link of the original, generated bins that still reference their source skin's keys, links that point at files the game does not have, and generated paths that a map archive also holds (the overlay builder writes those into the map too). `--keep <dir>` keeps every generated mod for inspection |
+| `skin-audit [--root <game>] [--out <file>] [Name…]` | Generates every skin and chroma of every champion from the installed game and reports, per skin: build errors, companion characters and whether each got its `skin0.bin`, skins whose `skin0.bin` dropped a link of the original, generated bins that still reference their source skin's keys, links that point at files the game does not have, and generated paths that a map archive also holds (the overlay builder writes those into the map too). `--keep <dir>` keeps every generated mod for inspection `BULLET_LOG` (same filters as the app) prints what the generator did to each skin on stderr. |
 | `mod-audit [--root <game>] <file|folder>…` | Copies custom mods to a scratch folder, runs the startup repair on the copies and checks each one: dangling links before and after, that only the link list of a relinked bin changed and every other entry is bit-identical to the original, which entries equal the game's, object references the game's own bin does not also leave unresolved, and referenced files the game and the mod lack. Ends with the corpus total: how many mods show each class of break, most frequent first. Exits non-zero when a link stays dangling |
 
 The audits and probes exit with status 1 when they find a defect or cannot run, and `harness` also when it has no

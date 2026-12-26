@@ -1,6 +1,7 @@
 use super::banks::{BankDonor, BankKind};
-use super::fonts::discover_font_donors;
-use crate::build::wadalign::host_index::HostIndex;
+use super::donors::{LOOT_TIER, STATIC_TIER};
+use crate::build::wadalign::host_index::{HostIndex, HostSlot};
+use crate::build::wadalign::plan::{Placement, dummy_index};
 use bullet_wad::CompressionType;
 use bullet_wad::align::{SlotSpec, bank_stem, holds_patch};
 use std::collections::{HashMap, HashSet};
@@ -34,6 +35,7 @@ pub struct BorrowSlot {
     pub path: Option<String>,
     pub data_offset: u64,
     pub spec: SlotSpec,
+    pub tier: u8,
 }
 
 #[derive(Debug)]
@@ -44,6 +46,29 @@ pub struct HostNeed<'a> {
 }
 
 impl BorrowSlot {
+    fn order(&self) -> (u8, usize, usize, u64, u64) {
+        (
+            self.tier,
+            self.spec.usz,
+            self.spec.csz,
+            self.path_hash,
+            self.data_offset,
+        )
+    }
+
+    pub fn placement(&self, chunk: Vec<u8>) -> Placement {
+        Placement {
+            wad_path: self.wad_path.clone(),
+            data_offset: self.data_offset,
+            checksum: self.spec.checksum,
+            chunk,
+        }
+    }
+
+    fn saves_font_for(&self, payload_len: usize) -> bool {
+        payload_len <= FONT_RESERVE_THRESHOLD && is_ui_wad(&self.wad_path)
+    }
+
     fn extension(&self) -> Option<&str> {
         self.path
             .as_deref()
@@ -69,69 +94,9 @@ impl BorrowSlot {
 pub struct CandidatePool {
     slots: Vec<BorrowSlot>,
     banks: Vec<BankDonor>,
+    homes: HashSet<PathBuf>,
+    dummies: usize,
     verify_clean_on_take: bool,
-}
-
-pub const UNLOADED_DONOR_PATHS: [&str; 40] = [
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_MasterYi_2048.tex",
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Vladimir_2048.tex",
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Ornn_2048.tex",
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Bard_2048.tex",
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Draven_2048.tex",
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_AurelionSol_2048.tex",
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_TwistedFate_2048.tex",
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_TahmKench_2048.tex",
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_LeeSin_2048.tex",
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Caitlyn_2048.tex",
-    "ASSETS/Maps/Particles/TFT/Booms/UnboundLeblanc_Coven/PetStyleTwoLeblanc_Coven_Boom_AlterEgo.skn",
-    "ASSETS/Maps/Particles/TFT/Booms/Chibi_Leesin_DragonFist/PetChibiLeeSin_DragonFist_Boom_ANM2.skn",
-    "ASSETS/Maps/Particles/TFT/Zooms/Portal2_Worlds2025/TFT_Portal2_Worlds2025_Yunara_Ani_ZoomArrive.skn",
-    "ASSETS/Loot/Companions/Ghosty/Loot_Ghosty_Sentinel_Sentinel1_Tier1.tex",
-    "ASSETS/Loot/Companions/Buglet/Loot_Buglet_Sentinel_Sentinel1_Tier1.tex",
-    "ASSETS/Loot/Companions/Gargoyle/Loot_Gargoyle_Sentinel_Sentinel1_Tier1.tex",
-    "ASSETS/Loot/Companions/SGPig/Loot_SGPig_Lovestruck_Tier3.tex",
-    "ASSETS/Loot/Companions/SGPig/Loot_SGPig_Firecracker_Tier3.tex",
-    "ASSETS/Loot/Companions/SGPig/Loot_SGPig_Fuwa_Tier3.tex",
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Urf_2048.tex",
-    "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Pengu_2048.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/ChibiOfficeAatrox/Chibi_Salaryman_Aatrox-2x-PC.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/PenguBirthday/Rotational_Shop_Mythic_Chibi_PenguBirthday_Mobile.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/Portal2026Worlds/Mythic_Portal_T1-Worlds-2026-2x-PC.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/PortalIreliasUnfoldingTales/Mythic_Portal_IreliasUnfoldingTales-2x-PC.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/ChibiShyvannaImmortalJourney/Chibi_Immortal-Journey-Shyvana-2x-PC.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/BoomTangerineBurst/MythicStore_TangerineBurst_Boom.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/ChibiHighNoonAshe/Chibi_HighNoonAshe-1x-Mobile.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/PortalBattleBoss/Portal_BattleBoss_PC.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/Set5HarmonyArena/MythicStore_RealmOfHarmony_Arena.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/BoomViCeaseAndDesist/MythicStore_CeaseAndDesist_BaseVi_Tier1.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/BoomGetJinxed/MythicStore_MegaDeathRocket_BaseJinx.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/ArenaShimmerstone/MythicStore_ShimmerstoneFields_Arena.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/ArenaPrancieRetreat/MythicStore_PranciesRetreat_Arena.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/BoomT1HerosEntrance/Mythic_Boom_T1_Galio_Boom-2x-PC.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/BoomMorganaSoulShackles/MythicStore_SoulShackles_BaseMorgana.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/BoomUnboundSpiritBlossomAphelios/Mythic_Boom_Unbound_SpiritBlossom-Aphelios-2x-PC.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/BoomArcaneVi/MythicStore_CeaseAndDesist_Arcane_Vi.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/BoomSeismicShard/MythicStore_SeismicShard_BaseMalphite.tex",
-    "ASSETS/UX/TFT/RotationalShop/Content/ArenaCelebrationTomorrow/MythicStore_CelebrationOfTomorrow_Arena.tex",
-];
-
-#[must_use]
-pub fn unloaded_donors() -> HashMap<u64, String> {
-    UNLOADED_DONOR_PATHS
-        .iter()
-        .map(|path| (bullet_wad::hash::wad_path_hash(path), (*path).to_string()))
-        .collect()
-}
-
-#[must_use]
-pub fn unloaded_donors_for(game_dir: &Path, hosts: &HostIndex) -> HashMap<u64, String> {
-    let mut donors = if crate::build::wadalign::active_map_id() == Some(22) {
-        HashMap::new()
-    } else {
-        unloaded_donors()
-    };
-    donors.extend(discover_font_donors(game_dir, hosts));
-    donors
 }
 
 fn slot_already_patched(wad: &Path, offset: u64, csz: usize) -> bool {
@@ -160,41 +125,77 @@ impl CandidatePool {
         paths: &HashMap<u64, String>,
         donors: &HashMap<u64, String>,
     ) -> Self {
-        let mut slots = Vec::new();
-        let mut seen: HashSet<u64> = HashSet::new();
-        for host_slots in hosts.values() {
-            for slot in host_slots {
-                if slot.shared || !is_global_wad(slot.wad_path.as_path()) {
-                    continue;
-                }
-                let Some(donor_path) = donors.get(&slot.path_hash) else {
-                    continue;
-                };
-                if !matches!(slot.spec.kind, CompressionType::Zstd | CompressionType::Raw) {
-                    continue;
-                }
-                if !seen.insert(slot.path_hash) {
-                    continue;
-                }
-                slots.push(BorrowSlot {
-                    wad_path: slot.wad_path.clone(),
-                    path_hash: slot.path_hash,
-                    path: Some(paths.get(&slot.path_hash).unwrap_or(donor_path).clone()),
-                    data_offset: slot.data_offset,
-                    spec: slot.spec,
-                });
-            }
-        }
-        slots.sort_by_key(|s| (s.spec.usz, s.spec.csz, s.path_hash, s.data_offset));
-        Self {
-            slots,
-            banks: Vec::new(),
-            verify_clean_on_take: false,
-        }
+        let mut pool = Self::default();
+        let slots = hosts
+            .values()
+            .flatten()
+            .filter(|slot| is_global_wad(&slot.wad_path))
+            .collect();
+        pool.lend(slots, STATIC_TIER, |hash| {
+            let donor = donors.get(&hash)?;
+            Some(paths.get(&hash).unwrap_or(donor).clone())
+        });
+        pool
     }
 
-    pub fn with_banks(mut self, banks: Vec<BankDonor>) -> Self {
+    pub fn with_loot(
+        mut self,
+        hosts: &HostIndex,
+        loot: &HashMap<u64, String>,
+        named: &HashSet<u64>,
+    ) -> Self {
+        let slots = hosts
+            .values()
+            .flatten()
+            .filter(|slot| is_global_wad(&slot.wad_path) && !is_ui_wad(&slot.wad_path))
+            .filter(|slot| !named.contains(&slot.path_hash))
+            .collect();
+        self.lend(slots, LOOT_TIER, |hash| loot.get(&hash).cloned());
+        self
+    }
+
+    fn lend(
+        &mut self,
+        mut slots: Vec<&HostSlot>,
+        tier: u8,
+        path_of: impl Fn(u64) -> Option<String>,
+    ) {
+        slots.sort_by_key(|slot| {
+            (
+                is_ui_wad(&slot.wad_path),
+                slot.path_hash,
+                slot.data_offset,
+                &slot.wad_path,
+            )
+        });
+        let mut seen: HashSet<u64> = self.slots.iter().map(|slot| slot.path_hash).collect();
+        for slot in slots {
+            if slot.shared
+                || !matches!(slot.spec.kind, CompressionType::Zstd | CompressionType::Raw)
+            {
+                continue;
+            }
+            let Some(path) = path_of(slot.path_hash) else {
+                continue;
+            };
+            if !seen.insert(slot.path_hash) {
+                continue;
+            }
+            self.slots.push(BorrowSlot {
+                wad_path: slot.wad_path.clone(),
+                path_hash: slot.path_hash,
+                path: Some(path),
+                data_offset: slot.data_offset,
+                spec: slot.spec,
+                tier,
+            });
+        }
+        self.slots.sort_by_key(BorrowSlot::order);
+    }
+
+    pub fn with_banks(mut self, banks: Vec<BankDonor>, homes: HashSet<PathBuf>) -> Self {
         self.banks = banks;
+        self.homes = homes;
         self
     }
 
@@ -233,15 +234,7 @@ impl CandidatePool {
     }
 
     pub fn release(&mut self, slot: BorrowSlot) {
-        let key = (
-            slot.spec.usz,
-            slot.spec.csz,
-            slot.path_hash,
-            slot.data_offset,
-        );
-        let at = self
-            .slots
-            .partition_point(|s| (s.spec.usz, s.spec.csz, s.path_hash, s.data_offset) < key);
+        let at = self.slots.partition_point(|s| s.order() < slot.order());
         self.slots.insert(at, slot);
     }
 
@@ -268,7 +261,12 @@ impl CandidatePool {
                 .min_by_key(|(_, b)| {
                     let same_stem = prefer_stem
                         .is_some_and(|stem| bank_stem(&b.path).eq_ignore_ascii_case(stem));
-                    (!same_stem, b.tier, b.spec.usz, b.spec.csz)
+                    (
+                        !same_stem,
+                        b.tier,
+                        !self.homes.contains(&b.wad_path),
+                        (b.spec.usz, b.spec.csz, b.data_offset, &b.wad_path),
+                    )
                 })
                 .map(|(index, _)| index)?;
             let candidate = self.banks.remove(best);
@@ -278,13 +276,22 @@ impl CandidatePool {
         }
     }
 
+    pub fn settle_in(&mut self, wad: &Path) {
+        self.homes.insert(wad.to_path_buf());
+    }
+
     pub fn take_fitting(&mut self, min_usz: usize, min_csz: usize) -> Option<BorrowSlot> {
         loop {
-            let index = self.slots.iter().position(|slot| {
-                slot.spec.kind == CompressionType::Zstd
-                    && slot.spec.usz >= min_usz
-                    && slot.spec.csz >= min_csz
-            })?;
+            let (index, _) = self
+                .slots
+                .iter()
+                .enumerate()
+                .filter(|(_, slot)| {
+                    slot.spec.kind == CompressionType::Zstd
+                        && slot.spec.usz >= min_usz
+                        && slot.spec.csz >= min_csz
+                })
+                .min_by_key(|(_, slot)| slot.saves_font_for(min_usz))?;
             let candidate = self.slots.remove(index);
             if self.is_clean_slot(&candidate.wad_path, candidate.data_offset, candidate.spec) {
                 return Some(candidate);
@@ -292,44 +299,60 @@ impl CandidatePool {
         }
     }
 
+    pub fn candidates(&self, need: &HostNeed<'_>) -> Vec<usize> {
+        let mut fitting: Vec<usize> = (0..self.slots.len())
+            .filter(|at| self.slots[*at].can_host(need))
+            .collect();
+        fitting.sort_by_key(|at| {
+            let slot = &self.slots[*at];
+            (
+                need.wad.is_none() && slot.saves_font_for(need.payload_len),
+                slot.tier,
+                need.prefer_ext.is_none() || slot.extension() != need.prefer_ext,
+            )
+        });
+        fitting
+    }
+
+    pub fn is_first_choice(&self, at: usize, payload_len: usize) -> bool {
+        let slot = &self.slots[at];
+        slot.tier == STATIC_TIER && !slot.saves_font_for(payload_len)
+    }
+
+    pub fn slot(&self, at: usize) -> &BorrowSlot {
+        &self.slots[at]
+    }
+
+    pub fn is_clean(&self, at: usize) -> bool {
+        let slot = &self.slots[at];
+        self.is_clean_slot(&slot.wad_path, slot.data_offset, slot.spec)
+    }
+
+    pub fn remove(&mut self, gone: &HashSet<usize>) {
+        let mut at = 0usize;
+        self.slots.retain(|_| {
+            at += 1;
+            !gone.contains(&(at - 1))
+        });
+    }
+
+    pub fn left(&self, tier: u8) -> usize {
+        self.slots.iter().filter(|slot| slot.tier == tier).count()
+    }
+
+    pub fn next_dummy(&mut self) -> u32 {
+        let nth = self.dummies;
+        self.dummies += 1;
+        dummy_index(nth)
+    }
+
+    #[cfg(test)]
     pub fn take_host(&mut self, need: &HostNeed<'_>) -> Option<BorrowSlot> {
-        let save_fonts = need.payload_len <= FONT_RESERVE_THRESHOLD && need.wad.is_none();
-        loop {
-            let pick = |allow_ui: bool| {
-                need.prefer_ext
-                    .and_then(|ext| {
-                        self.slots.iter().position(|s| {
-                            (allow_ui || !is_ui_wad(&s.wad_path))
-                                && s.can_host(need)
-                                && s.extension() == Some(ext)
-                        })
-                    })
-                    .or_else(|| {
-                        self.slots
-                            .iter()
-                            .position(|s| (allow_ui || !is_ui_wad(&s.wad_path)) && s.can_host(need))
-                    })
-            };
-            let index = if save_fonts {
-                pick(false).or_else(|| pick(true))?
-            } else {
-                pick(true)?
-            };
-            let candidate = self.slots.remove(index);
-            if self.is_clean_slot(&candidate.wad_path, candidate.data_offset, candidate.spec) {
-                return Some(candidate);
-            }
-        }
-    }
-
-    pub fn take_host_big(&mut self, need: &HostNeed<'_>) -> Option<BorrowSlot> {
-        loop {
-            let index = self.slots.iter().rposition(|s| s.can_host(need))?;
-            let candidate = self.slots.remove(index);
-            if self.is_clean_slot(&candidate.wad_path, candidate.data_offset, candidate.spec) {
-                return Some(candidate);
-            }
-        }
+        let best = self
+            .candidates(need)
+            .into_iter()
+            .find(|at| self.is_clean(*at))?;
+        Some(self.slots.remove(best))
     }
 }
 

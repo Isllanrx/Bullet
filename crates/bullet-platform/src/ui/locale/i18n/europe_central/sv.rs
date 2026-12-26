@@ -273,6 +273,7 @@ pub(crate) static SWEDISH: Text = Text {
     full_loading_title: "Fullständig inläsning",
     full_loading_warning: "Öppna inte League of Legends förrän inläsningen är klar.",
     full_loading_planning: "Förbereder spelfilerna",
+    disk_full_body: "Skins kanske inte laddas: spelets enhet är nästan full. Frigör minst {n} GB på den.",
     full_loading_progress: "{percent} % · {done} av {total} MiB",
     full_loading_eta: "Cirka {seconds} s kvar",
     full_loading_progress_label: "Inläsningsförlopp",

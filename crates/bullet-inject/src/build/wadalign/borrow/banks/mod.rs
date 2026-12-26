@@ -1,6 +1,10 @@
 pub mod audit;
+mod host;
+
+pub use host::{host_bank, is_bank};
 
 use crate::build::wadalign::host_index::{HostIndex, HostSlot};
+use crate::build::wadalign::plan::Placement;
 use bullet_wad::CompressionType;
 use bullet_wad::hash::wad_path_hash;
 use std::collections::{HashMap, HashSet};
@@ -43,6 +47,17 @@ pub struct BankDonor {
     pub spec: bullet_wad::align::SlotSpec,
     pub kind: BankKind,
     pub tier: u8,
+}
+
+impl BankDonor {
+    pub fn placement(&self, chunk: Vec<u8>) -> Placement {
+        Placement {
+            wad_path: self.wad_path.clone(),
+            data_offset: self.data_offset,
+            checksum: self.spec.checksum,
+            chunk,
+        }
+    }
 }
 
 pub const SHARED_MAP_EVENTS_DONORS: [&str; 2] = [
@@ -160,6 +175,7 @@ fn champion_mounts(hosts: &HostIndex) -> Vec<(String, String, Option<String>)> {
             None => out.push((mount.clone(), mount.clone(), None)),
         }
     }
+    out.sort_unstable();
     out
 }
 
@@ -213,6 +229,13 @@ pub fn discover_bank_donors(
 }
 
 #[must_use]
+pub fn donor_map(map_id: Option<u32>) -> u32 {
+    map_id
+        .filter(|id| matches!(id, 12 | 30 | 453))
+        .unwrap_or(11)
+}
+
+#[must_use]
 pub fn discover_bank_donors_for_map(
     hosts: &HostIndex,
     map_id: Option<u32>,
@@ -251,10 +274,11 @@ pub fn discover_bank_donors_for_map(
         }
     }
 
-    let primary_map = match map_id {
-        Some(12) => "map12",
-        Some(30) => "map30",
-        Some(453) => "map453",
+    let donor_map = donor_map(map_id);
+    let primary_map = match donor_map {
+        12 => "map12",
+        30 => "map30",
+        453 => "map453",
         _ => "map11",
     };
 
@@ -266,16 +290,16 @@ pub fn discover_bank_donors_for_map(
         }
     }
 
-    match map_id {
-        Some(12) => collector.collect_map_list("map12", &MAP12_ONLY_EVENTS_DONORS, 3),
-        Some(453) => collector.collect_map_list("map453", &MAP12_ONLY_EVENTS_DONORS, 3),
-        Some(30) => collector.collect_map_list("map30", &SHARED_MAP_EVENTS_DONORS, 3),
+    match donor_map {
+        12 => collector.collect_map_list("map12", &MAP12_ONLY_EVENTS_DONORS, 3),
+        453 => collector.collect_map_list("map453", &MAP12_ONLY_EVENTS_DONORS, 3),
+        30 => collector.collect_map_list("map30", &SHARED_MAP_EVENTS_DONORS, 3),
         _ => collector.collect_map_list("map11", &MAP11_ONLY_EVENTS_DONORS, 3),
     }
 
     collector
         .out
-        .sort_by_key(|d| (d.tier, d.spec.usz, d.spec.csz, d.path_hash));
+        .sort_by_key(|d| (d.tier, d.spec.usz, d.spec.csz, d.path_hash, d.data_offset));
     collector.out
 }
 

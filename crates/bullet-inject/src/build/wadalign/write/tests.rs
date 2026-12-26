@@ -7,6 +7,12 @@ use bullet_wad::writer::Payload;
 use bullet_wad::{WadFile, WadWriter, WriterEntry};
 use std::sync::Arc;
 
+fn build_wad_patches(
+    placements: Vec<Placement>,
+) -> Result<Vec<(PathBuf, Vec<SlotPatch>)>, InjectError> {
+    super::build_wad_patches(placements, &AtomicBool::new(false))
+}
+
 fn temp_wad(bytes: &[u8]) -> PathBuf {
     let name = format!(
         "bullet-wadalign-{}-{}.wad.client",

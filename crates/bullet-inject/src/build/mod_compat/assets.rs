@@ -52,7 +52,24 @@ pub(super) fn without_variant_suffix(stem: &str) -> Option<&str> {
     (dot > 0 && dot + 1 < file.len()).then(|| &stem[..folder_end + dot])
 }
 
+fn without_mod_folder(path: &str) -> Option<String> {
+    let (root, rest) = path.split_once('/')?;
+    let (_, inside) = rest.split_once('/')?;
+    (root.eq_ignore_ascii_case("assets") && inside.contains('/'))
+        .then(|| format!("{root}/{inside}"))
+}
+
 pub(super) fn asset_successors(path: &str) -> Vec<String> {
+    let mut out = renamed_in_place(path);
+    if let Some(original) = without_mod_folder(path) {
+        let renamed = renamed_in_place(&original);
+        out.push(original);
+        out.extend(renamed);
+    }
+    out
+}
+
+fn renamed_in_place(path: &str) -> Vec<String> {
     if !path.is_ascii() {
         return Vec::new();
     }
@@ -85,11 +102,24 @@ pub(super) fn is_asset_path(text: &str) -> bool {
     })
 }
 
+#[derive(Debug, Default)]
+pub(super) struct AssetPass {
+    pub(super) relinks: Vec<Relink>,
+    pub(super) missing: BTreeSet<String>,
+}
+
+fn names_a_language(path: &str) -> bool {
+    path.split('/').any(|segment| {
+        matches!(segment.as_bytes(), [a, b, b'_', c, d]
+            if [a, b, c, d].iter().all(|letter| letter.is_ascii_alphabetic()))
+    })
+}
+
 pub(super) fn relink_assets(
     value: &mut Value,
     resolvable: &dyn Fn(&str) -> bool,
     in_game: &dyn Fn(&str) -> bool,
-    relinks: &mut Vec<Relink>,
+    pass: &mut AssetPass,
 ) {
     match value {
         Value::Raw { kind, bytes } if *kind == FIELD_STRING && bytes.len() >= 2 => {
@@ -100,12 +130,15 @@ pub(super) fn relink_assets(
                 return;
             }
             let Some(new) = asset_successors(text).into_iter().find(|c| in_game(c)) else {
+                if !names_a_language(text) {
+                    pass.missing.insert(text.to_owned());
+                }
                 return;
             };
             let Ok(len) = u16::try_from(new.len()) else {
                 return;
             };
-            relinks.push(Relink {
+            pass.relinks.push(Relink {
                 from: text.to_owned(),
                 to: new.clone(),
             });
@@ -116,18 +149,18 @@ pub(super) fn relink_assets(
         Value::Raw { .. } => {}
         Value::List { items, .. } => items
             .iter_mut()
-            .for_each(|item| relink_assets(item, resolvable, in_game, relinks)),
+            .for_each(|item| relink_assets(item, resolvable, in_game, pass)),
         Value::Struct { fields, .. } => fields
             .iter_mut()
-            .for_each(|field| relink_assets(&mut field.value, resolvable, in_game, relinks)),
+            .for_each(|field| relink_assets(&mut field.value, resolvable, in_game, pass)),
         Value::Optional { value, .. } => {
             if let Some(inner) = value {
-                relink_assets(inner, resolvable, in_game, relinks);
+                relink_assets(inner, resolvable, in_game, pass);
             }
         }
         Value::Map { entries, .. } => entries.iter_mut().for_each(|(key, value)| {
-            relink_assets(key, resolvable, in_game, relinks);
-            relink_assets(value, resolvable, in_game, relinks);
+            relink_assets(key, resolvable, in_game, pass);
+            relink_assets(value, resolvable, in_game, pass);
         }),
     }
 }

@@ -80,7 +80,7 @@ impl InjectionTrigger {
                             );
                             running.shutdown().await;
                         }
-                        ahead.stop().await;
+                        ahead.stop(Some(request.key())).await;
                         let exclude = leftover_games.leftovers();
                         arming = Some(Arming {
                             key: request.key(),
@@ -103,7 +103,11 @@ impl InjectionTrigger {
                     flags.lcu_divergence_seen = None;
                 }
 
-                done = ahead.next_done() => self.warm_finished(&mut ahead, done),
+                done = ahead.next_done() => {
+                    let busy = flags.injected || armed.is_some() || arming.is_some();
+                    let busy = busy || pending_arm.is_some() || active_overlay.is_some();
+                    self.warm_finished(&mut ahead, done, busy);
+                }
                 () = live_restore::wait_until(restore_at) => live_restore.fire(&mut active_overlay, &mut helpers),
 
                 res = state_rx.changed() => {
@@ -136,6 +140,7 @@ impl InjectionTrigger {
                     if current_repair_epoch != last_repair_epoch {
                         last_repair_epoch = current_repair_epoch;
                         prewarm_slot.invalidate();
+                        ahead.plan_again();
                     }
                     if state.lcu_connected
                         && state.phase.is_between_matches()
@@ -202,7 +207,7 @@ impl InjectionTrigger {
                         }
 
                         if arming.is_none() {
-                            ahead.stop().await;
+                            ahead.stop(last_second.as_ref().map(ArmRequest::key)).await;
                             let exclude = leftover_games.leftovers();
                             arming = self
                                 .arm_last_second_pick(last_second, &mut armed, exclude)
@@ -375,13 +380,14 @@ impl InjectionTrigger {
                     }
                     let busy = flags.injected || armed.is_some() || arming.is_some();
                     let busy = busy || pending_arm.is_some() || active_overlay.is_some();
-                    self.update_warm(&mut ahead, &state, busy);
+                    let pending = pending_arm.as_ref().map(ArmRequest::key);
+                    self.update_warm(&mut ahead, &state, busy, pending);
                 }
             }
         }
 
         live_restore.cancel();
-        ahead.stop().await;
+        ahead.stop(None).await;
         helpers.shutdown().await;
         drop(arming);
         session::stop_patchers(active_overlay.take(), armed.take(), "supervisor_stopped").await;

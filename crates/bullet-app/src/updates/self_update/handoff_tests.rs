@@ -55,7 +55,7 @@ fn test_the_setup_reopens_bullet_itself_when_an_update_does_not_install() {
     for needed in [
         "not SetupInitialized or InstallSucceeded or not WizardSilent",
         "{param:relaunch|0}",
-        "ExecAsOriginalUser(AppExe",
+        "else if Exec(AppExe",
     ] {
         assert!(relaunch.contains(needed), "{needed}");
     }
@@ -68,6 +68,29 @@ fn test_the_setup_reopens_bullet_itself_when_an_update_does_not_install() {
             .trim_start()
             .starts_with("begin\n    InstallSucceeded := True;")
     );
+}
+
+#[test]
+fn test_the_setup_starts_bullet_with_its_own_rights() {
+    let script = include_str!("../../../../../installer/bullet.iss").to_ascii_lowercase();
+    assert!(script.contains("privilegesrequired=admin"));
+    for lowered in ["runasoriginaluser", "execasoriginaluser"] {
+        assert!(
+            !script.contains(lowered),
+            "{lowered} starts Bullet without the rights its manifest asks for (error 740)"
+        );
+    }
+    let offered: Vec<&str> = script
+        .lines()
+        .filter(|line| line.contains(" postinstall"))
+        .collect();
+    assert!(!offered.is_empty());
+    for line in offered {
+        assert!(
+            line.contains("runascurrentuser"),
+            "a postinstall step drops the rights of the setup by default: {line}"
+        );
+    }
 }
 
 fn clock(limit_secs: u64) -> WaitClock<impl FnMut() -> std::time::Duration> {

@@ -91,6 +91,8 @@ fn test_name_rules_reject_what_they_cannot_read() {
         asset_successors("assets/plain.tex"),
         vec!["assets/plain.dds"]
     );
+    let own_folder = asset_successors("ASSETS/Sniper/Sounds/Fx.bnk");
+    assert_eq!(own_folder, vec!["ASSETS/Sounds/Fx.bnk"]);
 }
 
 #[test]
@@ -108,11 +110,11 @@ fn test_unreadable_or_oversized_strings_and_other_values_are_left_alone() {
         kind: FIELD_STRING,
         bytes: [vec![0, 0], long.into_bytes()].concat(),
     };
-    let mut relinks = Vec::new();
+    let mut pass = AssetPass::default();
     for value in [&mut not_utf8, &mut number, &mut oversized] {
-        relink_assets(value, &|_| false, &|_| true, &mut relinks);
+        relink_assets(value, &|_| false, &|_| true, &mut pass);
     }
-    assert!(relinks.is_empty());
+    assert!(pass.relinks.is_empty());
 }
 
 #[test]

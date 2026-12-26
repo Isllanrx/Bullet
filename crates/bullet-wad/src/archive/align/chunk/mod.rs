@@ -98,6 +98,31 @@ pub fn align_zstd_chunk(
     usz: usize,
     checksum: u64,
 ) -> Result<Vec<u8>, AlignError> {
+    align_zstd(payload, csz, usz, checksum, None)
+}
+
+#[must_use = "the aligned chunk must be written into the slot"]
+pub fn align_zstd_chunk_from(
+    level: i32,
+    payload: &[u8],
+    csz: usize,
+    usz: usize,
+    checksum: u64,
+) -> Result<Vec<u8>, AlignError> {
+    align_zstd(payload, csz, usz, checksum, Some(level))
+}
+
+pub fn zstd_frame_len(payload: &[u8], level: i32) -> Result<usize, AlignError> {
+    fit::frame_len(payload, level)
+}
+
+fn align_zstd(
+    payload: &[u8],
+    csz: usize,
+    usz: usize,
+    checksum: u64,
+    known_level: Option<i32>,
+) -> Result<Vec<u8>, AlignError> {
     stats::record(|s| s.calls += 1);
     if payload.len() > usz {
         return Err(AlignError::UncompressedTooLarge {
@@ -115,7 +140,7 @@ pub fn align_zstd_chunk(
         return Ok(hit);
     }
     stats::record(|s| s.misses += 1);
-    let mut prefix = fit::fit_frame(payload, csz, usz, checksum)?;
+    let mut prefix = fit::fit_frame(payload, csz, usz, checksum, known_level)?;
     let skip_len = csz - prefix.len() - SKIPPABLE_HEADER;
     prefix.extend_from_slice(&SKIP_MAGIC.to_le_bytes());
     prefix.extend_from_slice(&(skip_len as u32).to_le_bytes());

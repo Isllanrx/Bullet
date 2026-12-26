@@ -100,6 +100,28 @@ fn read_layout(skn: &[u8]) -> Option<Layout> {
     })
 }
 
+#[must_use]
+pub fn is_skn(data: &[u8]) -> bool {
+    data.starts_with(&SKN_MAGIC)
+}
+
+#[must_use]
+pub fn submesh_names(skn: &[u8]) -> Vec<String> {
+    let Some(layout) = read_layout(skn) else {
+        return Vec::new();
+    };
+    let table = skn.get(layout.submesh_at..).unwrap_or_default();
+    table
+        .chunks_exact(SUBMESH_SIZE)
+        .take(layout.submesh_count)
+        .filter_map(|submesh| {
+            let name = submesh.get(..SUBMESH_VERTEX_START)?.split(|b| *b == 0);
+            let name = name.into_iter().next()?;
+            (!name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned())
+        })
+        .collect()
+}
+
 fn last_geometry_submesh(skn: &[u8], layout: &Layout) -> Option<Submesh> {
     let mut found = None;
     for index in 0..layout.submesh_count {

@@ -18,7 +18,7 @@ fn main() {
     let command = args.get(1).map(String::as_str).unwrap_or("help");
 
     match command {
-        "check" => check::run_check(),
+        "check" => check::run_check(&args[2..]),
         "adr008" => adr008::run_adr008_check(),
         "comments" => comments::run(&args[2..]),
         "package" => package::run_package(),
@@ -40,6 +40,7 @@ fn main() {
         "game-index" => wadalign::run_game_index(&args[2..]),
         "wadalign-probe" => wadalign::run_wadalign_probe(&args[2..]),
         "wadalign-audit" => wadalign::audit::run_wadalign_audit(&args[2..]),
+        "wadalign-donors" => wadalign::donors::run_wadalign_donors(&args[2..]),
         "install-audit" => install_audit::run_install_audit(&args[2..]),
         "skin-audit" => skin_audit::run_skin_audit(&args[2..]),
         "mod-audit" => mod_audit::run_mod_audit(&args[2..]),
@@ -88,10 +89,13 @@ fn print_help() {
         "  game-index       - Build read-only game WAD & dynamic donor inventory outside the League folder ([--root <game>] [--out <dir>])"
     );
     eprintln!(
-        "  wadalign-probe   - Generate skins and run in-memory WadAlign placement against the installed game ([--root <game>] [--repeat <n>] [--cache <dir>] [--warm] [Alias:Skin ...]; with --mods-dir <dir> the names are extracted mod folders planned together)"
+        "  wadalign-probe   - Generate skins and run in-memory WadAlign placement against the installed game ([--root <game>] [--repeat <n>] [--cache <dir>] [--kept <dir>] [--warm] [Alias:Skin ...]; with --mods-dir <dir> the names are extracted mod folders planned together)"
     );
     eprintln!(
-        "  wadalign-audit   - Audit all champions and skins through WadAlign + bit-for-bit integrity checks ([--root <game>] [--loading-name] [--out <json>] [Alias ...])"
+        "  wadalign-audit   - Audit all champions and skins through WadAlign + bit-for-bit integrity checks ([--root <game>] [--loading-name] [--stride <n>] [--digests <file>] [--out <json>] [Alias ...])"
+    );
+    eprintln!(
+        "  wadalign-donors  - Search every BIN of the installed game for the files of the lender archive and list who names each one ([--root <game>] [--out <json>])"
     );
     eprintln!(
         "  install-audit    - After (un)install: files, hashes and registry as bullet.iss promises (installed | uninstalled [--kept-user-content])"
@@ -128,7 +132,7 @@ fn print_help() {
         "  comments         - Fail on comments in code files; [--strip] removes them, proves the code is unchanged and lists the removed text ([--report <file>])"
     );
     eprintln!(
-        "  check            - Validate workspace: error-handling sweep, no comments, files up to 400 lines, fmt, clippy (-D warnings), test"
+        "  check            - Validate workspace: error-handling sweep, no comments, files up to 400 lines, fmt, clippy (-D warnings), test ([lint|test] runs only one part)"
     );
     eprintln!("  package          - Build release profile and package binary into dist/");
     eprintln!(

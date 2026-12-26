@@ -1,87 +1,10 @@
 use super::*;
 use crate::build::wadalign::stats::{self, Step};
+use bullet_wad::{is_skn, submesh_names};
 
-pub(super) fn index_mod(mod_dir: &Path, name: &str) -> Result<ModIndex, InjectError> {
-    if !mod_dir.join("META").join("info.json").is_file() {
-        return Err(InjectError::Overlay(format!(
-            "not a valid mod (no META/info.json): {}",
-            mod_dir.display()
-        )));
-    }
-    let bad = |what: &str, path: &Path, e: &dyn std::fmt::Display| {
-        InjectError::Overlay(format!("mod '{name}': {what} '{}': {e}", path.display()))
-    };
-
-    let mut mounts = BTreeMap::new();
-    let (mut wads, mut ignored) = (Vec::new(), Vec::new());
-    let wad_dir = mod_dir.join("WAD");
-    collect_mod_wads(&wad_dir, &mut wads, &mut ignored)
-        .map_err(|e| bad("unreadable folder", &wad_dir, &e))?;
-    if let Some(first) = ignored.first() {
-        warn!(
-            mod_name = %name,
-            ignored = ignored.len(),
-            first = %first.display(),
-            "Files in the mod's WAD folder are not WADs; ignored"
-        );
-    }
-    for path in wads {
-        let Some(file_name) = path.file_name().map(|n| n.to_string_lossy()) else {
-            continue;
-        };
-        let (entries, paths) = if path.is_file() {
-            (
-                read_mod_wad(&path).map_err(|e| bad("unreadable WAD", &path, &e))?,
-                BTreeMap::new(),
-            )
-        } else {
-            pack_folder(&path).map_err(|e| bad("unreadable folder", &path, &e))?
-        };
-        mounts.insert(mount_name(&file_name), ModMount { entries, paths });
-    }
-
-    let raw = mod_dir.join("RAW");
-    if raw.is_dir() {
-        let (entries, paths) = pack_folder(&raw).map_err(|e| bad("unreadable folder", &raw, &e))?;
-        mounts.insert(mount_name("_RAW.wad.client"), ModMount { entries, paths });
-    }
-
-    Ok(ModIndex {
-        name: name.to_owned(),
-        mounts,
-    })
-}
-
-pub(super) fn collect_mod_wads(
-    dir: &Path,
-    out: &mut Vec<PathBuf>,
-    ignored: &mut Vec<PathBuf>,
-) -> std::io::Result<()> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    let mut children = entries
-        .map(|e| e.map(|e| e.path()))
-        .collect::<std::io::Result<Vec<PathBuf>>>()?;
-    children.sort();
-    for path in children {
-        let lower = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if lower.ends_with(".wad.client") || lower.ends_with(".wad") {
-            out.push(path);
-        } else if path.is_dir() {
-            collect_mod_wads(&path, out, ignored)?;
-        } else {
-            ignored.push(path);
-        }
-    }
-    Ok(())
-}
+const SKIN_SLOTS: u32 = 256;
+const EXTRA_SKINS: usize = 24;
+const SKINS_WITHOUT_GAIN: usize = 3;
 
 pub(super) fn retype_stale_bins(
     game: &GameIndexMap,
@@ -94,22 +17,36 @@ pub(super) fn retype_stale_bins(
             .iter()
             .filter_map(|(hash, entry)| prop_payload(entry).map(|bytes| (*hash, bytes)))
             .collect();
-        let Some(game_wad) = game.get(mount) else {
-            continue;
-        };
         if bins.is_empty() {
             continue;
         }
-        let shapes = game_field_shapes(game_wad, mount, bins.iter().map(|(hash, _)| *hash))
+        let by_content = || game.get_key_value(&find_by_overlap(game, &mod_mount.entries)?);
+        let Some((name, game_wad)) = game.get_key_value(mount).or_else(by_content) else {
+            continue;
+        };
+        let mut wanted = HashSet::new();
+        for (_, bytes) in &bins {
+            if let Err(e) = record_text_fields(bytes, &mut wanted) {
+                debug!(mod_name = %index.name, mount = %mount, error = %e, "A mod bin does not read; its fields are not looked for in the game");
+            }
+        }
+        let shapes = game_field_shapes(game_wad, name, bins.iter().map(|(hash, _)| *hash), &wanted)
             .map_err(|e| {
                 InjectError::Overlay(format!(
                     "could not read the game's property types from '{}': {e}",
                     game_wad.path.display()
                 ))
             })?;
+        let parts: Vec<String> = mod_mount
+            .entries
+            .values()
+            .filter(|entry| payload_is(entry, is_skn))
+            .filter_map(whole_payload)
+            .flat_map(|mesh| submesh_names(&mesh))
+            .collect();
         let mut retyped = 0;
         for (hash, bytes) in bins {
-            match strings_to_files(&bytes, &shapes) {
+            match to_current_types(&bytes, &shapes, &parts) {
                 Ok(Some((fixed, count))) => {
                     let entry = optimal_raw(fixed).map_err(|e| {
                         InjectError::Overlay(format!("could not repack a retyped bin: {e}"))
@@ -130,7 +67,7 @@ pub(super) fn retype_stale_bins(
                 mod_name = %index.name,
                 mount = %mount,
                 properties = retyped,
-                "Mod properties written as text were converted to the file references the game now expects"
+                "Mod properties of an older type were converted to the types the game now expects"
             );
         }
     }
@@ -149,15 +86,47 @@ pub(super) fn game_field_shapes(
     game_wad: &GameWad,
     mount: &str,
     mod_bins: impl Iterator<Item = u64>,
+    wanted: &HashSet<(u32, u32)>,
 ) -> Result<FieldShapes, bullet_wad::error::WadError> {
     let wad = WadFile::open(&game_wad.path)?;
     let mut shapes = FieldShapes::default();
-    let mut pending: Vec<u64> = mod_bins
-        .chain([wad_path_hash(&format!(
-            "data/characters/{mount}/animations/skin0.bin"
-        ))])
-        .collect();
     let mut seen = HashSet::new();
+    let graph = wad_path_hash(&format!("data/characters/{mount}/animations/skin0.bin"));
+    learn_shapes(
+        &wad,
+        mod_bins.chain([graph]).collect(),
+        &mut seen,
+        &mut shapes,
+    )?;
+    let newest_skins = (1..SKIN_SLOTS)
+        .rev()
+        .map(|slot| wad_path_hash(&format!("data/characters/{mount}/skins/skin{slot}.bin")))
+        .filter(|skin| game_wad.contains(*skin))
+        .take(EXTRA_SKINS);
+    let unknown = |shapes: &FieldShapes| wanted.iter().filter(|f| !shapes.knows(f)).count();
+    let (mut missing, mut without_gain) = (unknown(&shapes), 0usize);
+    for skin in newest_skins {
+        if missing == 0 || without_gain == SKINS_WITHOUT_GAIN {
+            break;
+        }
+        if let Err(e) = learn_shapes(&wad, vec![skin], &mut seen, &mut shapes)
+            && stats::failed(stats::Failure::GameRead)
+        {
+            debug!(wad = %game_wad.path.display(), path_hash = format!("{skin:016x}"), error = %e, "A skin the mod does not replace is unreadable; its property types are not learned");
+        }
+        let left = unknown(&shapes);
+        without_gain = if left < missing { 0 } else { without_gain + 1 };
+        missing = left;
+    }
+    Ok(shapes)
+}
+
+fn learn_shapes(
+    wad: &WadFile,
+    mut pending: Vec<u64>,
+    seen: &mut HashSet<u64>,
+    shapes: &mut FieldShapes,
+) -> Result<(), bullet_wad::error::WadError> {
     while let Some(hash) = pending.pop() {
         if !seen.insert(hash) {
             continue;
@@ -168,77 +137,18 @@ pub(super) fn game_field_shapes(
         if !is_prop(&data) {
             continue;
         }
-        record_field_shapes(&data, &mut shapes)?;
+        record_field_shapes(&data, shapes)?;
         pending.extend(
             parse_prop_links(&data)?
                 .iter()
                 .map(|link| wad_path_hash(link)),
         );
     }
-    Ok(shapes)
-}
-
-pub(super) fn read_mod_wad(
-    path: &Path,
-) -> Result<BTreeMap<u64, WriterEntry>, bullet_wad::error::WadError> {
-    let wad = WadFile::open(path)?;
-    let mut entries = BTreeMap::new();
-    for entry in wad.toc() {
-        let stored = wad.read_raw(entry)?;
-        let hash = entry.path_hash;
-        let converted = optimal_stored(entry, stored, || {
-            wad.read(hash)?.ok_or(bullet_wad::error::WadError::Internal(
-                "an entry vanished from its own table of contents",
-            ))
-        })?;
-        entries.insert(hash, converted);
-    }
-    Ok(entries)
+    Ok(())
 }
 
 pub(super) fn is_tft_mount(name: &str) -> bool {
     name.starts_with("tft") || TFT_MOUNTS.contains(&name)
-}
-
-pub(super) type PackedFolder = (BTreeMap<u64, WriterEntry>, BTreeMap<u64, String>);
-
-pub(super) fn pack_folder(dir: &Path) -> Result<PackedFolder, bullet_wad::error::WadError> {
-    let mut files = Vec::new();
-    collect_files(dir, &mut files).map_err(|e| bullet_wad::error::WadError::FileIo {
-        path: dir.display().to_string(),
-        source: e,
-    })?;
-    let mut entries = BTreeMap::new();
-    let mut paths = BTreeMap::new();
-    for file in files {
-        let relative = file
-            .strip_prefix(dir)
-            .unwrap_or(&file)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let bytes = std::fs::read(&file).map_err(|e| bullet_wad::error::WadError::FileIo {
-            path: file.display().to_string(),
-            source: e,
-        })?;
-        let hash = relative_path_hash(&relative);
-        entries.insert(hash, optimal_raw(bytes)?);
-        paths.insert(hash, relative);
-    }
-    Ok((entries, paths))
-}
-
-pub(super) fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    let mut children = std::fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
-    children.sort_by_key(|e| e.path());
-    for entry in children {
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            collect_files(&entry.path(), out)?;
-        } else if kind.is_file() {
-            out.push(entry.path());
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn resolve_inside(index: &mut ModIndex) -> usize {
@@ -289,36 +199,47 @@ pub(super) fn drop_entries_identical_to_game(
     game: &BTreeMap<String, GameWad>,
     base_name: &str,
     entries: &BTreeMap<u64, WriterEntry>,
-) -> BTreeMap<u64, WriterEntry> {
+) -> (BTreeMap<u64, WriterEntry>, BTreeMap<u64, u64>) {
+    let mut game_checksums = BTreeMap::new();
     let Some(base) = game.get(base_name) else {
-        return entries.clone();
+        return (entries.clone(), game_checksums);
     };
     let base_wad = match WadFile::open(&base.path) {
         Ok(wad) => wad,
         Err(e) => {
+            stats::failed(stats::Failure::GameRead);
             warn!(wad = %base.path.display(), error = %e, "Game WAD unreadable; mod entries are not compared against it");
-            return entries.clone();
+            return (entries.clone(), game_checksums);
         }
     };
-    entries
+    let different = entries
         .iter()
         .filter(|(hash, entry)| {
-            let same_size = base.contains(**hash)
-                && base_wad
-                    .entry(**hash)
-                    .is_some_and(|game| game.uncompressed_size as u64 == entry.uncompressed_size);
-            let identical = same_size
-                && base_wad
-                    .read(**hash)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|game_bytes| {
-                        decoded_mod_entry(entry).is_some_and(|mod_bytes| mod_bytes == game_bytes)
-                    });
+            let same_size = base_wad.entry(**hash).filter(|game| {
+                base.contains(**hash) && game.uncompressed_size as u64 == entry.uncompressed_size
+            });
+            let Some(game_entry) = same_size else {
+                return true;
+            };
+            let identical = base_wad
+                .read(**hash)
+                .unwrap_or_else(|e| {
+                    if stats::failed(stats::Failure::GameRead) {
+                        warn!(wad = %base.path.display(), error = %e, "A game entry could not be read; the mod's copy of it is used without comparing");
+                    }
+                    None
+                })
+                .is_some_and(|game_bytes| {
+                    decoded_mod_entry(entry).is_some_and(|mod_bytes| mod_bytes == game_bytes)
+                });
+            if identical {
+                game_checksums.insert(**hash, game_entry.checksum);
+            }
             !identical
         })
         .map(|(hash, entry)| (*hash, entry.clone()))
-        .collect()
+        .collect();
+    (different, game_checksums)
 }
 
 pub struct OverlayEntry {
@@ -350,7 +271,8 @@ pub fn plan_entries(
     mods: &[String],
     cancel: &AtomicBool,
 ) -> Result<Vec<OverlayEntry>, InjectError> {
-    let (_, overlay, (indexed, mods_time)) = plan(game_dir, mods_dir, mods, cancel)?;
+    let (_, overlay, (indexed, mods_time)) =
+        plan(game_dir, mods_dir, mods, cancel, Merge::EntriesOnly)?;
     stats::add_time(Step::GameIndex, indexed);
     stats::add_time(Step::Mods, mods_time);
     let mut out = Vec::new();

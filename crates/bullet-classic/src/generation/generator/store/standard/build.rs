@@ -54,10 +54,12 @@ impl StandardChampion {
             "skin": skin,
             "base_skin": base_skin,
             "form": form,
+            "form_cycle": 4,
             "game_wad": self.wad_stamp,
             "generator": reuse::generator_stamp(),
             "options": format!("{:?}", self.options),
             "baseskin_rebase": 12,
+            "state_variants": 9,
         });
         let claim = reuse::Claim::wait_for(&final_dir);
         let Some(rebuild) = reuse::stale_reason(&final_dir, &key) else {
@@ -90,7 +92,8 @@ impl StandardChampion {
             self.finish_slot0(&main, &self.alias, &source, retargeted, &characters_dir)?;
         let retarget_ms = ms_since(stage);
         let mut shipped = BTreeMap::new();
-        let (mut form_cycle_ms, mut missing_clips_ms, mut aliased_clips) = (0, 0, 0);
+        let (mut form_cycle_ms, mut missing_clips_ms, mut state_variants_ms, mut aliased_clips) =
+            (0, 0, 0, 0);
         let (retargeted, form_cycle) = if form.is_some() {
             (retargeted, "form_variant")
         } else if self.options.graph_in_slot0 {
@@ -102,7 +105,24 @@ impl StandardChampion {
             let stage = Instant::now();
             aliased_clips = self.with_missing_clips(&source, skin, &wad_root)?;
             missing_clips_ms = ms_since(stage);
-            cycled
+            let (cycled, form_cycle) = cycled;
+            let stage = Instant::now();
+            let cycled =
+                self.with_state_variants(&source, skin, cycled, &wad_root, form_cycle != "added");
+            let cycled = match self.with_fixed_look(&source, skin, cycled.clone()) {
+                Ok(fixed) => fixed,
+                Err(e) => {
+                    warn!(alias = %self.alias, skin, error = %e, "Parts and effects given by the skin id not checked; the skin goes without them");
+                    cycled
+                }
+            };
+            let cycled = self.with_special_look(&source, skin, cycled);
+            if let Err(e) = self.with_clip_looks(&source, skin, &wad_root) {
+                warn!(alias = %self.alias, skin, error = %e, "Special clips not checked; the skin goes without them");
+            }
+            let cycled = self.with_own_graph(&source, skin, cycled, &wad_root)?;
+            state_variants_ms = ms_since(stage);
+            (cycled, form_cycle)
         };
         let stage = Instant::now();
         let retargeted =
@@ -138,7 +158,7 @@ impl StandardChampion {
             serde_json::to_vec_pretty(&manifest).map_err(|e| ClassicError::Bin(e.to_string()))?,
         )?;
         remove_if_present(&final_dir)?;
-        std::fs::rename(&partial, &final_dir)?;
+        publish_folder(&partial, &final_dir)?;
         let (files, bytes) = reuse::tree_size(&final_dir);
         info!(
             alias = %self.alias,
@@ -156,6 +176,7 @@ impl StandardChampion {
             retarget_ms,
             form_cycle_ms,
             missing_clips_ms,
+            state_variants_ms,
             rebase_ms,
             companions_ms,
             elapsed_ms = ms_since(started),

@@ -118,8 +118,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"; ValueType: dword; ValueName: "AllowDevelopmentWithoutDevLicense"; ValueData: "1"
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
-Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: ShouldRelaunch
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runascurrentuser
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: ShouldRelaunch
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Bullet\logs"
@@ -236,7 +236,7 @@ begin
   AppExe := AppDir + '\{#MyAppExeName}';
   if (AppDir = '') or not FileExists(AppExe) then
     Log('Bullet: update not installed; Bullet not reopened because no installed copy was found in ' + AppDir)
-  else if ExecAsOriginalUser(AppExe, '', AppDir, SW_SHOWNORMAL, ewNoWait, ResultCode) then
+  else if Exec(AppExe, '', AppDir, SW_SHOWNORMAL, ewNoWait, ResultCode) then
     Log('Bullet: update not installed; the previous Bullet was reopened from ' + AppExe)
   else
     Log('Bullet: update not installed; Bullet could not be reopened: ' + SysErrorMessage(ResultCode));

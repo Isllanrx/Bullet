@@ -23,4 +23,5 @@ bullet-wad = { path = "../crates/bullet-wad" }
 serde_json.workspace = true
 ring.workspace = true
 sha2.workspace = true
+tracing-subscriber.workspace = true
 tokio = { workspace = true }
