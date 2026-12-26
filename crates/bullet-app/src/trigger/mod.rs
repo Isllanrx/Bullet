@@ -50,6 +50,7 @@ pub struct InjectionTrigger {
     state_tx: StateSender,
     state_rx: StateReceiver,
     paths: ResolvedPaths,
+    cleanups: session::Cleanups,
 }
 
 impl InjectionTrigger {
@@ -58,6 +59,7 @@ impl InjectionTrigger {
             state_tx,
             state_rx,
             paths,
+            cleanups: session::Cleanups::new(),
         }
     }
 }

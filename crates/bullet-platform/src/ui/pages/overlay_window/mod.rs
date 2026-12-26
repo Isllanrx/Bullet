@@ -91,6 +91,14 @@ pub struct OverlayController {
 
 impl OverlayController {
     #[must_use]
+    pub fn detached() -> Self {
+        Self {
+            hwnd: 0,
+            alive: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    #[must_use]
     pub fn window_handle(&self) -> isize {
         self.hwnd
     }
