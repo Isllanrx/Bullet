@@ -231,6 +231,7 @@ pub(crate) static GERMAN: Text = Text {
     panel_repair_client_running: "Client-Caches und Overlay-Status werden geleert sowie die Bridge zurückgesetzt…",
     panel_repair_client_done: "Client repariert: {caches} Caches geleert und Bridge bereit für das nächste Spiel.",
     panel_repair_client_partial: "Client teilweise repariert ({caches} Caches geleert), aber einige Dateien waren in Verwendung: {error}",
+    panel_repair_client_wegame: "Der chinesische Client (Tencent) blieb geöffnet: Schließe ihn und starte ihn erneut über WeGame.",
     panel_stats_title: "Skin-Statistik",
     panel_stats_empty: "Spiele eine Partie, um Siege, Niederlagen und Siegrate pro Skin zu verfolgen.",
     panel_stats_games: "Spiele",

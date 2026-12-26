@@ -231,6 +231,7 @@ pub(crate) static POLISH: Text = Text {
     panel_repair_client_running: "Czyszczenie pamięci podręcznej klienta, stanu nakładki i resetowanie mostka…",
     panel_repair_client_done: "Klient naprawiony: wyczyszczono pamięci podręcznych: {caches}, mostek gotowy na kolejny mecz.",
     panel_repair_client_partial: "Klient częściowo naprawiony (wyczyszczono pamięci podręcznych: {caches}), ale niektóre pliki były używane: {error}",
+    panel_repair_client_wegame: "Chiński klient (Tencent) pozostał otwarty: zamknij go i uruchom ponownie z WeGame.",
     panel_stats_title: "Statystyki skórek",
     panel_stats_empty: "Rozegraj mecz, aby śledzić wygrane, przegrane i współczynnik zwycięstw na skórkę.",
     panel_stats_games: "gier",

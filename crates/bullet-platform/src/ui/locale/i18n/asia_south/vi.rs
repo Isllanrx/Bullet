@@ -231,6 +231,7 @@ pub(crate) static VIETNAMESE: Text = Text {
     panel_repair_client_running: "Đang xóa bộ nhớ đệm client, trạng thái lớp phủ và đặt lại bridge…",
     panel_repair_client_done: "Đã sửa chữa client: đã xóa {caches} bộ nhớ đệm và bridge đã sẵn sàng cho trận đấu tiếp theo.",
     panel_repair_client_partial: "Client đã được sửa chữa một phần (đã xóa {caches} bộ nhớ đệm), nhưng một số tệp đang được sử dụng: {error}",
+    panel_repair_client_wegame: "Client Trung Quốc (Tencent) vẫn đang mở: hãy đóng và khởi động lại từ WeGame.",
     panel_stats_title: "Hiệu suất trang phục",
     panel_stats_empty: "Chơi một trận đấu để theo dõi số trận thắng, thua và tỷ lệ thắng của từng trang phục.",
     panel_stats_games: "trận",

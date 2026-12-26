@@ -251,6 +251,7 @@ Não: continua nesta versão; dá para atualizar depois pela página de download
     panel_repair_client_running: "Limpando caches do cliente, overlay e reiniciando o bridge…",
     panel_repair_client_done: "Cliente corrigido: {caches} caches limpos e bridge pronto para a próxima partida.",
     panel_repair_client_partial: "Cliente reparado parcialmente ({caches} caches limpos), mas alguns arquivos estavam em uso: {error}",
+    panel_repair_client_wegame: "O cliente chinês (Tencent) ficou aberto: feche-o e inicie novamente pelo WeGame.",
     panel_stats_title: "Desempenho da sessão",
     panel_stats_empty: "Jogue uma partida para acompanhar vitórias, derrotas e taxa de vitória desta sessão.",
     panel_stats_games: "jogos",

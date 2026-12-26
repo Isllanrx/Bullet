@@ -231,6 +231,7 @@ pub(crate) static RUSSIAN: Text = Text {
     panel_repair_client_running: "Очистка кэша клиента, состояния оверлея и сброс моста…",
     panel_repair_client_done: "Клиент восстановлен: очищено кэшей {caches}, мост готов к следующему матчу.",
     panel_repair_client_partial: "Клиент восстановлен частично (очищено кэшей: {caches}), но некоторые файлы заняты: {error}",
+    panel_repair_client_wegame: "Китайский клиент (Tencent) оставлен открытым: закройте его и запустите снова через WeGame.",
     panel_stats_title: "Статистика по образам",
     panel_stats_empty: "Сыграйте матч, чтобы отслеживать победы, поражения и долю побед по каждому образу.",
     panel_stats_games: "матчей",

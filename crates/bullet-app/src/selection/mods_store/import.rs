@@ -100,26 +100,12 @@ pub fn import_archive(
     std::fs::create_dir_all(&dir)
         .map_err(|e| ImportRefusal::Io(format!("cannot create {}: {e}", dir.display())))?;
 
-    let stem: String = source
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || " _-().".contains(c) {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(IMPORT_NAME_MAX)
-        .collect();
-    let stem = stem.trim_matches(|c: char| c == ' ' || c == '.').to_owned();
-    let stem = if stem.is_empty() {
-        "mod".to_owned()
-    } else {
-        stem
-    };
+    let stem = mod_stem(
+        source
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default(),
+    );
     let destination = (1..)
         .map(|n| {
             let name = if n == 1 {
@@ -143,4 +129,48 @@ pub fn import_archive(
     })?;
     crate::mod_repair::note_import();
     Ok(destination)
+}
+
+fn mod_stem(raw: &str) -> String {
+    let mut units = 0;
+    let kept: String = raw
+        .chars()
+        .map(|c| if keeps_in_file_name(c) { c } else { '_' })
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= IMPORT_NAME_MAX
+        })
+        .collect();
+    let stem = kept.trim_matches(|c: char| c == ' ' || c == '.');
+    if stem.is_empty() {
+        "mod".to_owned()
+    } else if is_device_name(stem) {
+        format!("_{stem}")
+    } else {
+        stem.to_owned()
+    }
+}
+
+fn keeps_in_file_name(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_alphanumeric() || " _-().".contains(c)
+    } else {
+        !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    }
+}
+
+fn is_device_name(stem: &str) -> bool {
+    let base = stem.split('.').next().unwrap_or_default().trim_end();
+    let base = base.to_ascii_uppercase();
+    let port = base
+        .strip_prefix("COM")
+        .or_else(|| base.strip_prefix("LPT"));
+    matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || port.is_some_and(|number| {
+            let mut digits = number.chars();
+            matches!(
+                (digits.next(), digits.next()),
+                (Some('0'..='9' | '¹' | '²' | '³'), None)
+            )
+        })
 }

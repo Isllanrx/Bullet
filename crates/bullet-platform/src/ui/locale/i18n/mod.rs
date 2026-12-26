@@ -248,6 +248,7 @@ pub struct Text {
     pub panel_repair_client_running: &'static str,
     pub panel_repair_client_done: &'static str,
     pub panel_repair_client_partial: &'static str,
+    pub panel_repair_client_wegame: &'static str,
     pub panel_stats_title: &'static str,
     pub panel_stats_empty: &'static str,
     pub panel_stats_games: &'static str,

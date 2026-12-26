@@ -110,3 +110,47 @@ fn test_the_discovered_install_names_where_it_was_found_and_is_a_real_game_folde
         );
     }
 }
+
+fn scratch(tag: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("bullet_paths_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root); // ignore-ok: fixture may not exist yet
+    root
+}
+
+fn install(root: &std::path::Path, name: &str) -> PathBuf {
+    let game = root.join(name).join("Game");
+    std::fs::create_dir_all(game.join("DATA")).expect("data");
+    std::fs::write(crate::game_version::game_exe(&game), b"x").expect("exe");
+    game
+}
+
+#[test]
+fn the_folder_the_user_chose_beats_the_one_the_riot_client_registered() {
+    let root = scratch("choice");
+    let riot = install(&root, "riot");
+    let wegame = install(&root, "wegame");
+    let found = installed_game_dir(
+        Some(wegame.clone()),
+        vec![riot.clone()],
+        None,
+        &mut Vec::new(),
+    );
+    assert_eq!(found, Some((wegame, "user_choice")));
+    let found = installed_game_dir(None, vec![riot.clone()], None, &mut Vec::new());
+    assert_eq!(found, Some((riot, "riot_client_installs")));
+}
+
+#[test]
+fn a_cached_folder_is_dropped_when_another_client_is_running_or_was_chosen() {
+    let root = scratch("cached");
+    let cached = install(&root, "riot");
+    let running = install(&root, "wegame");
+    let chosen = install(&root, "chosen");
+    let pick = |running: Option<&PathBuf>, chosen: Option<&PathBuf>| {
+        game_dir_for(running.cloned(), chosen.cloned(), &cached, || None)
+    };
+    assert_eq!(pick(Some(&running), Some(&chosen)), Some(running.clone()));
+    assert_eq!(pick(None, Some(&chosen)), Some(chosen.clone()));
+    assert_eq!(pick(None, None), Some(cached.clone()));
+    assert_eq!(pick(Some(&cached), None), Some(cached.clone()));
+}

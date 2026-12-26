@@ -231,6 +231,7 @@ pub(crate) static CHINESE_TRADITIONAL: Text = Text {
     panel_repair_client_running: "正在清除客戶端快取、覆蓋層狀態並重設橋接…",
     panel_repair_client_done: "客戶端修復完成：已清除 {caches} 個快取，橋接已準備好迎接下一場對戰。",
     panel_repair_client_partial: "客戶端已部分修復（已清除 {caches} 個快取），但部分檔案正在使用中：{error}",
+    panel_repair_client_wegame: "國服（Tencent）客戶端保持開啟：請關閉後透過 WeGame 重新啟動。",
     panel_stats_title: "造型戰績",
     panel_stats_empty: "進行一場對戰即可追蹤各造型的勝場、敗場與勝率。",
     panel_stats_games: "場",

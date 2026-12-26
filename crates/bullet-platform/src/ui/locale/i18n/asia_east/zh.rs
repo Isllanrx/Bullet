@@ -231,6 +231,7 @@ pub(crate) static CHINESE_SIMPLIFIED: Text = Text {
     panel_repair_client_running: "正在清理客户端缓存、浮窗状态并重置桥接…",
     panel_repair_client_done: "客户端修复完成：已清理 {caches} 个缓存，桥接已准备好迎接下一场对局。",
     panel_repair_client_partial: "客户端部分修复完成（已清理 {caches} 个缓存），但部分文件正在被占用：{error}",
+    panel_repair_client_wegame: "国服客户端未被关闭：请手动关闭后通过 WeGame 重新启动。",
     panel_stats_title: "皮肤战绩",
     panel_stats_empty: "进行一场对局即可统计每款皮肤的胜场、负场和胜率。",
     panel_stats_games: "场",
