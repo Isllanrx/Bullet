@@ -1,3 +1,4 @@
+#[derive(Clone, Copy)]
 pub(super) enum When {
     AnyBuff(&'static [&'static str]),
     WithoutBuff(&'static str),
@@ -29,6 +30,7 @@ pub(super) enum Place {
     Screen,
 }
 
+#[derive(Clone, Copy)]
 pub struct SpecialLook {
     pub(super) alias: &'static str,
     pub(super) skin: u32,
@@ -37,6 +39,23 @@ pub struct SpecialLook {
     pub(super) shows: &'static [&'static str],
     pub(super) hides: &'static [&'static str],
     pub(super) rest_hides: &'static [&'static str],
+}
+
+impl SpecialLook {
+    #[must_use]
+    pub fn changes_parts(&self) -> bool {
+        !(self.shows.is_empty() && self.hides.is_empty() && self.rest_hides.is_empty())
+    }
+
+    #[must_use]
+    pub fn without_parts(&self) -> Option<Self> {
+        (!self.effects.is_empty()).then_some(Self {
+            shows: &[],
+            hides: &[],
+            rest_hides: &[],
+            ..*self
+        })
+    }
 }
 
 const TAIL_CLAWS: Place = Place::Bones(&["L_TailClaw_SKN", "R_TailClaw_SKN"]);

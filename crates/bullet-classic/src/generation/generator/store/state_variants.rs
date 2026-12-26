@@ -2,15 +2,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::bone_effects::{bone_effects, state_bone};
-use crate::camera_effects::{camera_effects, mentions};
+use crate::camera_effects::camera_effects;
 use crate::clip_family::clip_family;
 use crate::effect_keys::effect_keys;
-use crate::effects::{own_effects, system_names};
+use crate::effects::{system_names, unplayed_effects};
 use crate::form_marker::mesh_text;
 use crate::gear_toggle::bin_error;
 use crate::paired_effects::{paired_effect, sided_effect};
 use crate::part_family::{part_family, shown_parts};
 use crate::variants::{SpellState, spell_states};
+
+pub(super) struct StateClips {
+    record: Vec<u8>,
+    states: Vec<SpellState>,
+    followed: Option<SpellState>,
+}
 
 impl StandardChampion {
     pub(super) fn game_file(&self, path: &str) -> Result<Vec<u8>, ClassicError> {
@@ -172,28 +178,43 @@ impl StandardChampion {
         Ok(found)
     }
 
+    fn played_graphs(
+        &self,
+        source: &[u8],
+        generated: &[u8],
+        wad_root: &Path,
+    ) -> Result<Vec<Vec<u8>>, ClassicError> {
+        let Some((path, _)) = self.skin_graph(source)? else {
+            return Ok(Vec::new());
+        };
+        let mut graphs = vec![self.game_file(&path)?];
+        let links = parse_prop_file(generated).map_err(bin_error)?.links;
+        for link in links
+            .iter()
+            .map(|link| link.to_ascii_lowercase())
+            .filter(|link| link.contains("/animations/"))
+        {
+            match std::fs::read(wad_root.join(link)) {
+                Ok(bytes) => graphs.push(bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(graphs)
+    }
+
     fn unused_effects(
         &self,
         source: &[u8],
         generated: &[u8],
+        wad_root: &Path,
     ) -> Result<BTreeMap<String, u32>, ClassicError> {
         let default = self.game_file(&skin_bin(&self.alias.to_ascii_lowercase(), 0))?;
-        let mut own = own_effects(generated, &default)?;
+        let graphs = self.played_graphs(source, generated, wad_root)?;
+        let own = unplayed_effects(generated, &default, &graphs)?;
         if own.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let graph = match self.skin_graph(source)? {
-            Some((path, _)) => self.game_file(&path)?,
-            None => Vec::new(),
-        };
-        let generated = parse_prop_file(generated).map_err(bin_error)?;
-        own.retain(|key, _| {
-            !mentions(&graph, *key)
-                && !generated
-                    .entries
-                    .iter()
-                    .any(|e| e.class_hash == SKIN_DATA_CLASS && mentions(&e.body, *key))
-        });
         let found = self.effect_names(source, &own.values().copied().collect())?;
         Ok(own
             .into_iter()
@@ -229,8 +250,9 @@ impl StandardChampion {
         source: &[u8],
         generated: Vec<u8>,
         states: &[SpellState],
+        wad_root: &Path,
     ) -> Result<Vec<u8>, ClassicError> {
-        let unused = self.unused_effects(source, &generated)?;
+        let unused = self.unused_effects(source, &generated, wad_root)?;
         let shown = self.state_camera(skin, &unused, generated, states)?;
         if !unused.keys().any(|name| sided_effect(name).is_some()) {
             return Ok(shown);
@@ -293,14 +315,12 @@ impl StandardChampion {
         }
     }
 
-    pub(crate) fn with_state_variants(
+    pub(super) fn with_state_clips(
         &self,
         source: &[u8],
         skin: u32,
-        generated: Vec<u8>,
         wad_root: &Path,
-        second_look: bool,
-    ) -> Vec<u8> {
+    ) -> Option<StateClips> {
         let main = self.alias.to_ascii_lowercase();
         let (record, states) = match self.game_file(&character_bin(&main)).and_then(|record| {
             let states = spell_states(&record, &self.alias)?;
@@ -309,15 +329,39 @@ impl StandardChampion {
             Ok(found) => found,
             Err(e) => {
                 warn!(alias = %self.alias, skin, error = %e, "Spell states unreadable; looks tied to spells are not brought back");
-                return generated;
+                return None;
             }
         };
-        let state = self
+        let followed = self
             .state_clips(skin, source, &states, wad_root)
             .unwrap_or_else(|e| {
                 warn!(alias = %self.alias, skin, error = %e, "Clip variants not checked; the skin keeps its default clips");
                 None
             });
+        Some(StateClips {
+            record,
+            states,
+            followed,
+        })
+    }
+
+    pub(super) fn with_state_variants(
+        &self,
+        source: &[u8],
+        skin: u32,
+        generated: Vec<u8>,
+        clips: Option<StateClips>,
+        wad_root: &Path,
+        second_look: bool,
+    ) -> Vec<u8> {
+        let Some(StateClips {
+            record,
+            states,
+            followed,
+        }) = clips
+        else {
+            return generated;
+        };
         let mut skin_bin = match self.state_keys(skin, source, generated.clone(), &record) {
             Ok(next) => next,
             Err(e) => {
@@ -334,14 +378,14 @@ impl StandardChampion {
                 }
             };
         }
-        skin_bin = match self.state_unused(skin, source, skin_bin.clone(), &states) {
+        skin_bin = match self.state_unused(skin, source, skin_bin.clone(), &states, wad_root) {
             Ok(next) => next,
             Err(e) => {
                 warn!(alias = %self.alias, skin, error = %e, "Effects the game picks by skin id not checked; the skin goes without them");
                 skin_bin
             }
         };
-        let Some(state) = state else {
+        let Some(state) = followed else {
             return skin_bin;
         };
         match self.state_effects(skin, source, skin_bin.clone(), &state) {

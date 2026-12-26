@@ -1,4 +1,5 @@
 use super::*;
+use crate::clip_alias::clip_keys;
 use crate::clip_looks::{clip_looks, clip_looks_of};
 use crate::effects::effect_systems;
 use crate::fixed_looks::{fixed_look, fixed_look_of};
@@ -28,11 +29,16 @@ impl StandardChampion {
             Some(mesh) => crate::forms::skn_submesh_names(&self.game_file(&mesh)?)?,
             None => Vec::new(),
         };
+        let clips = match self.skin_graph(source)? {
+            Some((path, graph)) => clip_keys(&self.game_file(&path)?, graph)?,
+            None => None,
+        };
         let model = Model {
             names: &self.effect_names(source, &effect_systems(generated)?)?,
             bones: &self.bone_names(source)?,
             parts: &parts,
             record: &self.game_file(&character_bin(&main))?,
+            clips: &clips.unwrap_or_default(),
         };
         apply(&model)
     }
@@ -98,12 +104,21 @@ impl StandardChampion {
         source: &[u8],
         skin: u32,
         generated: Vec<u8>,
+        cycled: bool,
     ) -> Vec<u8> {
         let parent = slot_identity(source).map_or(0, |identity| identity.parent);
         special_looks_of(&self.alias, &[skin, parent])
             .into_iter()
             .fold(generated, |current, look| {
-                match self.shown_special_look(source, &current, look) {
+                let mut look = *look;
+                if cycled && look.changes_parts() {
+                    info!(alias = %self.alias, skin, parent, "The forms (Ctrl+5) keep this skin's parts; its special look does not change them while they cycle");
+                    let Some(effects_alone) = look.without_parts() else {
+                        return current;
+                    };
+                    look = effects_alone;
+                }
+                match self.shown_special_look(source, &current, &look) {
                     Ok(Ok((next, effects))) => {
                         info!(alias = %self.alias, skin, parent, effects = ?effects, "The special look the game keeps for this skin now follows its state");
                         next
