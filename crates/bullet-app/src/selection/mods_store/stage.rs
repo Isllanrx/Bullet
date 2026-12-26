@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::*;
 
@@ -38,6 +38,26 @@ pub(crate) fn unpacked_size(path: &Path) -> u64 {
     declared.unwrap_or(0).max(on_disk)
 }
 
+struct Stoppable<'a, R> {
+    inner: R,
+    stop: &'a AtomicBool,
+}
+
+impl<R: std::io::Read> std::io::Read for Stoppable<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("the extraction was stopped"));
+        }
+        self.inner.read(buffer)
+    }
+}
+
+impl<R: std::io::Seek> std::io::Seek for Stoppable<'_, R> {
+    fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(position)
+    }
+}
+
 pub(super) fn is_modpkg_file(path: &Path) -> bool {
     use std::io::Read;
     let mut head = [0u8; 8];
@@ -56,12 +76,17 @@ pub(super) fn read_modpkg(
     bullet_wad::modpkg::ModPkg::read_index(std::io::BufReader::new(file))
 }
 
-pub(crate) fn unpack_modpkg(path: &Path, name: &str, into: &Path) -> Result<usize, String> {
+pub(crate) fn unpack_modpkg(
+    path: &Path,
+    name: &str,
+    into: &Path,
+    stop: &AtomicBool,
+) -> Result<usize, String> {
     let failed = |e: &dyn std::fmt::Display| format!("mod package '{}': {e}", path.display());
     let package = read_modpkg(path).map_err(|e| failed(&e))?;
     let file = std::fs::File::open(path).map_err(|e| failed(&e))?;
     let wads = tracing::info_span!("mod_archive", path = %path.display())
-        .in_scope(|| package.all_wads(std::io::BufReader::new(file)))
+        .in_scope(|| package.all_wads(std::io::BufReader::new(Stoppable { inner: file, stop })))
         .map_err(|e| failed(&e))?;
     let wad_dir = into.join("WAD");
     std::fs::create_dir_all(&wad_dir).map_err(|e| failed(&e))?;
@@ -74,7 +99,9 @@ pub(crate) fn unpack_modpkg(path: &Path, name: &str, into: &Path) -> Result<usiz
             writer.insert(*hash, entry.clone());
         }
         writer
-            .write_to_file(&wad_dir.join(format!("{stem}.wad.client")), &|| false)
+            .write_to_file(&wad_dir.join(format!("{stem}.wad.client")), &|| {
+                stop.load(Ordering::SeqCst)
+            })
             .map_err(|e| failed(&e))?;
     }
     Ok(wads.len() + 1)
@@ -106,21 +133,57 @@ pub(super) fn make_room<E>(
     Ok(free)
 }
 
+fn discard(folder: &Path) -> Result<(), String> {
+    if !folder.exists() {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(folder)
+        .map_err(|e| format!("could not clear '{}': {e}", folder.display()))
+}
+
+fn build_in_place(
+    mods_dir: &Path,
+    name: &str,
+    build: impl FnOnce(&Path) -> Result<usize, String>,
+) -> Result<usize, String> {
+    let seq = PARTIAL_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let partial = mods_dir.join(format!("{STAGED_PREFIX}{pid:x}_{seq}.partial"));
+    let dst = mods_dir.join(name);
+    discard(&partial)?;
+    discard(&dst)?;
+    let built = build(&partial).and_then(|files| {
+        std::fs::rename(&partial, &dst)
+            .map_err(|e| format!("could not move the extraction into place: {e}"))?;
+        Ok(files)
+    });
+    if built.is_err() {
+        // ignore-ok: removing our own unfinished extraction; the failure itself is returned.
+        let _ = std::fs::remove_dir_all(&partial);
+    }
+    built
+}
+
 pub(super) fn stage_one(
     entry: &ModEntry,
     mods_dir: &Path,
     in_use: &[String],
     staging: Staging,
+    stop: &AtomicBool,
 ) -> Result<String, String> {
     match entry.package {
         ModPackage::Directory => {
-            let name = staged_name(&entry.id, "dir");
-            let dst = mods_dir.join(&name);
-            if dst.exists() {
-                std::fs::remove_dir_all(&dst)
-                    .map_err(|e| format!("could not clear '{}': {e}", dst.display()))?;
+            let content = kept::content_of(&entry.path)
+                .map_err(|e| format!("could not read '{}': {e}", entry.path.display()))?;
+            let name = staged_name(&entry.id, &format!("dir:{:x}", content.stamp));
+            if is_valid_mod_dir(&mods_dir.join(&name)) {
+                return Ok(name);
             }
-            mirror_tree(&entry.path, &dst).map_err(|e| e.to_string())?;
+            build_in_place(mods_dir, &name, |partial| {
+                mirror_tree(&entry.path, partial)
+                    .map(|stats| stats.linked + stats.copied)
+                    .map_err(|e| e.to_string())
+            })?;
             Ok(name)
         }
         ModPackage::Archive => {
@@ -153,36 +216,24 @@ pub(super) fn stage_one(
             }
 
             let started = std::time::Instant::now();
-            let seq = PARTIAL_SEQ.fetch_add(1, Ordering::Relaxed);
-            let partial = mods_dir.join(format!("{name}.{}.{seq}.partial", std::process::id()));
-            if partial.exists() {
-                std::fs::remove_dir_all(&partial)
-                    .map_err(|e| format!("could not clear '{}': {e}", partial.display()))?;
-            }
-            if dst.exists() {
-                std::fs::remove_dir_all(&dst)
-                    .map_err(|e| format!("could not clear '{}': {e}", dst.display()))?;
-            }
-
-            let files = if is_modpkg_file(&entry.path) {
-                unpack_modpkg(&entry.path, &entry.name, &partial)?
-            } else {
-                let file = std::fs::File::open(&entry.path)
-                    .map_err(|e| format!("could not open '{}': {e}", entry.path.display()))?;
-                safe_extract_zip(std::io::BufReader::new(file), &partial, &CUSTOM_MOD_LIMITS)
-                    .map_err(|e| e.to_string())?
-            };
-
-            if !is_valid_mod_dir(&partial) {
-                // ignore-ok: removing our own rejected extraction; the refusal itself is returned.
-                let _ = std::fs::remove_dir_all(&partial);
-                return Err(
-                    "archive is not a mod the overlay builder accepts (META/info.json plus WAD/ or RAW/)"
-                        .into(),
-                );
-            }
-            std::fs::rename(&partial, &dst)
-                .map_err(|e| format!("could not move the extraction into place: {e}"))?;
+            let files = build_in_place(mods_dir, &name, |partial| {
+                let files = if is_modpkg_file(&entry.path) {
+                    unpack_modpkg(&entry.path, &entry.name, partial, stop)?
+                } else {
+                    let file = std::fs::File::open(&entry.path)
+                        .map_err(|e| format!("could not open '{}': {e}", entry.path.display()))?;
+                    let reader = std::io::BufReader::new(Stoppable { inner: file, stop });
+                    safe_extract_zip(reader, partial, &CUSTOM_MOD_LIMITS)
+                        .map_err(|e| e.to_string())?
+                };
+                if !is_valid_mod_dir(partial) {
+                    return Err(
+                        "archive is not a mod the overlay builder accepts (META/info.json plus WAD/ or RAW/)"
+                            .into(),
+                    );
+                }
+                Ok(files)
+            })?;
             info!(
                 mod_id = %entry.id,
                 staged = %name,
@@ -203,6 +254,7 @@ pub fn stage_selected_keep_existing(
     mods_dir: &Path,
     in_use: &[String],
     staging: Staging,
+    stop: &AtomicBool,
 ) -> Vec<String> {
     let _guard = STAGING_LOCK
         .lock()
@@ -215,12 +267,15 @@ pub fn stage_selected_keep_existing(
     let mut staged = Vec::new();
     let mut held = in_use.to_vec();
     for id in selection.ordered_ids(champion_id) {
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
         let Some(entry) = catalog.find(id) else {
             warn!(mod_id = %id, "Selected custom mod is no longer on disk; skipping it");
             continue;
         };
         let started = std::time::Instant::now();
-        match stage_one(entry, mods_dir, &held, staging) {
+        match stage_one(entry, mods_dir, &held, staging, stop) {
             Ok(name) => {
                 kept::note_used(&mods_dir.join(&name));
                 held.push(name.clone());
@@ -233,6 +288,9 @@ pub fn stage_selected_keep_existing(
                     "Custom mod staged"
                 );
                 staged.push(name);
+            }
+            Err(reason) if stop.load(Ordering::SeqCst) => {
+                debug!(mod_id = %entry.id, reason = %reason, "Staging was stopped; nothing of it is kept");
             }
             Err(reason) => {
                 warn!(mod_id = %entry.id, reason = %reason, "Custom mod could not be staged; skipping it");
@@ -271,6 +329,7 @@ pub fn stage_selected(
         mods_dir,
         &[],
         Staging::ForTheArm,
+        &AtomicBool::new(false),
     );
     prune_stale_staged(mods_dir, &staged);
     staged
