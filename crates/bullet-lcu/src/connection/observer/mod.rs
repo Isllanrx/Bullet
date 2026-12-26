@@ -2,14 +2,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bullet_core::phase::GamePhase;
-use bullet_core::state::{StateSender, clear_for_new_game, set_lcu_connected, set_phase};
+use bullet_core::state::{StateSender, set_lcu_connected};
 use bullet_platform::watch::FolderWatch;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
+
+use held::HeldMatch;
 
 use super::request_log::elapsed_ms;
 use super::tls::make_lcu_tls_connector;
@@ -21,6 +22,7 @@ use crate::websocket::{
     dispatch_event_to_state, make_subscribe_frame, rearm_unreadable_warnings,
 };
 
+mod held;
 mod sync;
 mod watch;
 
@@ -73,6 +75,7 @@ impl LcuObserver {
         let mut last_idle_report = Instant::now();
         let mut attempts: u32 = 0;
         let mut streak = ConnectStreak::default();
+        let mut held = HeldMatch::default();
 
         while !token.is_cancelled() {
             attempts = attempts.saturating_add(1);
@@ -121,18 +124,22 @@ impl LcuObserver {
                     );
 
                     let outcome = self
-                        .handle_connected_session(&lockfile, &token, attempts, streak.failures)
+                        .handle_connected_session(
+                            &lockfile,
+                            &token,
+                            attempts,
+                            streak.failures,
+                            &mut held,
+                        )
                         .await;
 
                     let previous_phase = self.state_tx.borrow().phase;
                     quiet_when!(
                         retrying && outcome.is_err(),
                         previous_phase = ?previous_phase,
-                        "LCU session closed; match state reset"
+                        "LCU session closed; keeping the match state until the client returns"
                     );
-                    set_lcu_connected(&self.state_tx, false);
-                    clear_for_new_game(&self.state_tx);
-                    set_phase(&self.state_tx, GamePhase::None);
+                    held.disconnected(&self.state_tx, Instant::now());
 
                     let lasted = match outcome {
                         Ok(lasted) => {
@@ -168,6 +175,9 @@ impl LcuObserver {
 
             if token.is_cancelled() {
                 break;
+            }
+            if session.is_none() {
+                held.expire(&self.state_tx, Instant::now(), held::game_running);
             }
             if session.is_some_and(|lasted| lasted >= STABLE_SESSION) {
                 backoff.reset();
@@ -240,6 +250,7 @@ impl LcuObserver {
         token: &CancellationToken,
         attempt: u32,
         failed_connects: u32,
+        held: &mut HeldMatch,
     ) -> Result<Option<Duration>, (&'static str, LcuError)> {
         let connect_started = Instant::now();
         let rest_client =
@@ -296,7 +307,7 @@ impl LcuObserver {
                 info!("LCU observer cancelled during initial REST sync");
                 return Ok(None);
             }
-            phase = self.sync_initial_state(&rest_client) => phase,
+            phase = self.sync_initial_state(&rest_client, held) => phase,
         };
         set_lcu_connected(&self.state_tx, true);
         rearm_unreadable_warnings();
@@ -326,20 +337,7 @@ impl LcuObserver {
                         Some(Ok(Message::Text(text))) => match LcuEvent::parse(&text) {
                             Ok(Some(event)) => {
                                 dispatch_event_to_state(&self.state_tx, &event);
-                                let needs_reconnect_champ = {
-                                    let s = self.state_tx.borrow();
-                                    s.phase == GamePhase::Reconnect && s.champion_id.is_none()
-                                };
-                                if needs_reconnect_champ
-                                    && let Err(e) = self.sync_live_game_selection(&rest_client).await
-                                {
-                                    live_sync_failures += 1;
-                                    if live_sync_failures == 1 {
-                                        warn!(error = %e, "Live match champion unavailable during reconnect; retrying on the next client event");
-                                    } else {
-                                        debug!(error = %e, attempt = live_sync_failures, "Live match champion still unavailable during reconnect");
-                                    }
-                                }
+                                self.after_event(&rest_client, held, &mut live_sync_failures).await;
                             }
                             Ok(None) => {}
                             Err(e) => {
