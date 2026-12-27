@@ -18,6 +18,7 @@ pub const LATE_MOD: &str = "bullet_loading_name";
 const POLL: Duration = Duration::from_millis(25);
 
 const ARM_NEEDS: Duration = Duration::from_secs(2);
+const KNOWN_START_PATIENCE: Duration = Duration::from_secs(8);
 
 static CURRENT: Mutex<Option<Arc<Job>>> = Mutex::new(None);
 static GAME_BY: Mutex<Option<Instant>> = Mutex::new(None);
@@ -38,7 +39,7 @@ pub(super) fn time_for_the_name(
     let spare = game_by
         .saturating_duration_since(now)
         .checked_sub(ARM_NEEDS + planning)?;
-    Some(patience.min(spare))
+    Some(patience.max(KNOWN_START_PATIENCE).min(spare))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +183,12 @@ pub(super) fn start(
         })?;
     run(Arc::clone(&job));
     Ok(job)
+}
+
+pub fn prepare_name(game_dir: &Path, mods_dir: &Path) {
+    if let Err(error) = start(game_dir, mods_dir, &AtomicBool::new(false)) {
+        warn!(%error, "The skin name for the loading screen could not be started early; the arm starts it");
+    }
 }
 
 pub(super) fn plan_in_time(

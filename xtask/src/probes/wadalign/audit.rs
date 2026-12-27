@@ -112,6 +112,7 @@ fn audit_champion(
         if options.with_loading_name {
             let pick = LoadingNamePick {
                 mod_folder: staging.join(&folder),
+                alias: None,
                 skin_id: 1000 + skin,
                 parent_skin_id: None,
                 classic_slots: Vec::new(),

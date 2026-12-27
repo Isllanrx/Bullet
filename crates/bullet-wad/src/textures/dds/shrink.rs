@@ -4,7 +4,7 @@ use crate::simd::downsample_bgra_2x;
 
 const BLOCK: usize = 16;
 
-fn rgb(packed: u16) -> [u16; 3] {
+pub(super) fn rgb(packed: u16) -> [u16; 3] {
     let (red, green, blue) = (packed >> 11, packed >> 5 & 0x3f, packed & 0x1f);
     [
         blue << 3 | blue >> 2,
@@ -29,7 +29,7 @@ fn alpha_palette(first: u16, second: u16) -> [u16; 8] {
     palette
 }
 
-fn bc3_to_bgra(blocks: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+pub(super) fn bc3_to_bgra(blocks: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
     let across = width / 4;
     let needed = across.checked_mul(height / 4)?.checked_mul(BLOCK)?;
     let blocks = blocks.get(..needed)?;

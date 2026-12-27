@@ -11,6 +11,7 @@ with every file that could not be carried named in the log.
 | Module | What it does |
 | --- | --- |
 | `gamedata` | Compiles a mod's `GameData` layers (in `META/info.json`) into PROP bins for the installed game |
+| `loading_cards` | Resizes a mod's loading picture to the size of the game's own (private) |
 | `mod_compat` | Checks a mod against the installed patch; relinks renamed bins and assets |
 | `old_sounds` | Gives an outdated sound bank the header of the game's own bank (private) |
 | `old_textures` | Turns `.dds` files the game now asks for as `.tex` into `.tex` with the current name (private) |
@@ -19,7 +20,7 @@ with every file that could not be carried named in the log.
 | `overlay_cache` | Says whether an overlay folder on disk still matches its mods and the game |
 | [`wadalign`](wadalign/README.md) | Fits the planned entries into existing slots of the game's WADs, writes and restores them |
 
-`old_sounds` and `old_textures` run inside `overlay_builder`, on every plan.
+`loading_cards`, `old_sounds` and `old_textures` run inside `overlay_builder`, on every plan.
 
 ## Rules
 
@@ -39,6 +40,7 @@ with every file that could not be carried named in the log.
 | `A bin of the mod could not be read, so its old textures cannot be told from the ones it uses; they are left as they are` | No texture of that mod is converted |
 | `Old textures of the mod are in a format that cannot be converted; the game's own textures stay` | Named count and first error |
 | `Game sound banks could not be read; old sounds of the mod may stay silent` | Banks stay as they came |
+| `A loading picture of the mod has another size and cannot be converted; it may look cut` | Kept as it came; the game draws by pixel, so another size repeats or cuts it |
 | `Overlay cache checked` with `fresh=false` | The `reason` field says why the folder is rebuilt |
 | `Overlay cache fingerprint could not be removed; a stale overlay may be reused` | Delete `.overlay_fingerprint.json` in the overlay folder |
 

@@ -22,6 +22,7 @@ pub const MOD_FOLDER: &str = "bullet_loading_name";
 #[derive(Debug, Clone)]
 pub struct LoadingNamePick {
     pub mod_folder: PathBuf,
+    pub alias: Option<String>,
     pub skin_id: u32,
     pub parent_skin_id: Option<u32>,
     pub classic_slots: Vec<u32>,
@@ -153,7 +154,11 @@ pub fn build_loading_name_mod(
     let (mut texts, mut descriptions, mut total_repointed) = (BTreeMap::new(), Vec::new(), 0usize);
 
     for pick in active_picks {
-        for alias in champion_aliases(&pick.mod_folder) {
+        let aliases = pick
+            .alias
+            .clone()
+            .map_or_else(|| champion_aliases(&pick.mod_folder), |alias| vec![alias]);
+        for alias in aliases {
             let Some(skin_display) = resolve_skin_display_name(
                 game_dir,
                 &table,
