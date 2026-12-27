@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -6,7 +8,7 @@ use crate::{
     lobby::{LobbyPicks, LobbySlot},
     mods::ModSelection,
     overlay::OverlayTarget,
-    party::{LobbyParty, PartyPeer, PartyStatus, TeamMember},
+    party::{LobbyParty, PartyPeer, PartyRequest, PartyStatus, TeamMember},
     phase::GamePhase,
     selection::{ChampionId, SkinId},
 };
@@ -48,6 +50,10 @@ pub struct AppState {
     pub party_hosting: bool,
     pub party_peers: Vec<PartyPeer>,
     pub party_share: bool,
+    #[serde(default)]
+    pub party_removed: BTreeSet<String>,
+    #[serde(default)]
+    pub party_request: Option<PartyRequest>,
     pub lobby_party: Option<LobbyParty>,
     pub lobby: Option<LobbyPicks>,
     pub queue: Option<QueueInfo>,
@@ -90,6 +96,8 @@ impl Default for AppState {
             party_hosting: false,
             party_peers: Vec::new(),
             party_share: false,
+            party_removed: BTreeSet::new(),
+            party_request: None,
             lobby_party: None,
             lobby: None,
             queue: None,
@@ -108,6 +116,15 @@ impl AppState {
     pub fn game_starts_by(&self) -> Option<std::time::Instant> {
         self.game_expected_by
             .filter(|_| self.phase.is_champ_select())
+    }
+
+    #[must_use]
+    pub fn kept_party_peers(&self) -> Vec<PartyPeer> {
+        self.party_peers
+            .iter()
+            .filter(|peer| !self.party_removed.contains(&peer.puuid))
+            .cloned()
+            .collect()
     }
 
     #[must_use]
@@ -299,10 +316,11 @@ pub fn set_local_identity(tx: &StateSender, loadout: Option<IdentityLoadout>) {
 mod transitions;
 
 pub use transitions::{
-    clear_for_new_game, clear_overlay_target, set_game_expected_by, set_hovered_champion,
-    set_hovered_skin, set_injection_status, set_lcu_connected, set_mod_selection,
-    set_overlay_target, set_party_hosting, set_party_peers, set_party_share, set_party_status,
-    set_phase, set_tft_loadout,
+    clear_for_new_game, clear_overlay_target, request_party, set_game_expected_by,
+    set_hovered_champion, set_hovered_skin, set_injection_status, set_lcu_connected,
+    set_mod_selection, set_overlay_target, set_party_hosting, set_party_member_removed,
+    set_party_peers, set_party_share, set_party_status, set_phase, set_tft_loadout,
+    take_party_request,
 };
 
 #[cfg(test)]

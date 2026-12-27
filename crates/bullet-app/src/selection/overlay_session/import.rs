@@ -1,6 +1,8 @@
 use std::time::Duration;
 
 use bullet_core::overlay::ExploreMod;
+use bullet_core::party::{PartyAction, PartyRequest};
+use bullet_core::state::{request_party, set_party_member_removed, set_party_share};
 
 use super::*;
 
@@ -239,7 +241,7 @@ impl OverlaySession {
             0
         };
         let peer_identities = state
-            .party_peers
+            .kept_party_peers()
             .iter()
             .filter_map(|p| {
                 p.identity
@@ -258,7 +260,7 @@ impl OverlaySession {
             {
                 members.push(me.to_owned());
             }
-            for peer in &state.party_peers {
+            for peer in &state.kept_party_peers() {
                 let name = peer.display_name.trim();
                 members.push(if name.is_empty() {
                     format!("Player #{}", peer.member_id % 1000)
@@ -266,7 +268,7 @@ impl OverlaySession {
                     name.to_owned()
                 });
             }
-            while members.len() < connected {
+            while members.len() + state.party_removed.len() < connected {
                 members.push(format!("Player #{}", members.len() + 1));
             }
         }
@@ -276,6 +278,48 @@ impl OverlaySession {
             members,
             local_identity: state.local_identity.clone(),
             peer_identities,
+            peers: state
+                .party_peers
+                .iter()
+                .map(|peer| bullet_core::overlay::InClientPartyPeer {
+                    puuid: peer.puuid.clone(),
+                    name: peer.display_name.trim().to_owned(),
+                    removed: state.party_removed.contains(&peer.puuid),
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn apply_party_action(&self, action: PartyAction) {
+        match action {
+            PartyAction::Join => {
+                info!("Party: sharing with the lobby was asked in the client");
+                let connected = matches!(
+                    self.state_rx.borrow().party_status,
+                    bullet_core::party::PartyStatus::Connected { .. }
+                );
+                if connected {
+                    set_party_share(&self.state_tx, true);
+                }
+                request_party(&self.state_tx, PartyRequest::Join);
+                drop(tokio::task::spawn_blocking(|| {
+                    if let Err(e) = bullet_platform::party_dialog::accept_lobby_invite() {
+                        debug!(error = %e, "Party: the interface is gone; the lobby invite was not accepted");
+                    }
+                }));
+            }
+            PartyAction::Leave => {
+                info!("Party: leaving was asked in the client");
+                request_party(&self.state_tx, PartyRequest::Leave);
+            }
+            PartyAction::Remove { puuid } => {
+                info!("Party: a member was removed; their picks are ignored on this computer");
+                set_party_member_removed(&self.state_tx, &puuid, true);
+            }
+            PartyAction::Restore { puuid } => {
+                info!("Party: a removed member is back");
+                set_party_member_removed(&self.state_tx, &puuid, false);
+            }
         }
     }
 

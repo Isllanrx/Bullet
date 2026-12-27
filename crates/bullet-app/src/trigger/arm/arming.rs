@@ -309,7 +309,7 @@ impl InjectionTrigger {
 
         let party_active = {
             let st = self.state_rx.borrow();
-            st.party_share && !st.party_peers.is_empty()
+            st.party_share && !st.kept_party_peers().is_empty()
         };
         let effective_parent = if party_active && !owned.contains(&entry_id) {
             None

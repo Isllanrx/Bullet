@@ -36,7 +36,7 @@ pub fn panel_links_for(
                 {
                     members.push(me.to_owned());
                 }
-                for peer in &st.party_peers {
+                for peer in &st.kept_party_peers() {
                     let name = peer.display_name.trim();
                     if !name.is_empty() {
                         members.push(name.to_owned());
