@@ -231,6 +231,7 @@ impl OverlaySession {
                         self.controller.set_party(party);
                     }
                     self.record_historic(confirmed, target.as_ref());
+                    self.announce_hovered_skin();
                     if lobby.is_none() {
                         self.lobby_restored.clear();
                         self.lobby_auto.clear();

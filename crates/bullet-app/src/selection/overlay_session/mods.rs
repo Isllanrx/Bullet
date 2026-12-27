@@ -101,6 +101,29 @@ impl OverlaySession {
         }
     }
 
+    pub(super) fn announce_hovered_skin(&self) {
+        let hovered = {
+            let state = self.state_rx.borrow();
+            let locked = state.champion_id.filter(|champion| {
+                state.phase.is_champ_select()
+                    && state.overlay_target.is_none()
+                    && self.historic_consulted != Some(*champion)
+            });
+            state.hovered_champion.or(locked)
+        };
+        let saved = hovered
+            .filter(|champion| !self.custom_skin_selected(*champion))
+            .and_then(|champion_id| {
+                let (entry, _) = self.saved_skin(champion_id)?;
+                Some(bullet_core::overlay::OverlayTarget {
+                    champion_id,
+                    skin_id: entry.skin_id,
+                    chroma_id: entry.chroma_id,
+                })
+            });
+        bullet_core::state::set_hovered_skin(&self.state_tx, saved);
+    }
+
     pub(super) fn custom_skin_selected(&self, champion_id: ChampionId) -> bool {
         self.state_rx.borrow().mods.skin.contains_key(&champion_id)
     }

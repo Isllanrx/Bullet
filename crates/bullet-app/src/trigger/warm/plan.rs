@@ -58,9 +58,14 @@ pub(crate) fn predicted_picks(state: &bullet_core::state::AppState) -> Vec<(ArmK
         build_key(champ_id, entry_id, &state.mods, None, party)
     };
     let idle_key = |champ_id: u32| build_key(champ_id, None, &state.mods, None, 0);
+    let hovered = state
+        .hovered_skin
+        .as_ref()
+        .filter(|_| reason == WarmReason::ChampSelect);
     let target = state
         .overlay_target
         .as_ref()
+        .or(hovered)
         .map(|target| (target.champion_id, target.package_entry_id()))
         .filter(|(champ_id, _)| !is_classic(*champ_id));
     let mut picks: Vec<(ArmKey, WarmReason)> = Vec::new();

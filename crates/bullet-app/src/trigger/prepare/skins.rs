@@ -164,13 +164,7 @@ impl InjectionTrigger {
                     "Rift Classic mod ready"
                 );
                 let mut mods = vec![folder.clone()];
-                let parent_skin_id = self
-                    .state_rx
-                    .borrow()
-                    .overlay_target
-                    .as_ref()
-                    .filter(|t| t.champion_id == key.champ_id)
-                    .map(|t| t.skin_id);
+                let parent_skin_id = self.parent_skin(key.champ_id);
                 let pick = bullet_classic::loading_name::LoadingNamePick {
                     mod_folder: self.paths.mods_dir.join(&folder),
                     skin_id: entry_id,

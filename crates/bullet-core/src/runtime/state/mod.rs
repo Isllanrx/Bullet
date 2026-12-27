@@ -32,6 +32,12 @@ pub struct AppState {
     pub champion_id: Option<ChampionId>,
     pub selected_skin_id: Option<SkinId>,
     pub overlay_target: Option<OverlayTarget>,
+    #[serde(default)]
+    pub hovered_champion: Option<ChampionId>,
+    #[serde(default)]
+    pub hovered_skin: Option<OverlayTarget>,
+    #[serde(skip)]
+    pub game_expected_by: Option<std::time::Instant>,
     pub lcu_connected: bool,
     pub injection: InjectionStatus,
     pub mods: ModSelection,
@@ -71,6 +77,9 @@ impl Default for AppState {
             champion_id: None,
             selected_skin_id: None,
             overlay_target: None,
+            hovered_champion: None,
+            hovered_skin: None,
+            game_expected_by: None,
             lcu_connected: false,
             injection: InjectionStatus::Idle,
             mods: ModSelection::default(),
@@ -114,6 +123,9 @@ fn reset_match(state: &mut AppState) {
     state.champion_id = None;
     state.selected_skin_id = None;
     state.overlay_target = None;
+    state.hovered_champion = None;
+    state.hovered_skin = None;
+    state.game_expected_by = None;
     state.injection = InjectionStatus::Idle;
     state.local_puuid = None;
     state.team.clear();
@@ -281,9 +293,10 @@ pub fn set_local_identity(tx: &StateSender, loadout: Option<IdentityLoadout>) {
 mod transitions;
 
 pub use transitions::{
-    clear_for_new_game, clear_overlay_target, set_injection_status, set_lcu_connected,
-    set_mod_selection, set_overlay_target, set_party_hosting, set_party_peers, set_party_share,
-    set_party_status, set_phase, set_tft_loadout,
+    clear_for_new_game, clear_overlay_target, set_game_expected_by, set_hovered_champion,
+    set_hovered_skin, set_injection_status, set_lcu_connected, set_mod_selection,
+    set_overlay_target, set_party_hosting, set_party_peers, set_party_share, set_party_status,
+    set_phase, set_tft_loadout,
 };
 
 #[cfg(test)]

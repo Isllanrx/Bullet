@@ -6,6 +6,7 @@ use crate::{
     overlay::OverlayTarget,
     party::{PartyPeer, PartyStatus},
     phase::GamePhase,
+    selection::ChampionId,
     tft::TftLoadout,
 };
 
@@ -186,6 +187,28 @@ pub fn set_injection_status(tx: &StateSender, status: InjectionStatus) {
             "Injection status changed"
         ),
     }
+}
+
+pub fn set_hovered_champion(tx: &StateSender, champion: Option<ChampionId>) {
+    tx.send_if_modified(|state| {
+        let changed = state.hovered_champion != champion;
+        state.hovered_champion = champion;
+        changed
+    });
+}
+
+pub fn set_hovered_skin(tx: &StateSender, skin: Option<OverlayTarget>) {
+    tx.send_if_modified(|state| {
+        let changed = state.hovered_skin != skin;
+        if changed {
+            state.hovered_skin = skin;
+        }
+        changed
+    });
+}
+
+pub fn set_game_expected_by(tx: &StateSender, moment: std::time::Instant) {
+    tx.send_modify(|state| state.game_expected_by = Some(moment));
 }
 
 pub fn clear_for_new_game(tx: &StateSender) {

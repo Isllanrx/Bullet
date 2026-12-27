@@ -20,7 +20,7 @@ and, on spawn, an `OverlayProcess` whose shutdown puts things back.
 | `on_disk/mod.rs` | `spawn_on_disk`: clean up, plan, write, hand back the session |
 | `on_disk/plan.rs` | Uses a kept plan or plans now; decides when a plan is kept |
 | `on_disk/compose/` | Builds one patch from one kept plan per independent mod |
-| `on_disk/late/` | Prepares the skin name of the loading screen on its own thread; an arm waits at most 3 s for it once the skins are ready, then applies them without the name |
+| `on_disk/late/` | Prepares the skin name of the loading screen on its own thread; an arm waits at most 3 s for it once the skins are ready, never past the time the arm needs before the game starts, then applies them without the name |
 | `on_disk/restore/` | Places the prepared game files and puts the originals back |
 | `on_disk/restore/uninstall.rs` | The `bullet.exe --uninstall-cleanup` action |
 | `on_disk/warm.rs` | `warm_plan` and `warm_spare`: plan before the arm without writing to the game |

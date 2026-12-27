@@ -73,6 +73,37 @@ fn a_name_that_is_ready_enters_with_the_skin() {
 }
 
 #[test]
+fn a_game_about_to_start_never_waits_for_the_name() {
+    let now = std::time::Instant::now();
+    let second = Duration::from_secs(1);
+    let time = |left: u32, planning: u32| {
+        late::time_for_the_name(
+            3 * second,
+            Some(now + left * second),
+            now,
+            planning * second,
+        )
+    };
+    assert_eq!(
+        late::time_for_the_name(3 * second, None, now, second),
+        Some(3 * second)
+    );
+    assert_eq!(time(10, 1), Some(3 * second));
+    assert_eq!(time(5, 1), Some(2 * second), "the arm keeps its own time");
+    assert_eq!(time(4, 3), None, "a slow plan needs that time again");
+    assert_eq!(time(0, 0), None);
+
+    let (fixture, _turn) = with_a_name("no_time_left");
+    let _running = name_still_running(&fixture);
+    late::expect_game_by(Some(std::time::Instant::now() + second));
+    let started = std::time::Instant::now();
+    let planned = arm(&fixture, LONG);
+    late::expect_game_by(None);
+    assert_eq!(planned.patch.slot_count(), 1, "the skin alone");
+    assert!(started.elapsed() < LONG);
+}
+
+#[test]
 fn a_name_without_a_place_costs_only_the_name() {
     let (fixture, _turn) = with_a_name("no_place");
     name_still_running(&fixture).end(false);

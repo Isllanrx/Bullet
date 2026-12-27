@@ -251,6 +251,17 @@ pub(crate) enum WantedSkin {
     Skin(ArmKey),
 }
 
+fn saved_skin_on_its_way(
+    state: &bullet_core::state::AppState,
+    champ_id: u32,
+) -> Option<&bullet_core::overlay::OverlayTarget> {
+    let custom = state.mods.skin.contains_key(&champ_id);
+    state.hovered_skin.as_ref().filter(|_| {
+        state.phase.is_champ_select()
+            && bullet_core::historic::may_restore(champ_id, false, custom, state.selected_skin_id)
+    })
+}
+
 pub(crate) fn wanted_skin(state: &bullet_core::state::AppState) -> WantedSkin {
     if let Some(key) = tft_arm_key(state) {
         return WantedSkin::Skin(key);
@@ -273,6 +284,7 @@ pub(crate) fn wanted_skin(state: &bullet_core::state::AppState) -> WantedSkin {
     let entry_id = state
         .overlay_target
         .as_ref()
+        .or_else(|| saved_skin_on_its_way(state, champ_id))
         .filter(|target| target.matches_champion(champ_id))
         .map(bullet_core::overlay::OverlayTarget::package_entry_id)
         .filter(|entry_id| !bullet_core::selection::is_base_skin(*entry_id, champ_id));
