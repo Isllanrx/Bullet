@@ -18,7 +18,7 @@
   <a href="https://github.com/Isllanrx/Bullet/releases/latest"><img src="https://img.shields.io/github/downloads/Isllanrx/Bullet/total?label=downloads&color=brightgreen" alt="Downloads"></a>
   <a href="https://github.com/Isllanrx/Bullet/stargazers"><img src="https://img.shields.io/github/stars/Isllanrx/Bullet?style=flat&color=c8aa6e" alt="GitHub Stars"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64%20%C2%B7%20macOS-0078D4" alt="Platform">
-  <a href="https://github.com/the-shop/mitnc/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
   <a href="https://discord.gg/e2dH2nUjd9"><img src="https://img.shields.io/badge/Discord-Installation%20Guide%20%26%20Community-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
@@ -33,8 +33,8 @@
 > **On-disk WAD alignment engine active.** Official skins, chromas, Exalted forms (`Ctrl+5`), TFT cosmetics,
 > localized loading-screen titles, and custom `.fantome`/`.modpkg` mods are aligned into the installed game
 > archives ahead of match start and automatically restored when the game exits (including crash recovery).
-> Verified across 174 champions (9,083/9,083 alignable skins) and tested in real matches on both the Riot
-> International client and the Chinese (Tencent/WeGame) client.
+> The released Windows installer includes an optional private module that this repository does not contain; see
+> [Build from Source](#build-from-source).
 
 > [!WARNING]
 > **Educational Project & Disclaimer:** Bullet is developed strictly for **educational and research purposes**. It is provided as is, without warranty of any kind. The author takes **no responsibility** for any account penalties, bans, damages, or consequences resulting from using or misusing this software. You use it at your own risk.
@@ -56,7 +56,7 @@ Bullet reads your installed League of Legends archives (`DATA/FINAL/Champions/*.
 
 ### Windows (10 / 11 x64)
 
-Download [`Bullet-Setup-x64.exe`](https://github.com/Isllanrx/Bullet/releases/latest) or run in **PowerShell**:
+Download [`Bullet-Setup-<version>-x64.exe`](https://github.com/Isllanrx/Bullet/releases/latest) or run in **PowerShell**:
 
 ```powershell
 irm https://raw.githubusercontent.com/Isllanrx/Bullet/main/install.ps1 | iex
@@ -78,21 +78,18 @@ Install the Xcode Command Line Tools first (`xcode-select --install`); some depe
 command -v cargo >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y && source "$HOME/.cargo/env"; cargo install --git https://github.com/Isllanrx/Bullet.git bullet-app --locked && bullet
 ```
 
-For in-client mode on macOS, launch League with remote debugging enabled:
-
-```bash
-open -a "League of Legends" --args --remote-debugging-port=46359
-```
+This builds from the public source, so it has Bullet's own window but not the in-client interface (see
+[Build from Source](#build-from-source)).
 
 ## Features
 
-- **Skins, Chromas & Forms (`Ctrl+5`):** Supports 170+ champions and 9,000+ skins, chromas, Exalted, Ultimate, and Hall of Legends forms, plus localized loading-screen names.
-- **Window & In-Client Modes:** Use Bullet's desktop window or the native in-client carousel without Pengu Loader.
+- **Skins, Chromas & Forms (`Ctrl+5`):** Skins and chromas generated from your installed game, including Exalted, Ultimate and Hall of Legends forms, plus localized loading-screen names.
+- **Window & In-Client Modes:** Use Bullet's desktop window, or, in the released Windows installer, the in-client carousel with no external plugin loader.
 - **Customize Identity & TFT:** Summoner Icons, Borders, Banners, Titles, Tokens, and TFT Tacticians, Booms, Portals, and Arenas.
 - **Custom Mods (`.fantome`, `.modpkg`, `.zip`):** Import and repair custom skins, maps, HUDs, fonts, and announcers.
-- **Party Mode:** End-to-end encrypted (`X25519` + `ChaCha20-Poly1305`) skin and identity sync with up to 5 friends.
+- **Party Mode:** Skin and identity sync in rooms of up to 10 players (only your team's picks are used), encrypted end to end with `XChaCha20-Poly1305` under a key shared by the invite or derived from the League lobby.
 - **All Regions & Languages:** Works across all Riot servers (including WeGame/CN), TFT (integrated and standalone), Classic Rift (JADE), and tested on the Chinese (Tencent/WeGame) client, and available in 25 languages: English, Português (BR), Español, Français, Deutsch, Italiano, Polski, Русский, Türkçe, 한국어, 日本語, 简体中文, 繁體中文, Tiếng Việt, ไทย, Bahasa Indonesia, العربية, Nederlands, Svenska, Čeština, Magyar, Română, Ελληνικά, Українська and हिन्दी.
-- **Privacy & Retention:** Zero telemetry. All logs, caches, and preferences stay local to the current desktop user (`%LOCALAPPDATA%\Bullet`); Party Mode relays only encrypted `ChaCha20-Poly1305` blobs in memory without disk persistence. See [docs/security.md](docs/security.md) and [docs/observability.md](docs/observability.md).
+- **Privacy & Retention:** Zero telemetry. All logs, caches, and preferences stay local to the current desktop user (`%LOCALAPPDATA%\Bullet`); Party Mode sends only encrypted blobs through a relay, which keeps rooms in memory; if the relay cannot be reached directly, its address is looked up through public DNS-over-HTTPS resolvers (Google, Cloudflare, Quad9). Bullet connects to GitHub (update check and star confirmation) and, in party mode, to the relay. Browsing or importing community mods from the client contacts `runeforge.dev` or `divineskins.gg`. A skin library download from GitHub happens only if you set `BULLET_SKIN_SYNC`.
 
 ## FAQ
 
@@ -105,7 +102,11 @@ the game starts and restores the original bytes when the game exits, including a
 wrong, **League of Legends → Settings → Repair** revalidates the installation.
 
 **Does it require Administrator privileges or Pengu Loader?**
-No Pengu Loader and no external manager are required: Bullet uses its built-in on-disk WAD alignment engine. On Windows, Bullet asks for administrator rights when it starts, and the installer copies it into `Program Files\Bullet`. Per-user state and caches are created inside the desktop user's `%LOCALAPPDATA%\Bullet` on first launch. On Tencent/WeGame installs where the League client runs elevated, Bullet automatically detects the layout and adapts.
+No third party loader or external manager is required: Bullet uses its built-in on-disk WAD alignment engine. On Windows, Bullet asks for administrator rights when it starts, and the installer copies it into `Program Files\Bullet`. Per-user state and caches are created inside the desktop user's `%LOCALAPPDATA%\Bullet` on first launch. On Tencent/WeGame installs where the League client runs elevated, Bullet automatically detects the layout and adapts.
+
+**Why does Bullet ask me to sign in to GitHub?**
+Before starting, Bullet confirms that your GitHub account has starred this repository. A confirmation is trusted for
+five days.
 
 **Can other players see my skin?**
 Only locally, unless you and your friends enable **Party Mode** inside Bullet.
@@ -121,9 +122,16 @@ installer needs Inno Setup 6.
 ```powershell
 cargo xtask check
 cargo xtask package
-cargo xtask installer
 ```
+
+`crates/bullet-inject/src/ltf` in this repository is a stub for an optional private module. The stub reports that the
+module is not linked, so a Windows build from this repository alone refuses to apply a skin and has no in-client
+interface. `cargo xtask installer` also needs the module's tools in `dist\tools` and stops without them.
 
 ## License
 
 [MITNC-1.0 License](LICENSE) · [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+
+<p>
+  <a href="https://slint.dev"><img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-dark.svg" alt="Made with Slint" height="44"></a>
+</p>

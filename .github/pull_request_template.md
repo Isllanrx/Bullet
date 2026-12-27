@@ -4,12 +4,12 @@
 
 ## How it was verified
 
-- [ ] `cargo xtask check` passes locally
+- [ ] `cargo xtask check` passes (locally or in CI)
 - [ ] `cargo deny check` passes (if dependencies changed)
 - [ ] Changes what happens in game (injection, game modes, party): proven in a **real match**, log attached
 - [ ] New dependency: justification written below
 - [ ] User-facing text goes through the translation tables; no hardcoded paths or languages
-- [ ] Docs updated (README, `docs/`, crate README) where behavior changed
+- [ ] Docs updated (README, crate and module READMEs) where behavior changed
 
 ## Evidence
 

@@ -12,7 +12,10 @@ them along.
 
 Limits:
 
-- at most **5 members** per room (one team); a sixth connection gets `409 Room is full`,
+- at most **10 members** per room (both teams); an eleventh connection gets `409 Room is full`,
+- at most **16** simultaneous connections per peer address,
+- a WebSocket handshake has 10 seconds, and a connection that does not join within 15 seconds is closed with
+  code 4008,
 - at most **8 KiB** per message,
 - at most **1024** simultaneous connections; beyond that a connection is refused and logged,
 - a room disappears when its last member leaves.
@@ -20,7 +23,8 @@ Limits:
 Endpoints:
 
 - `GET /room?key=<room id>`: WebSocket upgrade into a room,
-- anything else answers with a small JSON health response, which is handy for uptime checks.
+- `GET /`: a small JSON health response, for uptime checks,
+- a bad room key gets `400`, and a request that is not a WebSocket upgrade gets `426`.
 
 ## Running it
 
@@ -37,6 +41,9 @@ cargo run -p bullet-relay --release
 Put it behind a TLS terminator (a reverse proxy or tunnel) and point Bullet at it with `wss://`, either through
 `BULLET_RELAY_URL` or through `party.json` in `%LOCALAPPDATA%\Bullet\state`. Plain `ws://` is only meant for
 local testing.
+
+The per-address limit uses the address of the TCP peer, not a forwarded header. Behind a reverse proxy every
+client has the proxy's address, so the whole server is then limited to 16 connections.
 
 `Ctrl+C` stops the server cleanly.
 

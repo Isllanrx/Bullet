@@ -22,9 +22,12 @@ Only the latest release and latest pre-release receive security updates.
 
 ## Verifying a Download
 
-Every release includes `SHA256SUMS`, its Ed25519 signature (`SHA256SUMS.sig`), and a GitHub build provenance attestation:
+Every release includes `SHA256SUMS` and a GitHub build provenance attestation. Official releases also include the
+Ed25519 signature of the checksums (`SHA256SUMS.sig`); pre-releases are not signed.
+
 
 ```powershell
 Get-FileHash .\Bullet-Setup-<version>-x64.exe -Algorithm SHA256
+Get-Content .\SHA256SUMS
 gh attestation verify .\Bullet-Setup-<version>-x64.exe --repo Isllanrx/Bullet
 ```
