@@ -25,6 +25,8 @@ player in the app state, plus an `LcuClient` other crates use to read and write 
   still works.
 - A lost connection keeps the champion, skin and phase. On reconnect another match id or no phase clears them, and
   without a client or a running game they expire after two minutes.
+- A client closed in champion select clears them at once, so the game files go back. A game that starts while the
+  client does not answer moves the state to the match; it is looked for once a second.
 
 ## How it fails
 
