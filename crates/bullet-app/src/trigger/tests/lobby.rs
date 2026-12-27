@@ -372,7 +372,7 @@ fn the_reconnect_screen_keeps_nothing_armed_without_a_running_patcher() {
         WantedSkin::Nothing,
         wanted_skin(&state),
     ] {
-        let (armed, running) = resume_for_reconnect(None, wanted, 0);
+        let (armed, running) = resume_for_reconnect(None, wanted, 0, &session::Cleanups::new());
         assert!(armed.is_none() && running.is_none());
     }
 }

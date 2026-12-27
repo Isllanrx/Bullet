@@ -1,5 +1,5 @@
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
 pub struct ReleaseNotices {
     pub bullet: bullet_app::update_check::UpdateNotice,
@@ -18,6 +18,10 @@ pub fn panel_links_for(
 ) -> bullet_platform::panel::PanelLinks {
     let controller = tray.clone();
     let last_failing = std::sync::Mutex::new(Vec::<String>::new());
+    let system = super::facts::Cached::new(
+        move || super::facts::system_facts(&tools, &game_dir),
+        bullet_platform::panel::refresh_open_panel,
+    );
     let snapshot = move || {
         let (party_line, in_room) = controller.party();
         let (lcu_connected, party_members) = {
@@ -43,13 +47,7 @@ pub fn panel_links_for(
             }
             (st.lcu_connected, members)
         };
-        let autostart = match bullet_platform::autostart::is_enabled() {
-            Ok(enabled) => enabled,
-            Err(e) => {
-                debug!(error = %e, "Start with Windows setting unreadable; shown as off");
-                false
-            }
-        };
+        let system = system.latest();
         let facts = bullet_app::control_panel::Facts {
             status: controller.status(),
             party_line,
@@ -59,15 +57,14 @@ pub fn panel_links_for(
             injection: bullet_platform::preferences::INJECTION.is_enabled(),
             random_skin: bullet_platform::preferences::RANDOM_SKIN.is_enabled(),
             in_client_ui: bullet_platform::preferences::IN_CLIENT_UI.is_enabled(),
-            autostart,
+            autostart: system.autostart,
             reduce_motion: bullet_platform::preferences::REDUCE_MOTION.is_enabled(),
             notifications: bullet_platform::preferences::NOTIFICATIONS.is_enabled(),
-            tools_present: bullet_app::control_panel::tools_present(&tools)
-                || bullet_app::control_panel::game_found(&game_dir),
-            game_found: bullet_app::control_panel::game_found(&game_dir),
+            tools_present: system.tools_present,
+            game_found: system.game_found,
             lcu_connected,
             elevated,
-            league_elevated: bullet_app::control_panel::league_process_elevated().is_some(),
+            league_elevated: system.league_elevated,
             update: notices.bullet.available().map(|latest| latest.to_string()),
             ltk_update: notices.ltk.available(),
             custom_mods: notices.custom_mods.summary(),

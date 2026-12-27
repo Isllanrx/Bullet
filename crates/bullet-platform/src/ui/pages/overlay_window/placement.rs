@@ -5,23 +5,30 @@ pub fn decide_placement(
     state: ClientWindowState,
     wanted: bool,
     monitor: Option<WindowRect>,
+    scale: f32,
 ) -> Option<WindowRect> {
     if !wanted {
         return None;
     }
     match state {
         ClientWindowState::Visible(rect) => {
-            let (width, height) = overlay_size();
-            Some(overlay_placement_on(
-                rect,
-                monitor,
-                width,
-                height,
-                OVERLAY_PADDING,
-            ))
+            let (width, height, padding) = physical_metrics(overlay_size(), scale);
+            Some(overlay_placement_on(rect, monitor, width, height, padding))
         }
         ClientWindowState::Hidden | ClientWindowState::Absent => None,
     }
+}
+
+fn physical_metrics((width, height): (i32, i32), scale: f32) -> (i32, i32, i32) {
+    let physical = |logical: i32| (logical as f32 * scale).round() as i32;
+    (physical(width), physical(height), physical(OVERLAY_PADDING))
+}
+
+pub(super) fn stays_dismissed(on_screen: bool, dismissed: &AtomicBool) -> bool {
+    if !on_screen {
+        dismissed.store(false, Ordering::Relaxed);
+    }
+    dismissed.load(Ordering::Relaxed)
 }
 
 #[derive(Debug, Default)]
@@ -37,6 +44,14 @@ impl OverlayTracker {
     }
 
     pub fn tick(&mut self, controller: &OverlayController, wanted: bool) -> Option<WindowRect> {
+        let client = client_window_state();
+        let on_screen = wanted && matches!(client, ClientWindowState::Visible(_));
+        if stays_dismissed(on_screen, &DISMISSED) {
+            self.was_wanted = false;
+            self.last_client_rect = None;
+            return None;
+        }
+
         if !wanted {
             if self.was_wanted {
                 tracing::info!(reason = "not_wanted", "Overlay hidden");
@@ -47,10 +62,10 @@ impl OverlayTracker {
             return None;
         }
 
-        match client_window_state() {
+        match client {
             ClientWindowState::Visible(client_rect) => {
-                let (width, height) = overlay_size();
-                let rect = overlay_placement(client_rect, width, height, OVERLAY_PADDING);
+                let (width, height, padding) = physical_metrics(overlay_size(), client_scale());
+                let rect = overlay_placement(client_rect, width, height, padding);
 
                 if self.last_client_rect != Some(client_rect)
                     || REPOSITION_FAILED.load(Ordering::Relaxed)
