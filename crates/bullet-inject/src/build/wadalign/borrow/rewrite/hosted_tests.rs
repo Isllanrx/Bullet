@@ -82,7 +82,8 @@ fn decoded(placement: &Placement) -> PropFile {
 fn a_record_in_a_slot_of_262_bytes_is_linked_from_a_donor() {
     let file = record();
     let entry = mine_entry(&file);
-    for donor in UNLOADED_DONOR_PATHS.iter().filter(|path| path.len() <= 110) {
+    let lends = |path: &&&str| path.len() <= 110 && !path.ends_with(".scb");
+    for donor in UNLOADED_DONOR_PATHS.iter().filter(lends) {
         for (csz, usz) in [(262, 365), (268, 465), (271, 470)] {
             let donors = vec![slot("Global.wad.client", donor, 32_768, 262_144)];
             let hosts = hosts_with(donors, csz, usz);

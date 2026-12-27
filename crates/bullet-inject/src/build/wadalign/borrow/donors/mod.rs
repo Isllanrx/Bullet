@@ -10,7 +10,7 @@ use std::path::Path;
 pub const STATIC_TIER: u8 = 0;
 pub const LOOT_TIER: u8 = 1;
 
-pub const UNLOADED_DONOR_PATHS: [&str; 40] = [
+pub const UNLOADED_DONOR_PATHS: [&str; 48] = [
     "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_MasterYi_2048.tex",
     "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Vladimir_2048.tex",
     "ASSETS/UX/TFT/Mograph/Playbooks/Champions/Legend_FullScreen_Ornn_2048.tex",
@@ -51,6 +51,14 @@ pub const UNLOADED_DONOR_PATHS: [&str; 40] = [
     "ASSETS/UX/TFT/RotationalShop/Content/BoomArcaneVi/MythicStore_CeaseAndDesist_Arcane_Vi.tex",
     "ASSETS/UX/TFT/RotationalShop/Content/BoomSeismicShard/MythicStore_SeismicShard_BaseMalphite.tex",
     "ASSETS/UX/TFT/RotationalShop/Content/ArenaCelebrationTomorrow/MythicStore_CelebrationOfTomorrow_Arena.tex",
+    "ASSETS/Maps/Particles/TFT/Booms/Style2_base_Warwick/Style2_base_Warwick_boom_mesh01.scb",
+    "ASSETS/Maps/Particles/TFT/Booms/Chibi_Leesin/Chibi_Leesin_Boom_Model.scb",
+    "ASSETS/Maps/Particles/TFT/Booms/BrushSmash/BP_Boom_BrushStrikes_86.scb",
+    "ASSETS/Maps/Particles/TFT/Zooms/Portal1_MoonForest/MoonForest_Tree.scb",
+    "ASSETS/Maps/Particles/TFT/Booms/Merdragon/TFT_Boom_Merdragon_T3_Bullets.scb",
+    "ASSETS/Maps/Particles/TFT/Booms/HextechBomb/TFT6_HextechBomb_MushroomExplosion_Top.scb",
+    "ASSETS/Maps/Particles/TFT/Booms/Chibi_Blitzcrank_SpaceGroove/Blitzcrank_SpaceGroove_Trail01.scb",
+    "ASSETS/Maps/Particles/TFT/Zooms/Portal1_SpaceBlackhole/Middle_03.scb",
 ];
 
 #[must_use]

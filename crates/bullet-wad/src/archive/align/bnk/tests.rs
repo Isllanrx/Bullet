@@ -49,6 +49,87 @@ fn pad_bnk_exact_extends_bkhd_and_keeps_hirc_intact() {
     assert!(padded[orig_end..orig_end + 2048].iter().all(|&b| b == 0));
 }
 
+fn bank_with_media(media: &[u8]) -> Vec<u8> {
+    let mut out = sample_bank("viego_skin43_sfx_audio", false);
+    out.extend_from_slice(b"DIDX");
+    out.extend_from_slice(&12u32.to_le_bytes());
+    for value in [77u32, 0, media.len() as u32] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out.extend_from_slice(b"DATA");
+    out.extend_from_slice(&(media.len() as u32).to_le_bytes());
+    out.extend_from_slice(media);
+    out.extend_from_slice(b"HIRC");
+    out.extend_from_slice(&4u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out
+}
+
+fn media_start(bank: &[u8]) -> usize {
+    bank.windows(4).position(|tag| tag == b"DATA").unwrap() + 8
+}
+
+#[test]
+fn a_padded_bank_keeps_its_media_on_a_sixteen_byte_boundary() {
+    let media = [9u8; 40];
+    let raw = bank_with_media(&media);
+    assert_ne!(media_start(&raw) % 16, 0);
+
+    for slack in 15..48 {
+        let padded = pad_bnk_exact(&raw, raw.len() + slack).unwrap();
+
+        let at = media_start(&padded);
+        let size = read_u32(&padded, at - 4) as usize;
+        assert_eq!(padded.len(), raw.len() + slack, "slack {slack}");
+        assert_eq!(at % 16, 0, "slack {slack}");
+        assert_eq!(&padded[at..at + media.len()], &media, "slack {slack}");
+        assert!(
+            (media.len()..media.len() + 16).contains(&size),
+            "slack {slack}"
+        );
+        assert_eq!(
+            &padded[at + size..],
+            &raw[raw.len() - 12..],
+            "slack {slack}"
+        );
+    }
+}
+
+#[test]
+fn a_bank_in_a_raw_slot_keeps_its_media_aligned() {
+    let raw = bank_with_media(&[9u8; 40]);
+    for slot_size in [8192usize, 8193, 8207] {
+        let aligned = align_bnk_raw(&raw, None, slot_size, 0x1234_5678).unwrap();
+
+        assert_eq!(aligned.len(), slot_size);
+        assert_eq!(xxh3_64(&aligned), 0x1234_5678);
+        assert_eq!(media_start(&aligned) % 16, 0);
+    }
+}
+
+#[test]
+fn a_bank_with_trailing_bytes_that_are_no_section_is_still_padded() {
+    let mut raw = sample_bank("viego_skin43_sfx_events", false);
+    raw.extend_from_slice(&[0xAB; 40]);
+
+    let padded = pad_bnk_exact(&raw, raw.len() + 64).expect("pad");
+
+    assert_eq!(padded.len(), raw.len() + 64);
+    assert!(padded.ends_with(&[0xAB; 40]));
+}
+
+#[test]
+fn a_bank_whose_media_section_is_cut_short_is_refused() {
+    let mut raw = bank_with_media(&[9u8; 40]);
+    let at = media_start(&raw);
+    raw[at - 4..at].copy_from_slice(&4096u32.to_le_bytes());
+
+    assert!(matches!(
+        pad_bnk_exact(&raw, raw.len() + 64),
+        Err(AlignError::InvalidBank(_))
+    ));
+}
+
 #[test]
 fn retarget_bnk_id_updates_header_and_hirc_play_action() {
     let raw = sample_bank("viego_skin43_sfx_events", true);
