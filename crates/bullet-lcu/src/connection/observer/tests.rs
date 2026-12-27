@@ -1,5 +1,6 @@
 use super::sync::unread_summoner_is_degradation;
 use super::*;
+use bullet_core::phase::GamePhase;
 use bullet_core::state::new_state_channel;
 use std::time::Duration;
 
@@ -43,4 +44,107 @@ fn test_only_the_first_failure_of_a_connect_streak_is_loud() {
 fn test_an_unread_summoner_warns_only_when_no_player_is_known() {
     assert!(unread_summoner_is_degradation(false));
     assert!(!unread_summoner_is_degradation(true));
+}
+
+fn champ_select_with_a_skin() -> bullet_core::state::StateSender {
+    let (tx, _) = new_state_channel();
+    bullet_core::state::set_phase(&tx, GamePhase::ChampSelect);
+    bullet_core::state::set_champion(&tx, 103);
+    bullet_core::state::set_overlay_target(
+        &tx,
+        bullet_core::overlay::OverlayTarget {
+            champion_id: 103,
+            skin_id: 103_015,
+            chroma_id: None,
+        },
+    );
+    tx
+}
+
+fn keeps_the_skin(tx: &bullet_core::state::StateSender) -> bool {
+    tx.borrow().overlay_target.is_some()
+}
+
+#[tokio::test]
+async fn test_a_lost_client_keeps_the_chosen_skin_and_the_match() {
+    let dir = std::env::temp_dir().join(format!("bullet-held-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let server = tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    let lockfile = dir.join("lockfile");
+    let line = format!("LeagueClient:{}:{port}:secret:https", std::process::id());
+    std::fs::write(&lockfile, line).expect("lockfile");
+
+    let tx = champ_select_with_a_skin();
+    let observer = LcuObserver::new(tx.clone(), Some(lockfile));
+    let token = CancellationToken::new();
+    let stop = token.clone();
+    let running = tokio::spawn(async move { observer.run(stop).await });
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    token.cancel();
+    let stopped = tokio::time::timeout(Duration::from_secs(5), running).await;
+    assert!(stopped.is_ok(), "the observer stops when it is cancelled");
+    server.abort();
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+
+    assert_eq!(tx.borrow().phase, GamePhase::ChampSelect);
+    assert!(keeps_the_skin(&tx));
+}
+
+#[test]
+fn test_reconnecting_keeps_the_same_match_and_clears_another_one() {
+    let cases = [
+        (Some(GamePhase::ChampSelect), Some(7), true),
+        (Some(GamePhase::InProgress), Some(7), true),
+        (Some(GamePhase::ChampSelect), None, true),
+        (None, None, true),
+        (Some(GamePhase::ChampSelect), Some(8), false),
+        (Some(GamePhase::InProgress), Some(8), false),
+        (None, Some(8), false),
+        (Some(GamePhase::None), None, false),
+    ];
+    for (phase, match_id, kept) in cases {
+        let tx = champ_select_with_a_skin();
+        let mut held = held::HeldMatch::default();
+        assert!(held.needs_match_id(GamePhase::ChampSelect));
+        held.learned(Some(7));
+        held.disconnected(&tx, Instant::now());
+        held.reconnected(&tx, phase, match_id);
+        assert_eq!(keeps_the_skin(&tx), kept, "{phase:?} {match_id:?}");
+    }
+}
+
+#[test]
+fn test_a_new_match_is_looked_up_again_after_the_lobby() {
+    let mut held = held::HeldMatch::default();
+    assert!(held.needs_match_id(GamePhase::ChampSelect));
+    held.learned(Some(7));
+    assert!(!held.needs_match_id(GamePhase::InProgress));
+    assert!(!held.needs_match_id(GamePhase::Lobby));
+    assert!(held.needs_match_id(GamePhase::ChampSelect));
+    assert!(!held.needs_match_id(GamePhase::ChampSelect));
+}
+
+#[test]
+fn test_a_client_that_never_returns_is_cleared_only_without_a_game() {
+    let tx = champ_select_with_a_skin();
+    let mut held = held::HeldMatch::default();
+    let start = Instant::now();
+    held.expire(&tx, start + held::ABANDONED_AFTER, || false);
+    assert!(keeps_the_skin(&tx), "a connected client never expires");
+
+    held.disconnected(&tx, start);
+    let long = start + held::ABANDONED_AFTER * 10;
+    held.expire(&tx, long, || true);
+    assert!(keeps_the_skin(&tx), "a running game keeps the match");
+    held.disconnected(&tx, long + Duration::from_secs(60));
+    held.expire(&tx, long + Duration::from_secs(60), || false);
+    assert!(keeps_the_skin(&tx), "the client may still be restarting");
+
+    held.expire(&tx, long + held::ABANDONED_AFTER, || false);
+    assert_eq!(tx.borrow().phase, GamePhase::None);
+    assert!(!keeps_the_skin(&tx));
 }

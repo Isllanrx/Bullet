@@ -164,6 +164,14 @@ async fn poll(client: &reqwest::Client) -> Result<AllGameData, String> {
     parse_all_game_data(&json).ok_or_else(|| "unexpected shape".to_owned())
 }
 
+fn local_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .danger_accept_invalid_certs(true)
+        .no_proxy()
+        .build()
+}
+
 pub async fn run(
     mut state_rx: StateReceiver,
     game_dir: PathBuf,
@@ -171,11 +179,7 @@ pub async fn run(
     live: LiveGame,
     token: CancellationToken,
 ) {
-    let client = match reqwest::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .danger_accept_invalid_certs(true)
-        .build()
-    {
+    let client = match local_client() {
         Ok(client) => client,
         Err(e) => {
             warn!(error = %e, "Live game data off: the local HTTP client could not be created");

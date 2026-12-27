@@ -55,6 +55,7 @@ impl LcuClient {
 
         let client = reqwest::Client::builder()
             .danger_accept_invalid_certs(true)
+            .no_proxy()
             .default_headers(headers)
             .timeout(timeout)
             .build()?;
@@ -325,5 +326,65 @@ impl LcuClient {
             );
         }
         Ok(owned)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const TARGET: &str = "BULLET_TEST_LCU_PORT";
+    const NAME: &str =
+        "connection::client::tests::test_the_client_is_reached_without_the_environment_proxy";
+
+    fn counted_listener() -> (u16, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                seen.fetch_add(1, Ordering::SeqCst);
+                drop(stream);
+            }
+        });
+        (port, hits)
+    }
+
+    #[tokio::test]
+    async fn test_the_client_is_reached_without_the_environment_proxy() {
+        if let Ok(port) = std::env::var(TARGET) {
+            let line = format!("LeagueClient:1:{port}:secret:https");
+            let lockfile = Lockfile::parse(&line).expect("lockfile");
+            let client = LcuClient::new(&lockfile, Duration::from_secs(5)).expect("client");
+            assert!(
+                client
+                    .fetch("/lol-gameflow/v1/gameflow-phase")
+                    .await
+                    .is_err()
+            );
+            return;
+        }
+        let (target, reached) = counted_listener();
+        let (proxy, proxied) = counted_listener();
+        let status = std::process::Command::new(std::env::current_exe().expect("exe"))
+            .args([NAME, "--exact"])
+            .env(TARGET, target.to_string())
+            .env("HTTPS_PROXY", format!("http://127.0.0.1:{proxy}"))
+            .env("ALL_PROXY", format!("http://127.0.0.1:{proxy}"))
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .status()
+            .expect("child test");
+        assert!(status.success());
+        assert_eq!(
+            proxied.load(Ordering::SeqCst),
+            0,
+            "the token went to a proxy"
+        );
+        assert!(reached.load(Ordering::SeqCst) > 0);
     }
 }

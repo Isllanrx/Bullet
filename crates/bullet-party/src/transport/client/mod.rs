@@ -23,7 +23,7 @@ mod members;
 use link::{Link, Loudness, connect_error_kind, deliver, ms, outage, relay_host};
 use members::{MemberTracker, same_announcement_payload};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = doh::TOTAL_TIMEOUT.saturating_add(Duration::from_secs(1));
 
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 
