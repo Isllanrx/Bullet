@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use bullet_inject::mod_compat::{Repairer, game_hash_set, mod_hashes, mod_wads};
+use bullet_inject::mod_compat::{COMPAT_REVISION, Repairer, game_hash_set, mod_hashes, mod_wads};
 use bullet_inject::overlay_builder::get_or_index_game;
 use bullet_platform::fs::{atomic_write, get_disk_free_space, safe_extract_zip};
 use bullet_platform::game_version::game_exe;
@@ -27,9 +27,13 @@ pub enum Verdict {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Verdicts {
     game: String,
+    #[serde(default)]
+    revision: u32,
     mods: BTreeMap<String, (String, Verdict)>,
     #[serde(default)]
     kept_original: BTreeMap<String, String>,
+    #[serde(default)]
+    written: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,137 +122,6 @@ pub struct RepairReport {
     pub totals: Option<ScanSummary>,
 }
 
-struct Context<'a> {
-    root: &'a Path,
-    state: &'a Path,
-    originals: PathBuf,
-    work: PathBuf,
-}
-
-fn repair_one(
-    path: &Path,
-    package: Package,
-    cx: &Context,
-    repairer: &mut Repairer,
-) -> Result<Verdict, String> {
-    if cx.work.exists() {
-        std::fs::remove_dir_all(&cx.work).map_err(|e| e.to_string())?;
-    }
-    if package != Package::Directory {
-        let needed = unpacked_size(path)
-            .saturating_mul(2)
-            .saturating_add(STAGING_HEADROOM);
-        if let Ok(free) = get_disk_free_space(cx.state) {
-            if free < needed {
-                return Err(format!(
-                    "not enough free disk space ({free} bytes) to repair a mod that needs {needed}"
-                ));
-            }
-        }
-    }
-    match package {
-        Package::Archive => {
-            let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-            safe_extract_zip(std::io::BufReader::new(file), &cx.work, &CUSTOM_MOD_LIMITS)
-                .map_err(|e| e.to_string())?;
-        }
-        Package::Directory => {
-            let wad_dir = child_ci(path, "WAD").ok_or("mod folder without WAD")?;
-            copy_tree(&wad_dir, &cx.work.join("WAD")).map_err(|e| e.to_string())?;
-        }
-        Package::ModPkg => {
-            let name = path
-                .file_stem()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            unpack_modpkg(path, &name, &cx.work, &Default::default())?;
-        }
-    }
-
-    let wads = mod_wads(&cx.work);
-    let own = mod_hashes(&wads);
-    let mut changed = Vec::new();
-    let mut relinked = 0;
-    let mut dangling = Vec::new();
-    let mut formats = std::collections::BTreeSet::new();
-    for wad in &wads {
-        match repairer.unknown_formats(wad) {
-            Ok(found) => formats.extend(found),
-            Err(e) => debug!(mod_path = %path.display(), error = %e, "Asset formats not checked"),
-        }
-        let checked = repairer
-            .check_and_repair(wad, &own)
-            .map_err(|e| e.to_string())?;
-        let repair = checked.repair.map_err(|e| e.to_string())?;
-        if !repair.relinks.is_empty() {
-            relinked += repair.relinks.len();
-            debug!(mod_path = %path.display(), wad = %wad.display(), relinks = ?repair.relinks, "Custom mod references relinked");
-            changed.extend(repair.files);
-        }
-        dangling.extend(checked.compat.dangling);
-    }
-
-    if !formats.is_empty() {
-        let formats: Vec<String> = formats.iter().map(ToString::to_string).collect();
-        warn!(
-            mod_path = %path.display(),
-            formats = ?formats,
-            "Custom mod carries asset formats the installed game no longer uses; those parts may not show in game"
-        );
-    }
-    if !dangling.is_empty() {
-        warn!(
-            mod_path = %path.display(),
-            dangling = ?dangling,
-            "Custom mod links files the installed game no longer has and has no single successor; it stays as it is and is not injected"
-        );
-        return Ok(Verdict::Incompatible);
-    }
-    if changed.is_empty() {
-        return Ok(Verdict::Compatible);
-    }
-
-    match package {
-        Package::ModPkg => {
-            info!(
-                mod_path = %path.display(),
-                references = relinked,
-                "Custom mod package needs repairs for the installed patch; they are applied to its prepared copy on each injection"
-            );
-            return Ok(Verdict::RepairedOnEachInjection);
-        }
-        Package::Archive => {
-            let partial = PathBuf::from(format!("{}.partial", path.display()));
-            let replaced = zip_tree(&cx.work, &partial).and_then(|()| {
-                copy_to_originals(path, cx.root, &cx.originals).map_err(|e| e.to_string())?;
-                std::fs::rename(&partial, path).map_err(|e| e.to_string())
-            });
-            if let Err(e) = replaced {
-                let _ = std::fs::remove_file(&partial); // ignore-ok: the packing, backup or rename error is what gets reported
-                return Err(e);
-            }
-        }
-        Package::Directory => {
-            let work_wad = cx.work.join("WAD");
-            let wad_dir = child_ci(path, "WAD").ok_or("WAD folder vanished")?;
-            for file in &changed {
-                let relative = file.strip_prefix(&work_wad).map_err(|e| e.to_string())?;
-                let target = wad_dir.join(relative);
-                copy_to_originals(&target, cx.root, &cx.originals).map_err(|e| e.to_string())?;
-                let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
-                atomic_write(&target, &bytes, true).map_err(|e| e.to_string())?;
-            }
-        }
-    }
-    info!(
-        mod_path = %path.display(),
-        references = relinked,
-        backup = %cx.originals.display(),
-        "Custom mod repaired for the installed patch"
-    );
-    Ok(Verdict::Repaired)
-}
-
 pub fn repair_custom_mods(
     roots: &[PathBuf],
     game_dir: &Path,
@@ -289,11 +162,13 @@ pub fn repair_custom_mods(
 
     let verdicts_path = state_dir.join(VERDICTS_FILE);
     let mut verdicts = load_verdicts(&verdicts_path);
-    if verdicts.game != game_stamp {
+    if verdicts.game != game_stamp || verdicts.revision != COMPAT_REVISION {
         verdicts = Verdicts {
             game: game_stamp,
+            revision: COMPAT_REVISION,
             mods: BTreeMap::new(),
             kept_original: std::mem::take(&mut verdicts.kept_original),
+            written: std::mem::take(&mut verdicts.written),
         };
     }
 
@@ -331,10 +206,16 @@ pub fn repair_custom_mods(
                 continue;
             }
             report.checked += 1;
-            let verdict = match repair_one(&path, package, &cx, &mut repairer) {
+            let ours = verdicts.written.get(&key) == Some(&before);
+            let outcome = repair_one(&path, package, &cx, &mut repairer, ours);
+            let after = package_stamp(&path, package);
+            let verdict = match outcome {
                 Ok(verdict) => verdict,
                 Err(reason) => {
                     warn!(mod_path = %path.display(), reason = %reason, "Custom mod could not be checked against the installed patch; it is checked again next start");
+                    if let Some(after) = after.filter(|after| *after != before) {
+                        verdicts.written.insert(key, after);
+                    }
                     continue;
                 }
             };
@@ -343,8 +224,20 @@ pub fn repair_custom_mods(
                 Verdict::Incompatible => report.incompatible.push(path.clone()),
                 Verdict::Compatible | Verdict::RepairedOnEachInjection => {}
             }
-            if let Some(after) = package_stamp(&path, package) {
+            if let Some(after) = after {
+                match verdict {
+                    Verdict::Repaired => {
+                        verdicts.written.insert(key.clone(), after.clone());
+                    }
+                    Verdict::Compatible => {
+                        verdicts.written.remove(&key);
+                    }
+                    Verdict::Incompatible | Verdict::RepairedOnEachInjection => {}
+                }
                 verdicts.mods.insert(key, (after, verdict));
+            }
+            if verdict == Verdict::Repaired {
+                save_verdicts(&verdicts_path, &verdicts);
             }
         }
         if cx.work.exists() {
@@ -381,6 +274,7 @@ pub fn repair_custom_mods(
 
 mod files;
 mod imports;
+mod repair_one;
 mod restore;
 
 use files::{
@@ -388,7 +282,8 @@ use files::{
     package_stamp, save_verdicts, stamp, zip_tree,
 };
 pub use imports::{ImportChecks, note_import};
-pub use restore::{RestoreOutcome, restore_originals};
+use repair_one::{Context, backups_in, put_back, repair_one};
+pub use restore::{RestoreOutcome, forget_verdicts, restore_originals};
 
 #[cfg(test)]
 mod tests;

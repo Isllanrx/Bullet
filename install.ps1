@@ -6,6 +6,33 @@ param(
     [string]$ExpectedSigner = $env:BULLET_EXPECTED_SIGNER
 )
 
+function Find-OpenSsl {
+    $candidates = @(Get-Command openssl -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($git) {
+        $gitRoot = Split-Path (Split-Path $git.Source)
+        $candidates += Join-Path $gitRoot 'mingw64\bin\openssl.exe'
+        $candidates += Join-Path $gitRoot 'usr\bin\openssl.exe'
+    }
+    foreach ($candidate in $candidates) {
+        if (-not (Test-Path -LiteralPath $candidate)) { continue }
+        if ((& $candidate version) -match '^OpenSSL ([3-9]|\d{2,})\.') { return $candidate }
+    }
+}
+
+function Test-ReleaseSignature([string]$OpenSsl, [string]$SumsPath, [string]$SignaturePath) {
+    $publicKey = '2093def4a42c101563c0ed8726fbf217f49b6d69ba973128b9bc3a445a63aa94'
+    $signature = "$(Get-Content -LiteralPath $SignaturePath -Raw)".Trim()
+    if ($signature -notmatch '^[0-9a-fA-F]{128}$') { return $false }
+    $toBytes = { param($hex) [byte[]]@(for ($i = 0; $i -lt $hex.Length; $i += 2) { [Convert]::ToByte($hex.Substring($i, 2), 16) }) }
+    $keyPath = "$SignaturePath.pub.der"
+    $binaryPath = "$SignaturePath.bin"
+    [IO.File]::WriteAllBytes($keyPath, (& $toBytes "302a300506032b6570032100$publicKey"))
+    [IO.File]::WriteAllBytes($binaryPath, (& $toBytes $signature))
+    & $OpenSsl pkeyutl -verify -pubin -inkey $keyPath -keyform DER -rawin -in $SumsPath -sigfile $binaryPath | Out-Null
+    return $LASTEXITCODE -eq 0
+}
+
 function Install-Bullet {
     param(
         [string]$Version,
@@ -84,7 +111,7 @@ function Install-Bullet {
 
     $setup = $release.assets | Where-Object { $_.name -match '^Bullet-Setup-.+-x64\.exe$' } | Select-Object -First 1
     $sums = $release.assets | Where-Object { $_.name -eq 'SHA256SUMS' } | Select-Object -First 1
-    $sumsSig = $release.assets | Where-Object { $_.name -eq 'SHA256SUMS.asc' } | Select-Object -First 1
+    $sumsSig = $release.assets | Where-Object { $_.name -eq 'SHA256SUMS.sig' } | Select-Object -First 1
     Write-InstallLog "Release found: tag=$($release.tag_name) prerelease=$($release.prerelease) published=$($release.published_at) elapsed_ms=$($step.ElapsedMilliseconds)"
     Write-InstallLog "Release assets: setup=$($setup.browser_download_url) sums=$($sums.browser_download_url) signature=$(if ($sumsSig) { $sumsSig.browser_download_url } else { 'none' })"
     if (-not $setup -or -not $sums) {
@@ -113,25 +140,24 @@ function Install-Bullet {
             Invoke-WithRetry -What "download $($sumsSig.name)" -Action {
                 Invoke-WebRequest -Uri $sumsSig.browser_download_url -OutFile $sigPath -Headers $download -TimeoutSec 60 -UseBasicParsing
             } | Out-Null
-            $gpg = Get-Command gpg -ErrorAction SilentlyContinue
-            if ($gpg) {
-                & $gpg.Source --verify $sigPath $sumsPath 2>&1 | Out-Null
-                if ($LASTEXITCODE -ne 0) {
+            $openSsl = Find-OpenSsl
+            if ($openSsl) {
+                if (-not (Test-ReleaseSignature $openSsl $sumsPath $sigPath)) {
                     throw "Signature verification failed for SHA256SUMS ($($sumsSig.name)). Nothing was installed."
                 }
                 Write-Host "SHA256SUMS signature verified ($($sumsSig.name))."
-                Write-InstallLog "SHA256SUMS OpenPGP signature: verified with gpg at $($gpg.Source)"
+                Write-InstallLog "SHA256SUMS Ed25519 signature: verified with openssl at $openSsl"
             } elseif ($RequireSigned) {
-                throw "Release includes $($sumsSig.name) and -RequireSigned is set, but gpg is not available to verify SHA256SUMS."
+                throw "Release includes $($sumsSig.name) and -RequireSigned is set, but OpenSSL 3 is not available to verify SHA256SUMS."
             } else {
-                Write-Warning "Found $($sumsSig.name) but gpg is not installed; skipping detached SHA256SUMS signature check."
-                Write-InstallLog 'SHA256SUMS OpenPGP signature: skipped, gpg is not installed'
+                Write-Warning "Found $($sumsSig.name) but OpenSSL 3 is not installed; skipping the SHA256SUMS signature check."
+                Write-InstallLog 'SHA256SUMS Ed25519 signature: skipped, OpenSSL 3 is not installed'
             }
         } else {
             if ($RequireSigned) {
-                Write-Warning 'Release publishes no OpenPGP signature for SHA256SUMS; enforcing Authenticode signature on the installer.'
+                Write-Warning 'Release publishes no signature for SHA256SUMS; enforcing Authenticode signature on the installer.'
             }
-            Write-InstallLog 'SHA256SUMS OpenPGP signature: the release publishes none'
+            Write-InstallLog 'SHA256SUMS Ed25519 signature: the release publishes none'
         }
 
         $expected = Get-Content $sumsPath | ForEach-Object {

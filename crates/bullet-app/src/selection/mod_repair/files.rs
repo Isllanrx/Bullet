@@ -171,7 +171,7 @@ pub(super) fn load_verdicts(path: &Path) -> Verdicts {
             return Verdicts::default();
         }
     };
-    serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+    serde_json::from_slice(&bytes).map(remember_written).unwrap_or_else(|e| {
         let aside = path.with_extension("json.unreadable");
         let moved = std::fs::rename(path, &aside);
         warn!(
@@ -183,6 +183,18 @@ pub(super) fn load_verdicts(path: &Path) -> Verdicts {
         );
         Verdicts::default()
     })
+}
+
+fn remember_written(mut verdicts: Verdicts) -> Verdicts {
+    for (key, (stamp, verdict)) in &verdicts.mods {
+        if *verdict == Verdict::Repaired {
+            verdicts
+                .written
+                .entry(key.clone())
+                .or_insert_with(|| stamp.clone());
+        }
+    }
+    verdicts
 }
 
 pub(super) fn save_verdicts(path: &Path, verdicts: &Verdicts) {

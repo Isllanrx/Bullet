@@ -380,3 +380,19 @@ fn classic_chroma_and_pt_br_loose_table_override_jade_slots_without_touching_bas
     );
     let _ = std::fs::remove_dir_all(&root); // ignore-ok: best-effort test temp cleanup
 }
+
+#[test]
+fn a_loading_name_mod_built_by_older_rules_is_built_again() {
+    let root = temp_dir("older_rules");
+    let (game, mods, skin_mod) = setup_game(&root, &[("en_US", "Shockblade Zed")], Some("en_US"));
+    let picks = [pick(skin_mod, 238_001, None, vec![])];
+    build_loading_name_mod(&game, &mods, &picks, &[]).expect("built");
+    let stamp_file = mods.join(MOD_FOLDER).join("META").join("stamp.txt");
+    let stamp = std::fs::read_to_string(&stamp_file).expect("stamp");
+    let (_, older) = stamp.split_once(';').expect("rules revision");
+    std::fs::write(&stamp_file, older).expect("older stamp");
+
+    build_loading_name_mod(&game, &mods, &picks, &[]).expect("rebuilt");
+    assert_eq!(std::fs::read_to_string(&stamp_file).expect("stamp"), stamp);
+    let _ = std::fs::remove_dir_all(&root); // ignore-ok: best-effort test temp cleanup
+}

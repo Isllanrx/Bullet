@@ -35,6 +35,10 @@ pub struct Model<'a> {
     pub record: &'a [u8],
 }
 
+pub fn tabled_skins() -> impl Iterator<Item = (&'static str, u32)> {
+    LOOKS.iter().map(|look| (look.alias, look.skin))
+}
+
 #[must_use]
 pub fn special_looks_of(alias: &str, family: &[u32]) -> Vec<&'static SpecialLook> {
     LOOKS

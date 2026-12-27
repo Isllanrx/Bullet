@@ -36,6 +36,10 @@ const BY_VALUE_PAIR: u32 = 0x63e4_8060;
 const BY_VALUE_NAME: u32 = 0xca2b_847d;
 const CHANGE_MID_PLAY: [u32; 2] = [0x31db_4e6a, 0x4628_a916];
 
+pub fn tabled_skins() -> impl Iterator<Item = (&'static str, u32)> {
+    LOOKS.iter().map(|look| (look.alias, look.skin))
+}
+
 #[must_use]
 pub fn clip_looks_of(alias: &str, family: &[u32]) -> Vec<&'static ClipLook> {
     LOOKS

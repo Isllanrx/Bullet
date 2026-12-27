@@ -210,6 +210,16 @@ fn materializes_gamedata_layers_merges_packed_wad_strips_manifest_and_caches() {
         !materialize_one_mod(&mod_dir, &game_index).expect("cached"),
         "second run must hit stamp cache"
     );
+    let stamp_file = mod_dir.join(GAMEDATA_STAMP_FILE);
+    let stamp = std::fs::read_to_string(&stamp_file).expect("stamp");
+    let older = stamp
+        .split_once(';')
+        .map_or(stamp.as_str(), |(_, game)| game);
+    std::fs::write(&stamp_file, older).expect("older stamp");
+    assert!(
+        materialize_one_mod(&mod_dir, &game_index).expect("new rules"),
+        "a mod compiled by older rules is compiled again"
+    );
 
     let stripped: serde_json::Value =
         serde_json::from_slice(&std::fs::read(mod_dir.join("META/info.json")).expect("read"))

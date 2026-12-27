@@ -58,8 +58,9 @@ logic that decides **what** to inject and **when**.
 | `selection/mods_store/mod.rs` | Custom mod folders, the saved selection and preparing the selected mods |
 | `selection/mods_store/import.rs`, `selection/mods_store/stage.rs` | Importing a mod archive, and staging the selected mods (including `.modpkg` unpacking) |
 | `selection/mods_store/kept/mod.rs` | Which extracted mod folders survive the pruning that follows staging: the ones in the current selection, the ones used in the last two minutes, and up to three more used in the last ten minutes while the drive has 4 GiB free, so the next arm does not extract the same archive again |
-| `selection/mod_repair/mod.rs` | At startup, checks every custom mod against the installed game, rewrites the ones the relink makes compatible (original kept in `state\mod_originals`) and remembers each verdict per game executable |
-| `selection/mod_repair/files.rs`, `selection/mod_repair/restore.rs` | Mod package discovery, stamps, backups and verdict files; restoring the originals |
+| `selection/mod_repair/mod.rs` | At startup, checks every custom mod against the installed game and remembers each verdict per game executable and repair rule revision (`COMPAT_REVISION` in `bullet-inject`) |
+| `selection/mod_repair/repair_one/` | Rewrites a mod the relink makes compatible. The author's original stays in `state\mod_originals` through every later repair, each repair starts from it, and it comes back when no repair is needed. A file the user replaced is the new original; the older backup moves to `state\mod_originals_replaced` |
+| `selection/mod_repair/files.rs`, `selection/mod_repair/restore.rs` | Mod package discovery, stamps, backups and verdict files; restoring the originals and forgetting verdicts without forgetting which files Bullet wrote |
 | `selection/mod_repair/imports/` | Checks and repairs a mod right after it is imported, while the client is idle |
 | `selection/historic_store.rs` | Remembers the last skin used on each champion |
 | `selection/preset_store.rs` | Saves the skin presets and profiles |

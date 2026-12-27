@@ -43,10 +43,7 @@ pub fn jade_characters(hashes_path: &Path, cache_path: &Path) -> BTreeSet<String
         }
     };
 
-    let fresh = CharacterCache {
-        source: fingerprint,
-        characters: characters.clone(),
-    };
+    let fresh = CharacterCache::new(fingerprint, characters.clone());
     match serde_json::to_vec(&fresh) {
         Ok(bytes) => {
             if let Some(parent) = cache_path.parent() {
@@ -71,8 +68,26 @@ pub fn jade_characters(hashes_path: &Path, cache_path: &Path) -> BTreeSet<String
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct CharacterCache {
-    pub(crate) source: String,
-    pub(crate) characters: BTreeSet<String>,
+    #[serde(default)]
+    revision: u32,
+    source: String,
+    characters: BTreeSet<String>,
+}
+
+const NAME_SCAN_REVISION: u32 = 1;
+
+impl CharacterCache {
+    pub(crate) fn new(source: String, characters: BTreeSet<String>) -> Self {
+        Self {
+            revision: NAME_SCAN_REVISION,
+            source,
+            characters,
+        }
+    }
+
+    pub(crate) fn is_current(&self, source: &str) -> bool {
+        self.revision == NAME_SCAN_REVISION && self.source == source
+    }
 }
 
 fn read_character_cache(path: &Path, source: &str) -> Result<BTreeSet<String>, &'static str> {
@@ -82,7 +97,7 @@ fn read_character_cache(path: &Path, source: &str) -> Result<BTreeSet<String>, &
         Err(_) => return Err("unreadable"),
     };
     let cached = serde_json::from_slice::<CharacterCache>(&bytes).map_err(|_| "corrupt")?;
-    if cached.source == source {
+    if cached.is_current(source) {
         Ok(cached.characters)
     } else {
         Err("stale")
@@ -256,10 +271,7 @@ pub(crate) fn cached_names(
         );
     }
     if !stamp.is_empty() && complete {
-        let cache = CharacterCache {
-            source: stamp.to_owned(),
-            characters: characters.clone(),
-        };
+        let cache = CharacterCache::new(stamp.to_owned(), characters.clone());
         match serde_json::to_vec(&cache) {
             Ok(bytes) => {
                 if let Some(parent) = cache_path.parent() {

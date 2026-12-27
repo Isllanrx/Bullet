@@ -204,10 +204,7 @@ fn a_companion_cache_counts_only_for_the_exact_wad_it_was_made_from() {
         !companion_cache_is_current(&game, &state, "Zed"),
         "no cache yet"
     );
-    let cache = CharacterCache {
-        source: wad_stamp(&wad),
-        characters: ["zedshadow".to_owned()].into(),
-    };
+    let cache = CharacterCache::new(wad_stamp(&wad), ["zedshadow".to_owned()].into());
     std::fs::write(
         state.join("companion_names_zed.json"),
         serde_json::to_vec(&cache).expect("json"),
@@ -217,6 +214,21 @@ fn a_companion_cache_counts_only_for_the_exact_wad_it_was_made_from() {
         companion_cache_is_current(&game, &state, "Zed"),
         "valid without opening the WAD"
     );
+    let older = serde_json::json!({ "source": wad_stamp(&wad), "characters": ["zedshadow"] });
+    std::fs::write(
+        state.join("companion_names_zed.json"),
+        serde_json::to_vec(&older).expect("json"),
+    )
+    .expect("older cache");
+    assert!(
+        !companion_cache_is_current(&game, &state, "Zed"),
+        "names scanned by older rules are scanned again"
+    );
+    std::fs::write(
+        state.join("companion_names_zed.json"),
+        serde_json::to_vec(&cache).expect("json"),
+    )
+    .expect("cache");
 
     std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::write(&wad, b"a patched wad of another size").expect("patch");
