@@ -23,28 +23,11 @@ impl LcuObserver {
         };
         held.reconnected(&self.state_tx, phase, match_id);
 
-        match rest_client.get_current_summoner().await {
-            Ok(summoner) => {
-                let puuid = (!summoner.puuid.is_empty()).then(|| summoner.puuid.clone());
-                bullet_core::state::set_local_summoner(
-                    &self.state_tx,
-                    puuid.clone(),
-                    summoner.best_name(),
-                );
-                if let Some(puuid) = puuid {
-                    debug!("Current summoner identified on LCU connect");
-                    let current_team = self.state_tx.borrow().team.clone();
-                    bullet_core::state::set_team(&self.state_tx, Some(puuid), current_team);
-                } else {
-                    warn!("The client returned the current summoner without an id");
-                }
-            }
-            Err(e) => {
-                if unread_summoner_is_degradation(self.state_tx.borrow().local_puuid.is_some()) {
-                    warn!(error = %e, "Could not read the current summoner on LCU connect; the local player stays unknown until the next client connection");
-                } else {
-                    debug!(error = %e, "Current summoner not served yet on LCU connect; keeping the known one");
-                }
+        if let Err(e) = self.learn_local_player(rest_client).await {
+            if unread_summoner_is_degradation(self.state_tx.borrow().local_puuid.is_some()) {
+                warn!(error = %e, "Could not read the current summoner on LCU connect; it is asked for again on the next client event");
+            } else {
+                debug!(error = %e, "Current summoner not served yet on LCU connect; keeping the known one");
             }
         }
 
@@ -94,16 +77,40 @@ impl LcuObserver {
         Some(initial_phase)
     }
 
+    async fn learn_local_player(&self, rest_client: &LcuClient) -> Result<(), LcuError> {
+        let summoner = rest_client.get_current_summoner().await?;
+        let puuid = (!summoner.puuid.is_empty()).then(|| summoner.puuid.clone());
+        bullet_core::state::set_local_summoner(&self.state_tx, puuid.clone(), summoner.best_name());
+        if let Some(puuid) = puuid {
+            debug!("Current summoner identified");
+            let current_team = self.state_tx.borrow().team.clone();
+            bullet_core::state::set_team(&self.state_tx, Some(puuid), current_team);
+        } else {
+            warn!("The client returned the current summoner without an id");
+        }
+        Ok(())
+    }
+
     pub(super) async fn after_event(
         &self,
         rest_client: &LcuClient,
         held: &mut HeldMatch,
         live_sync_failures: &mut u32,
     ) {
-        let (phase, champion_known) = {
+        let (phase, champion_known, player_known) = {
             let state = self.state_tx.borrow();
-            (state.phase, state.champion_id.is_some())
+            (
+                state.phase,
+                state.champion_id.is_some(),
+                state.local_puuid.is_some(),
+            )
         };
+        if !player_known
+            && !phase.is_champ_select()
+            && let Err(e) = self.learn_local_player(rest_client).await
+        {
+            debug!(error = %e, "Current summoner still not served by the client");
+        }
         if held.needs_match_id(phase) {
             held.learned(read_match_id(rest_client).await);
         }
