@@ -9,13 +9,13 @@ pub(super) type PendingExplore =
     futures_util::future::BoxFuture<'static, Result<(u64, Vec<ExploreMod>), String>>;
 
 pub(super) struct FinishedImport {
-    category: ModCategory,
-    champion: Option<ChampionId>,
-    alias: Option<String>,
-    source: PathBuf,
-    outcome: Result<PathBuf, mods_store::ImportRefusal>,
-    text: &'static bullet_platform::i18n::Text,
-    from_watcher: bool,
+    pub(super) category: ModCategory,
+    pub(super) champion: Option<ChampionId>,
+    pub(super) alias: Option<String>,
+    pub(super) source: PathBuf,
+    pub(super) outcome: Result<PathBuf, mods_store::ImportRefusal>,
+    pub(super) text: &'static bullet_platform::i18n::Text,
+    pub(super) from_watcher: bool,
 }
 
 pub(super) async fn next_import(pending: &mut Option<PendingImport>) -> Option<FinishedImport> {
@@ -175,7 +175,11 @@ impl OverlaySession {
         )));
     }
 
-    pub(super) async fn finish_import(&mut self, finished: FinishedImport) {
+    pub(super) async fn finish_import(
+        &mut self,
+        finished: FinishedImport,
+        shown: Option<ChampionId>,
+    ) {
         let FinishedImport {
             category,
             champion,
@@ -196,7 +200,7 @@ impl OverlaySession {
                         .unwrap_or("mod");
                     self.explore.watch_status = Some(format!("ok:{name}"));
                 }
-                if let Some(champion_id) = champion {
+                if let Some(champion_id) = champion.filter(|id| shown == Some(*id)) {
                     let panel = self.refresh_mods(champion_id, alias).await;
                     self.controller.set_mods(panel);
                 }

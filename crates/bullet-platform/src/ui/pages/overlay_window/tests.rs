@@ -15,24 +15,68 @@ fn client_rect() -> WindowRect {
 
 #[test]
 fn test_hidden_client_hides_the_overlay() {
-    assert!(decide_placement(ClientWindowState::Hidden, true, None).is_none());
-    assert!(decide_placement(ClientWindowState::Absent, true, None).is_none());
+    assert!(decide_placement(ClientWindowState::Hidden, true, None, 1.0).is_none());
+    assert!(decide_placement(ClientWindowState::Absent, true, None, 1.0).is_none());
 }
 
 #[test]
 fn test_overlay_is_not_shown_when_not_wanted() {
     assert!(
-        decide_placement(ClientWindowState::Visible(client_rect()), false, None).is_none(),
+        decide_placement(ClientWindowState::Visible(client_rect()), false, None, 1.0).is_none(),
         "outside champ select the overlay must stay hidden even with the client on screen"
     );
 }
 
 #[test]
 fn test_visible_client_places_the_overlay_alongside_it() {
-    let placement = decide_placement(ClientWindowState::Visible(client_rect()), true, None)
+    let placement = decide_placement(ClientWindowState::Visible(client_rect()), true, None, 1.0)
         .expect("overlay should be placed");
     assert_eq!(placement.width(), OVERLAY_WIDTH);
     assert!(placement.left >= client_rect().right);
+}
+
+#[test]
+fn test_placement_follows_the_monitor_scale() {
+    let monitor = WindowRect {
+        left: 0,
+        top: 0,
+        right: 3840,
+        bottom: 2160,
+    };
+    for (scale, width, height, padding) in [
+        (1.0, 360, 520, 16),
+        (1.25, 450, 650, 20),
+        (1.5, 540, 780, 24),
+        (2.0, 720, 1040, 32),
+    ] {
+        let state = ClientWindowState::Visible(client_rect());
+        let placement =
+            decide_placement(state, true, Some(monitor), scale).expect("overlay should be placed");
+        assert_eq!(
+            (placement.width(), placement.height()),
+            (width, height),
+            "scale {scale}"
+        );
+        assert_eq!(
+            placement.left - client_rect().right,
+            padding,
+            "scale {scale}"
+        );
+        assert_eq!(
+            view::logical_size((width.unsigned_abs(), height.unsigned_abs()), scale),
+            (OVERLAY_WIDTH, OVERLAY_HEIGHT),
+            "a resize at scale {scale} must be remembered in logical pixels"
+        );
+    }
+}
+
+#[test]
+fn test_a_dismissed_overlay_comes_back_once_it_or_the_client_left_the_screen() {
+    let dismissed = AtomicBool::new(true);
+    assert!(placement::stays_dismissed(true, &dismissed));
+    assert!(placement::stays_dismissed(true, &dismissed));
+    assert!(!placement::stays_dismissed(false, &dismissed));
+    assert!(!placement::stays_dismissed(true, &dismissed));
 }
 
 #[test]

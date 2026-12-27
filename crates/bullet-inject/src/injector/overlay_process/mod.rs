@@ -18,7 +18,7 @@ pub enum PatcherSignal {
     Failed,
 }
 
-pub(crate) type ShutdownHook = Box<
+pub type ShutdownHook = Box<
     dyn FnOnce() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
         + Send
         + 'static,
@@ -95,6 +95,12 @@ impl OverlayProcess {
     ) -> Self {
         Self::from_managed_session(signals, None, None)
             .with_live_restore(hook, Arc::new(AtomicBool::new(false)))
+    }
+
+    #[must_use]
+    pub fn with_shutdown_for_test(mut self, hook: ShutdownHook) -> Self {
+        self.shutdown_hook = Some(hook);
+        self
     }
 
     #[must_use]
@@ -198,7 +204,7 @@ impl OverlayProcess {
     }
 
     pub fn ready_for_next_game(&mut self) -> Result<(), i32> {
-        if self.was_restored_live() {
+        if self.live_restored.is_some() && self.live_restore_hook.is_none() {
             return Err(0);
         }
         if let Some(code) = self.exited() {
