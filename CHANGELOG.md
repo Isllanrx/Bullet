@@ -6,6 +6,258 @@ versions follow [Semantic Versioning](https://semver.org/). Detailed notes for e
 
 ## [Unreleased]
 
+Notes for the build being tested are on its pre-release on the [Releases](https://github.com/Isllanrx/Bullet/releases) page.
+
+## [1.30] — 2026-12-24
+
+### Fixed
+
+- The skin loads on the first attempt on a slow drive.
+- A large custom skin no longer takes the room the champion's base data needs.
+- A skin is generated from the installed game before an old library package is used.
+- In lobby-pick modes, the skin armed in the lobby survives the short champion select.
+- The in-client **Join** button joins the party, and picks survive a reconnect.
+
+### Changed
+
+- The GitHub star is checked every five days instead of on every start.
+
+## [1.29] — 2026-12-23
+
+### Added
+
+- Party badge in the in-client panel.
+
+### Changed
+
+- The permission prompt is asked once.
+
+## [1.28] — 2026-12-23
+
+### Changed
+
+- Bullet's window and the in-client panel follow the League client's design.
+
+## [1.27] — 2026-12-23
+
+### Fixed
+
+- The game folder seen while the game was running is remembered, so the next start prepares the game files.
+
+## [1.26] — 2026-12-23
+
+### Fixed
+
+- Arming no longer reads the original game archives again; they are read ahead after startup.
+- TFT picks work with nothing equipped.
+- The in-client panel fits the window.
+
+## [1.25] — 2026-12-22
+
+### Added
+
+- TFT cosmetics reach the match, and more tools are available inside the client.
+
+### Fixed
+
+- An abandoned arm no longer leaves game files prepared.
+
+### Changed
+
+- The LTK patcher path is no longer part of the released build.
+- The license is now [MITNC-1.0](LICENSE).
+
+## [1.24] — 2026-12-19
+
+### Fixed
+
+- Skins written into the game's archives work, and the original bytes are restored during the match.
+- A damaged prepared copy of a game file is repaired instead of blocking every skin.
+
+## [1.23] — 2026-12-16
+
+### Added
+
+- The default log is enough to diagnose a failure.
+
+### Changed
+
+- The first skin after champion select is armed sooner.
+- The README warned at this release that Bullet was not functional.
+
+## [1.22] — 2026-12-15
+
+### Added
+
+- The installer offers all 25 languages Bullet supports and starts Bullet in the chosen one.
+
+### Fixed
+
+- The installer no longer hangs on "Installing the injector", which also blocked the PowerShell install and the
+  self-update to 1.21.
+- The PowerShell install works on PCs that have `gpg` on `PATH`.
+- The update question no longer promises a Windows prompt that never appears; an offline update check is retried
+  after 15 minutes.
+- Setup refuses Windows older than 10.
+
+## [1.21] — 2026-12-15
+
+### Added
+
+- TFT tacticians, booms, portals and arenas.
+- Map-aware sound and voice-over, and the skin name on the loading screen in every language.
+
+### Fixed
+
+- The skin applies on the first try, and reconnecting arms it again after a skin change.
+- Elementalist Lux keeps her voice lines and cycles forms with `Ctrl+5`; multi-form skins load whole.
+- Skins work on the Tencent (WeGame) client and other non-English clients.
+- The League client no longer stutters while opening or in the lobby.
+
+### Security
+
+- Party mode rejects replayed messages; the relay limits join time and connections per address.
+
+## [1.20] — 2026-12-13
+
+### Fixed
+
+- Support for the Tencent (WeGame) League client.
+
+## [1.19] — 2026-12-13
+
+### Fixed
+
+- A skin whose borrowed file names differ in length now loads.
+
+## [1.18] — 2026-12-12
+
+### Fixed
+
+- The game archive that lends room to a skin is found under the name the game uses.
+
+## [1.17] — 2026-12-12
+
+### Added
+
+- Skins are written into prepared copies of the game's own archives before the match.
+- A new notice dialog, 25 interface languages, a reworked interface and a mods hub with ten categories.
+
+### Changed
+
+- More room is found for a skin, an oversized mesh is trimmed, and the game's archives are no longer all scanned.
+
+## [1.16] — 2026-11-22
+
+### Added
+
+- Install from a Windows command line, and repair feedback in the interface.
+
+### Fixed
+
+- The Mod Manager installation is found in more places.
+
+### Changed
+
+- Bullet asks for administrator rights when it starts.
+
+## [1.15] — 2026-11-21
+
+### Added
+
+- In-client interface.
+- Identity cosmetics shared in party mode, and TFT cosmetics.
+- macOS support.
+
+### Fixed
+
+- Exalted skins with several forms.
+
+## [1.14] — 2026-11-20
+
+### Changed
+
+- The bridge to the Mod Manager injector moved to an optional private module.
+
+## [1.13] — 2026-11-20
+
+### Fixed
+
+- Models of skins loaded as the default skin are rebuilt so their structure matches, and events of the source skin
+  are cleaned.
+
+## [1.12] — 2026-11-17
+
+Includes 1.11, published only as a pre-release.
+
+### Changed
+
+- Releases ship without a code signature, and `install.ps1` no longer refuses an unsigned installer.
+- Faster cold start on hard drives, a quieter match end and lighter `Ctrl+5` effects.
+
+## [1.10] — 2026-11-17
+
+### Added
+
+- Bullet asks for a GitHub star on the repository before it starts.
+
+### Changed
+
+- Injection goes through the Mod Manager bridge.
+
+### Fixed
+
+- Skins numbered relative to the champion load correctly.
+
+## [1.9] — 2026-10-22
+
+Includes the changes tagged 1.7 and 1.8, which have no published release.
+
+### Added
+
+- First macOS build of the platform layer.
+
+### Fixed
+
+- Problems found by an audit of injection, injector installation, party mode and shutdown.
+- Game data with eight-byte hash values is read.
+- An injector that only serves Mod Manager is refused.
+
+## [1.6] — 2026-10-21
+
+### Added
+
+- Friends in the same lobby share skins without a room code.
+- The skin can be changed on the reconnect screen.
+
+### Changed
+
+- New control panel and one visual style in every window.
+
+### Fixed
+
+- Failures reach the log with their cause.
+- A lost connection to the client is retried with increasing delay.
+
+### Security
+
+- A release must carry a signed checksum file.
+
+## [1.5] — 2026-10-14
+
+### Added
+
+- Bullet asks to update and installs a release after verifying its signature.
+- Install from a terminal with one command.
+- The log names the injector build and reports a late hook.
+
+### Fixed
+
+- A teammate's pick no longer re-arms the injector.
+- Party reconnection starts again with a short delay after a stable session.
+
+## [1.4] — 2026-10-11
+
 ### Added
 
 - Custom mods broken by a patch are repaired at startup: when a patch adds a skin and renames the files skins
@@ -36,11 +288,36 @@ versions follow [Semantic Versioning](https://semver.org/). Detailed notes for e
 - A skin generated once is reused while the game and Bullet are unchanged, so champion select no longer regenerates
   heavy skins (such as Spirit Blossom Morgana) and the patcher is ready before the game starts. Picking the same skin
   again while it is being generated waits for that generation instead of failing.
-
 - A saved skin (pinned or last used) is no longer restored over a custom skin selected for the champion, and
   picking a custom skin drops a saved skin restored a moment before.
 - `cargo xtask mod-audit`: runs that repair on copies of mods and checks each one entry by entry against the
   original and the installed game.
+
+## [1.3] — 2026-10-06
+
+### Added
+
+- Skin selection in lobby-pick modes, with both champions armed together.
+- Pin a skin per champion and group the presets in profiles.
+
+### Changed
+
+- Bullet's windows are drawn with Slint.
+- The injector is trusted by its publisher's signature.
+- The next version number is chosen by the release workflow.
+
+### Fixed
+
+- A crash with custom mods.
+- Upgrading keeps the built overlay.
+
+## [1.2.1] — 2026-10-02
+
+First published build of the 1.2 changes.
+
+### Changed
+
+- The HUD indicators of skin forms are removed from generated skin data.
 
 ## [1.2] — 2026-09-30
 
@@ -149,6 +426,32 @@ First public release.
 - Proven in live matches for Draft and Ranked; other modes are still being validated.
 - The injector DLL refuses game builds made after 2026-10-04 07:00 UTC; a refreshed DLL is needed then.
 
+[1.30]: https://github.com/Isllanrx/Bullet/releases/tag/v1.30
+[1.29]: https://github.com/Isllanrx/Bullet/releases/tag/v1.29
+[1.28]: https://github.com/Isllanrx/Bullet/releases/tag/v1.28
+[1.27]: https://github.com/Isllanrx/Bullet/releases/tag/v1.27
+[1.26]: https://github.com/Isllanrx/Bullet/releases/tag/v1.26
+[1.25]: https://github.com/Isllanrx/Bullet/releases/tag/v1.25
+[1.24]: https://github.com/Isllanrx/Bullet/releases/tag/v1.24
+[1.23]: https://github.com/Isllanrx/Bullet/releases/tag/v1.23
+[1.22]: https://github.com/Isllanrx/Bullet/releases/tag/v1.22
+[1.21]: https://github.com/Isllanrx/Bullet/releases/tag/v1.21
+[1.20]: https://github.com/Isllanrx/Bullet/releases/tag/v1.20
+[1.19]: https://github.com/Isllanrx/Bullet/releases/tag/v1.19
+[1.18]: https://github.com/Isllanrx/Bullet/releases/tag/v1.18
+[1.17]: https://github.com/Isllanrx/Bullet/releases/tag/v1.17
+[1.16]: https://github.com/Isllanrx/Bullet/releases/tag/v1.16
+[1.15]: https://github.com/Isllanrx/Bullet/releases/tag/v1.15
+[1.14]: https://github.com/Isllanrx/Bullet/releases/tag/v1.14
+[1.13]: https://github.com/Isllanrx/Bullet/releases/tag/v1.13
+[1.12]: https://github.com/Isllanrx/Bullet/releases/tag/v1.12
+[1.10]: https://github.com/Isllanrx/Bullet/releases/tag/v1.10
+[1.9]: https://github.com/Isllanrx/Bullet/releases/tag/v1.9
+[1.6]: https://github.com/Isllanrx/Bullet/releases/tag/v1.6
+[1.5]: https://github.com/Isllanrx/Bullet/releases/tag/v1.5
+[1.4]: https://github.com/Isllanrx/Bullet/releases/tag/v1.4
+[1.3]: https://github.com/Isllanrx/Bullet/releases/tag/v1.3
+[1.2.1]: https://github.com/Isllanrx/Bullet/releases/tag/v1.2.1
 [1.2]: https://github.com/Isllanrx/Bullet/releases/tag/v1.2
 [1.1]: https://github.com/Isllanrx/Bullet/releases/tag/v1.1
 [1.0.0]: https://github.com/Isllanrx/Bullet/releases/tag/v1.0.0

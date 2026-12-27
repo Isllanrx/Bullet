@@ -15,23 +15,20 @@ each other directly. They exchange encrypted messages through a relay, and the r
    - the **encryption key** (a SHA-256 of the key with a different label).
    The relay never learns the key, so it cannot decrypt anything.
 3. **Announce.** Only after the player agrees to share (`party_share`; a code room shares at once, a lobby room
-   after the invite is accepted): when you pick a skin, Bullet encrypts your champion and skin with
-   XChaCha20-Poly1305 and sends the result to the room. On the wire, a member is identified by a random number that is new every session,
-   never by an account id or summoner name.
-4. **Receive and verify.** Teammates' announcements are decrypted and passed to the app. Only announcements
-   whose champion matches the real team roster reported by the League client are used. The skins then go into
-   the same overlay as yours.
+   after the invite is accepted). Bullet seals the announcement with XChaCha20-Poly1305 and sends it to the room.
+   It holds your PUUID, display name, champion, skin and identity cosmetics: the relay cannot read it, but the
+   other members of the room can. On the wire, a member is identified by a random number that is new every
+   session.
+4. **Receive and verify.** Teammates' announcements are opened and passed to the app. A skin is used only when the
+   sender is on your team and playing the champion announced. The skins then go into the same overlay as yours.
 
 ## What is inside
 
-| File | Purpose |
+| Folder | Purpose |
 | --- | --- |
-| `security/token.rs` | Invite token: generation, encoding, decoding and expiry; the key is never printed in logs |
-| `security/crypto.rs` | Room id derivation and the room cipher |
-| `transport/protocol.rs` | Messages exchanged with the relay and the size limits of the encrypted payload |
-| `transport/client/mod.rs` | Connection to the relay: join, announce, receive members, reconnect |
-| `transport/config.rs` | Which relay to use: `BULLET_RELAY_URL`, then `party.json` in Bullet's state folder, then the built-in default |
-| `error.rs` | Error type |
+| [`src/security`](src/security/README.md) | Party codes, room id derivation and the room cipher |
+| [`src/transport`](src/transport/README.md) | Relay selection, the protocol and the client session |
+| `src/error.rs` | Error type |
 
 ## Relays
 
@@ -42,8 +39,8 @@ Encryption fails instead of panicking when the operating system's random generat
 Reconnects back off with jitter to spread them out. Member ids are random, non-zero and fit in 53 bits, so they
 survive as a JavaScript number in the relay worker.
 
-Rooms hold at most five members, one full team. A sixth player is turned away with a "room full" answer, and
-Bullet tells the user without retrying.
+Rooms hold at most ten members, both teams of a match. An eleventh player is turned away with a "room full"
+answer, and Bullet tells the user without retrying.
 
 ## Testing
 

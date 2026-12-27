@@ -7,9 +7,11 @@ their encrypted messages between them. It never sees account ids, champions or s
 
 - Each room is a Durable Object, keyed by a 32-character hex room id that the clients derive from their party
   key. The key itself never reaches the relay.
-- A room holds at most **5 members**, one team. A sixth connection gets `409 Room is full` before the upgrade, and Bullet tells
-  the user without retrying. The Rust relay answers the same way, and closes with code 4009 when the room fills
-  during the handshake.
+- A room holds at most **10 members**, both teams. An eleventh connection gets `409 Room is full` before the
+  upgrade, and Bullet tells the user without retrying. The Rust relay answers the same way, and closes with code
+  4009 when the room fills during the handshake.
+- One address can hold at most 16 connections to a room (`429`; the Rust relay counts across all rooms and
+  drops the connection), and a connection that does not join within 15 seconds is closed with code 4008.
 - Each member can publish one encrypted blob. Whenever a blob changes, the room broadcasts the updated member
   list to everyone in it, at most once every 500 ms: changes inside that window are sent together by a Durable
   Object alarm, so a member flooding the room cannot multiply the outgoing traffic and the last state is never
@@ -64,4 +66,5 @@ so they add no dependency. They cover `src/protocol.ts`, where the protocol deci
 size limits, member id validation, the room-full limit, room keys and skin blobs. `src/room.ts` only applies
 those decisions to the Durable Object, which needs the Workers runtime.
 
-CI runs `npm ci`, `npm audit`, `npm run check` and `npm test` on every push.
+CI runs `npm ci`, `npm audit`, `npm run check` and `npm test` on every pull request and on pushes to `main`
+and `dev`.

@@ -12,7 +12,10 @@ them along.
 
 Limits:
 
-- at most **5 members** per room (one team); a sixth connection gets `409 Room is full`,
+- at most **10 members** per room (both teams); an eleventh connection gets `409 Room is full`,
+- at most **16** simultaneous connections per peer address by default,
+- a WebSocket handshake has 10 seconds, and a connection that does not join within 15 seconds is closed with
+  code 4008,
 - at most **8 KiB** per message,
 - at most **1024** simultaneous connections; beyond that a connection is refused and logged,
 - a room disappears when its last member leaves.
@@ -20,7 +23,8 @@ Limits:
 Endpoints:
 
 - `GET /room?key=<room id>`: WebSocket upgrade into a room,
-- anything else answers with a small JSON health response, which is handy for uptime checks.
+- `GET /`: a small JSON health response, for uptime checks,
+- a bad room key gets `400`, and a request that is not a WebSocket upgrade gets `426`.
 
 ## Running it
 
@@ -40,9 +44,9 @@ Put it behind a TLS terminator (a reverse proxy or tunnel) and point Bullet at i
 local testing.
 
 Behind a reverse proxy or tunnel every user reaches the relay from the proxy's address, so the per-address limit
-applies to all of them together and the 17th connection is refused. Set `MAX_CONNECTIONS_PER_IP` to the number of
-connections the relay should serve (1024 at most are accepted in total) and limit each user at the proxy. The relay
-does not read `X-Forwarded-For` or similar headers: any client can write them.
+applies to all of them together and, at the default, the 17th connection is refused. Set `MAX_CONNECTIONS_PER_IP` to
+the number of connections the relay should serve (1024 at most are accepted in total) and limit each user at the
+proxy. The relay does not read `X-Forwarded-For` or similar headers: any client can write them.
 
 `Ctrl+C` stops the server cleanly.
 

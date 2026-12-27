@@ -6,11 +6,11 @@ WebSocket event stream. This crate is Bullet's only way of knowing what is happe
 ## Where it sits in the flow
 
 1. **Connect.** When the client starts, it writes a lockfile with the port and a password for its local API.
-   Bullet reads it and connects. The client uses a self-signed certificate, which is accepted only for
-   `127.0.0.1`.
+   Bullet reads it and connects to `127.0.0.1` only. The client uses a self-signed certificate, so it is not
+   verified.
 2. **Observe.** Bullet subscribes to the gameflow and champion select events over the WebSocket and turns them
-   into game phases and team rosters in the shared app state. If the connection drops, it reconnects with an
-   increasing delay plus some randomness, so it never hammers a client that is restarting.
+   into game phases and team rosters in the shared app state. If the connection drops, it reconnects with a
+   delay that grows up to 15 seconds, so it never hammers a client that is restarting.
 3. **Re-read before acting.** Just before the overlay is built, the current champion and selection are fetched
    again over REST instead of trusted from earlier events. This catches late changes such as an ARAM bench
    swap, a trade, or a lock in the final second.
@@ -20,17 +20,11 @@ WebSocket event stream. This crate is Bullet's only way of knowing what is happe
 
 ## What is inside
 
-| File | Purpose |
+| Folder | Purpose |
 | --- | --- |
-| `connection/lockfile.rs` | Finds and parses the client lockfile; builds the REST and WebSocket addresses |
-| `connection/client.rs` | REST client; every request has a timeout |
-| `connection/websocket.rs` | WebSocket connection and reconnection |
-| `connection/observer/` | Turns client events into game phases and app state updates. A lost connection keeps the champion, skin and phase; on reconnect another match id or no phase clears them, and without a client or a running game they expire after two minutes. A client closed in champion select clears them at once, so the game files go back, and a game that starts while the client does not answer moves the state to the match, once a second at most (`held.rs`) |
-| `session/pick/champ_select.rs` | Champion select session: both teams, picks, selected skins, when the phase is really over |
-| `session/pick/live_selection.rs` | The final, authoritative read of champion and skin, used right before building the overlay; covers ARAM, Arena and rotating modes |
-| `session/skins/skin_registration.rs` | Which skin id to register with the client and how |
-| `session/pick/lobby.rs` | The lobby: its queue (id, game mode, map), whether champions are picked in it, the picked champions, and registering skins in the player slots |
-| `session/skins/champion_assets.rs` | Skin and chroma lists from the client, used to fill the selection window when no local library exists |
+| [`src/connection`](src/connection/README.md) | Lockfile, REST client, WebSocket and the observer loop |
+| [`src/session`](src/session/README.md) | Champion select, lobby, skin data and skin registration |
+| `src/error.rs` | Error type |
 
 ## Design notes
 
@@ -47,4 +41,4 @@ WebSocket event stream. This crate is Bullet's only way of knowing what is happe
 cargo test -p bullet-lcu
 ```
 
-The tests use recorded client payloads, so no running client is needed.
+The tests use fixed payloads, so no running client is needed.
