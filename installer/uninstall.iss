@@ -110,6 +110,23 @@ begin
     SuppressibleMsgBox(CustomMessage('UninstallFilesKept'), mbError, MB_OK, IDOK);
 end;
 
+procedure RemoveState(Folder: String; ModsKept: Boolean);
+var
+  Found: TFindRec;
+begin
+  if not ModsKept then
+    DelTree(Folder, True, True, True)
+  else if FindFirst(Folder + '\*', Found) then
+  try
+    repeat
+      if (Found.Name <> '.') and (Found.Name <> '..') and (Pos('mod_originals', Found.Name) <> 1) then
+        DelTree(Folder + '\' + Found.Name, (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0, True, True);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
 procedure RemoveRecord;
 var
   DataDir: String;
@@ -119,7 +136,7 @@ begin
   else
   begin
     DataDir := ExpandConstant('{localappdata}\Bullet');
-    DelTree(DataDir + '\state', True, True, True);
+    RemoveState(DataDir + '\state', DirExists(DataDir + '\custom_mods'));
     DelTree(DataDir + '\logs', True, True, True);
   end;
 end;
