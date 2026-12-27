@@ -2,6 +2,8 @@ use super::*;
 use bullet_wad::align::SlotSpec;
 use xxhash_rust::xxh3::xxh3_64;
 
+mod fit;
+
 fn slot(hash: u64, csz: usize, checksum: u64, kind: CompressionType) -> HostSlot {
     HostSlot {
         wad_path: PathBuf::from("Game.wad.client"),

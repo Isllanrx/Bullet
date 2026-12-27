@@ -392,5 +392,7 @@ async fn finish_staged(
     }
 }
 
+pub(super) mod uninstall;
+
 #[cfg(test)]
 mod tests;

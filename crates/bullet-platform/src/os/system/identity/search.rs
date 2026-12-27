@@ -210,28 +210,6 @@ fn discover_from_path_env(exe_names: &[&str]) -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-fn fixed_drive_roots() -> Vec<PathBuf> {
-    use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
-    use windows::core::PCWSTR;
-
-    const DRIVE_FIXED: u32 = 3;
-    let mask = unsafe { GetLogicalDrives() };
-    let mut roots = Vec::new();
-    for idx in 0..26u32 {
-        if (mask & (1 << idx)) == 0 {
-            continue;
-        }
-        let letter = (b'A' + idx as u8) as char;
-        let root_str = format!("{letter}:\\");
-        let wide: Vec<u16> = root_str.encode_utf16().chain(std::iter::once(0)).collect();
-        if unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) } == DRIVE_FIXED {
-            roots.push(PathBuf::from(root_str));
-        }
-    }
-    roots
-}
-
-#[cfg(windows)]
 fn discover_from_fixed_drives(keywords: &[&str], exe_names: &[&str]) -> Option<PathBuf> {
     let mut scan_roots = Vec::new();
     for env_var in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
@@ -273,7 +251,7 @@ fn discover_from_fixed_drives(keywords: &[&str], exe_names: &[&str]) -> Option<P
         "Jogos",
         "Riot Games",
     ];
-    for drive in fixed_drive_roots() {
+    for drive in crate::disk::fixed_drive_roots() {
         if let Some(found) = check_dir_for_exes(&drive, exe_names) {
             return Some(found);
         }

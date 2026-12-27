@@ -24,7 +24,7 @@ const BASE_STORE_DIR: &str = "overlay_base";
 
 static GAME_COPY_LOCK: Mutex<()> = Mutex::new(());
 
-pub const OVERLAY_BUILDER_REVISION: u32 = 13;
+pub const OVERLAY_BUILDER_REVISION: u32 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeBuild {
@@ -190,7 +190,7 @@ fn plan(
     for index in &mut queue {
         retype_stale_bins(&game, index)?;
     }
-    map_materials::complete_map_materials(&game, &mut queue)?;
+    map_materials::complete_map_materials(&game, &mut queue, cancel)?;
 
     let mut overlay: BTreeMap<String, OverlayWad> = BTreeMap::new();
     let mut mounts = MountRoles::default();

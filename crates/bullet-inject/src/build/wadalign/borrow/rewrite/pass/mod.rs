@@ -34,6 +34,7 @@ pub struct BorrowPass {
     pub lowered: usize,
     pub rewritten: usize,
     pub skin0_slots: usize,
+    pub base_look: bool,
 }
 
 fn build_pool(
@@ -137,30 +138,19 @@ fn place_skin0(
     index: usize,
     pool: &mut CandidatePool,
     state: &mut PlanOutcome,
-) -> usize {
+) -> Result<usize, InjectError> {
     if place_whole(hosts, entries, index, state) {
-        return 0;
+        return Ok(0);
     }
-    match skin0::apply_with_pool(hosts, entries, pool) {
-        Ok(Some(placed)) => {
-            for p in &placed.placements {
-                state.used.insert((p.wad_path.clone(), p.data_offset));
-            }
-            state.placements.extend(placed.placements);
-            state.placed_entries.insert(placed.skin0_hash);
-            placed.global_slots
-        }
-        Ok(None) => 0,
-        Err(e) => {
-            warn!(
-                skin0 = %entry_name(&entries[index]),
-                bytes = entries[index].uncompressed_size,
-                error = %e,
-                "The main skin BIN is left out; the skin shows the base look and the other files of the mod stay"
-            );
-            0
-        }
+    let Some(placed) = skin0::apply_with_pool(hosts, entries, pool)? else {
+        return Ok(0);
+    };
+    for p in &placed.placements {
+        state.used.insert((p.wad_path.clone(), p.data_offset));
     }
+    state.placements.extend(placed.placements);
+    state.placed_entries.insert(placed.skin0_hash);
+    Ok(placed.global_slots)
 }
 
 pub fn run(
@@ -251,13 +241,23 @@ pub fn run_in(
     clock.lap(Step::Rewrite);
 
     release_all(&mut pool, held_for_skin0);
-    let skin0_slots = match skin0 {
-        Some(index) if !state.placed_entries.contains(&entries[index].hash) => {
-            place_skin0(hosts, entries, index, &mut pool, &mut state)
-        }
-        _ => 0,
-    };
+    let waiting = skin0.filter(|&i| !state.placed_entries.contains(&entries[i].hash));
+    let first_try = waiting.map(|i| (i, place_skin0(hosts, entries, i, &mut pool, &mut state)));
     release_all(&mut pool, held_for_bins);
+    let skin0_slots = match first_try {
+        Some((index, Err(_))) => place_skin0(hosts, entries, index, &mut pool, &mut state)
+            .unwrap_or_else(|e| {
+                warn!(
+                    skin0 = %entry_name(&entries[index]),
+                    bytes = entries[index].uncompressed_size,
+                    error = %e,
+                    "The main skin BIN could not be placed"
+                );
+                0
+            }),
+        Some((_, Ok(slots))) => slots,
+        None => 0,
+    };
     clock.lap(Step::Skin0);
 
     let mut bins_to_place = demand.deferred_bins.clone();
@@ -332,6 +332,7 @@ pub fn run_in(
         .extend(hosted.redirects.keys().copied());
 
     for index in state.overflow.clone() {
+        checked()?;
         if let Some(entry) = entries.get(index)
             && !state.placed_entries.contains(&entry.hash)
             && demand.has_own_slot(entry.hash)
@@ -352,6 +353,7 @@ pub fn run_in(
         s.loot_left = pool.left(LOOT_TIER) as u64;
     });
     clock.lap(Step::Downscale);
+    checked()?;
 
     Ok(BorrowPass {
         plan: state,
@@ -363,6 +365,7 @@ pub fn run_in(
         lowered: hosted.lowered,
         rewritten,
         skin0_slots,
+        base_look: false,
     })
 }
 

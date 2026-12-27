@@ -5,7 +5,7 @@ use bullet_wad::prop::{PropEntry, PropFile, serialize_prop_file};
 use super::clip_family::{clip_family, extend, shorten};
 use super::part_family::{part_family, shown_parts};
 use super::*;
-use crate::gear_toggle::{FIELD_HASH, clip_at, hash_value};
+use crate::gear_toggle::{FIELD_HASH, clip_at, hash_list, hash_value};
 
 const SKIN_GRAPH: u32 = 0x44;
 const BASE_GRAPH: u32 = 0x11;
@@ -274,4 +274,103 @@ fn a_second_look_needs_a_body_and_an_ultimate_buff() {
         ),
         Err("no_second_look")
     );
+}
+
+#[test]
+fn a_clip_the_blend_table_plays_as_a_transition_is_not_a_variant() {
+    let variants = ["Spell1Out", "Spell2Out", "Spell4Out"];
+    let mut file = bullet_wad::prop::parse_prop_file(&skin_graph(&variants)).expect("bin");
+    let mut fields = tree::parse_fields(&file.entries[0].body).expect("fields");
+    let transitions = variants
+        .iter()
+        .map(|name| {
+            let played = vec![named("mClipName", hash_value(h(name)))];
+            let blend = pointer("TransitionClipBlendData", played);
+            (hash_value(h(name)), blend)
+        })
+        .collect();
+    fields.push(named(
+        "mBlendDataTable",
+        Value::Map {
+            key: FIELD_HASH,
+            value: FIELD_POINTER,
+            entries: transitions,
+        },
+    ));
+    file.entries[0].body = tree::write_fields(&fields).expect("fields");
+    let found = clip_family(
+        &serialize_prop_file(&file).expect("bin"),
+        SKIN_GRAPH,
+        &graph(BASE_GRAPH, &RESTING),
+        BASE_GRAPH,
+        &states(&["AbcGrenade"]),
+    )
+    .expect("parses");
+    assert_eq!(found, Err("no_unused_variants"));
+}
+
+fn chain(links: &[(&str, &str)]) -> Vec<u8> {
+    let plain = RESTING
+        .iter()
+        .chain(&["Idle1Alt", "Spell2Alt", "Spell3Alt"])
+        .map(|name| (hash_value(h(name)), clip(name)));
+    let linked = links.iter().map(|(name, next)| {
+        let order = named("mClipNameList", hash_list(&[h(next)]));
+        (
+            hash_value(h(name)),
+            pointer("SequencerClipData", vec![order]),
+        )
+    });
+    let map = Value::Map {
+        key: FIELD_HASH,
+        value: FIELD_POINTER,
+        entries: plain.chain(linked).collect(),
+    };
+    let fields = vec![named("mClipDataMap", map)];
+    bin(vec![entry("AnimationGraphData", SKIN_GRAPH, fields)])
+}
+
+fn loops(bytes: &[u8]) -> Vec<u32> {
+    let mut file = bullet_wad::prop::parse_prop_file(bytes).expect("bin");
+    let mut graph = tree::parse_fields(&file.entries.remove(0).body).expect("fields");
+    let entries = crate::clip_alias::clip_entries(&mut graph).expect("clips");
+    let reached = |start: u32| {
+        let mut queue = vec![start];
+        let mut seen = BTreeSet::new();
+        while let Some(at) = queue.pop().and_then(|key| clip_at(entries, key)) {
+            let mut refs = Vec::new();
+            crate::gear_toggle::clip_refs(&entries[at].1, &mut refs);
+            queue.extend(refs.into_iter().filter(|next| seen.insert(*next)));
+        }
+        seen
+    };
+    entries
+        .iter()
+        .filter_map(|(key, _)| key.as_u32())
+        .filter(|key| reached(*key).contains(key))
+        .collect()
+}
+
+#[test]
+fn a_variant_that_plays_its_own_clip_again_never_loops() {
+    for links in [
+        &[("Spell1Alt", "Spell1")][..],
+        &[
+            ("Spell1Alt", "Bridge"),
+            ("Bridge", "Step"),
+            ("Step", "Spell1"),
+        ][..],
+    ] {
+        let found = clip_family(
+            &chain(links),
+            SKIN_GRAPH,
+            &graph(BASE_GRAPH, &RESTING),
+            BASE_GRAPH,
+            &states(&["AbcBomb", "AbcShield", "AbcGrenade", "AbcFlameThrower"]),
+        )
+        .expect("parses");
+        let found = found.expect("a family");
+        assert!(found.clips.contains(&(h("Spell1"), h("Spell1Alt"))));
+        assert_eq!(loops(&found.graph), Vec::<u32>::new(), "{links:?}");
+    }
 }

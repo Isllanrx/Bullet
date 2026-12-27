@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bullet_inject::provider::on_disk::{UNINSTALL_FLAG, uninstall_cleanup};
 
 pub async fn handle_cli_args(args: &[String]) -> Result<Option<i32>> {
     match bullet_inject::macos_patcher::run_cli_patcher(args) {
@@ -8,6 +9,10 @@ pub async fn handle_cli_args(args: &[String]) -> Result<Option<i32>> {
             eprintln!("macOS patcher CLI failed: {e}");
             return Ok(Some(1));
         }
+    }
+
+    if args.iter().any(|a| a == UNINSTALL_FLAG) {
+        return Ok(Some(run_uninstall_cleanup()?));
     }
 
     if args
@@ -34,6 +39,12 @@ pub async fn handle_cli_args(args: &[String]) -> Result<Option<i32>> {
     }
 
     Ok(None)
+}
+
+fn run_uninstall_cleanup() -> Result<i32> {
+    let _logging = crate::logging::init(&bullet_platform::paths::logs_dir()?)?;
+    bullet_platform::paths::init_game_dir_choice(&bullet_platform::paths::state_dir()?);
+    Ok(uninstall_cleanup().exit_code())
 }
 
 #[cfg(windows)]
