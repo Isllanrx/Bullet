@@ -1,9 +1,38 @@
+use std::time::{Duration, Instant};
+
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use bullet_app::catalog;
 
 use crate::trigger;
+
+const CLIENT_OPENING: Duration = Duration::from_secs(120);
+
+#[derive(Default)]
+struct ClientOpening {
+    seen_since: Option<Instant>,
+}
+
+impl ClientOpening {
+    fn holds(&mut self, client_running: bool, now: Instant) -> bool {
+        if !client_running {
+            self.seen_since = None;
+            return false;
+        }
+        let since = *self.seen_since.get_or_insert(now);
+        now.duration_since(since) < CLIENT_OPENING
+    }
+}
+
+fn client_running() -> bool {
+    bullet_platform::process::ProcessFinder::find_any_process(&["LeagueClient.exe"])
+        .unwrap_or_else(|e| {
+            debug!(error = %e, "Process list unavailable; the prewarm does not wait for the client to open");
+            None
+        })
+        .is_some()
+}
 
 pub fn resolve_library(paths: &mut trigger::ResolvedPaths) -> (std::path::PathBuf, bool) {
     paths.library_dir = catalog::resolve_library_root(&paths.library_dir);
@@ -151,10 +180,13 @@ pub fn spawn_prewarm(
                 let _ = custom_mods_tx.send(report.this_run()); // ignore-ok: without a tray nobody listens, and the panel still reads the totals
                 let mod_repair_ms = step.elapsed().as_millis();
                 step = std::time::Instant::now();
+                let opening = std::cell::RefCell::new(ClientOpening::default());
                 bullet_classic::generator::prewarm_companions(&game_dir, &cache_dir, || {
+                    let client_opening =
+                        opening.borrow_mut().holds(client_running(), Instant::now());
                     if gate_token.is_cancelled() {
                         bullet_classic::generator::PrewarmGate::Stop
-                    } else if busy() {
+                    } else if busy() || client_opening {
                         bullet_classic::generator::PrewarmGate::Wait
                     } else {
                         bullet_classic::generator::PrewarmGate::Go
@@ -308,5 +340,31 @@ fn seed_into(src: &std::path::Path, dst: &std::path::Path, failures: &mut SeedFa
                 failures.record(&target, &e);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prewarm_leaves_the_disk_to_a_client_that_is_opening() {
+        let start = Instant::now();
+        let mut opening = ClientOpening::default();
+        assert!(!opening.holds(false, start));
+        assert!(opening.holds(true, start));
+        assert!(opening.holds(true, start + CLIENT_OPENING - Duration::from_secs(1)));
+        assert!(!opening.holds(true, start + CLIENT_OPENING));
+    }
+
+    #[test]
+    fn a_client_opened_again_is_waited_for_again() {
+        let start = Instant::now();
+        let mut opening = ClientOpening::default();
+        assert!(opening.holds(true, start));
+        let settled = start + CLIENT_OPENING;
+        assert!(!opening.holds(true, settled));
+        assert!(!opening.holds(false, settled));
+        assert!(opening.holds(true, settled + Duration::from_secs(1)));
     }
 }
