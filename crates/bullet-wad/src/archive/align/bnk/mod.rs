@@ -1,9 +1,12 @@
 use super::chunk::{AlignError, align_zstd_chunk};
 use super::constructions::solve_xxh3_64_at_block;
+use std::ops::Range;
 use xxhash_rust::xxh3::xxh3_64;
 
 const BKHD_MAGIC: &[u8; 4] = b"BKHD";
 const HIRC_MAGIC: &[u8; 4] = b"HIRC";
+const DATA_MAGIC: &[u8; 4] = b"DATA";
+const MEDIA_ALIGNMENT: usize = 16;
 const RAW_ROOM: usize = 2048;
 
 #[must_use]
@@ -80,6 +83,36 @@ pub fn can_host_bnk_raw(raw_len: usize, header_end: usize, csz: usize) -> bool {
     block < nb_blocks && block_end <= pad_end
 }
 
+fn data_payload(bnk: &[u8], mut at: usize) -> Result<Option<Range<usize>>, AlignError> {
+    while let Some(header) = bnk.get(at..at.saturating_add(8)) {
+        let start = at + 8;
+        let end = start
+            .checked_add(read_u32(header, 4) as usize)
+            .filter(|&end| end <= bnk.len());
+        if &header[..4] == DATA_MAGIC {
+            return end
+                .map(|end| Some(start..end))
+                .ok_or(AlignError::InvalidBank(
+                    "DATA section extends past end of bank",
+                ));
+        }
+        let Some(end) = end else {
+            break;
+        };
+        at = end;
+    }
+    Ok(None)
+}
+
+fn bkhd_padding(data: Option<&Range<usize>>, need: usize) -> usize {
+    let Some(data) = data else {
+        return need;
+    };
+    let short = (MEDIA_ALIGNMENT - data.start % MEDIA_ALIGNMENT) % MEDIA_ALIGNMENT;
+    need.checked_sub(short)
+        .map_or(need, |spare| need - spare % MEDIA_ALIGNMENT)
+}
+
 pub fn pad_bnk_exact(raw_bnk: &[u8], target_size: usize) -> Result<Vec<u8>, AlignError> {
     let end = bkhd_end(raw_bnk)?;
     if target_size < raw_bnk.len() {
@@ -92,14 +125,28 @@ pub fn pad_bnk_exact(raw_bnk: &[u8], target_size: usize) -> Result<Vec<u8>, Alig
         return Ok(raw_bnk.to_vec());
     }
     let need = target_size - raw_bnk.len();
-    let new_bkhd_size = u32::try_from((end - 8) + need)
+    let data = data_payload(raw_bnk, end)?;
+    let pad = bkhd_padding(data.as_ref(), need);
+    let new_bkhd_size = u32::try_from((end - 8) + pad)
         .map_err(|_| AlignError::InvalidBank("padded BKHD size exceeds u32"))?;
     let mut out = Vec::with_capacity(target_size);
     out.extend_from_slice(BKHD_MAGIC);
     out.extend_from_slice(&new_bkhd_size.to_le_bytes());
     out.extend_from_slice(&raw_bnk[8..end]);
-    out.resize(end + need, 0);
-    out.extend_from_slice(&raw_bnk[end..]);
+    out.resize(end + pad, 0);
+    match data.filter(|_| pad < need) {
+        Some(data) => {
+            let tail = need - pad;
+            let size = u32::try_from(data.len() + tail)
+                .map_err(|_| AlignError::InvalidBank("padded DATA size exceeds u32"))?;
+            out.extend_from_slice(&raw_bnk[end..data.start - 4]);
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&raw_bnk[data.clone()]);
+            out.resize(out.len() + tail, 0);
+            out.extend_from_slice(&raw_bnk[data.end..]);
+        }
+        None => out.extend_from_slice(&raw_bnk[end..]),
+    }
     Ok(out)
 }
 
@@ -192,9 +239,9 @@ pub fn align_bnk_raw(
             csz,
         });
     }
-    let need = csz - retargeted.len();
     let block = end.div_ceil(1024);
     let padded = pad_bnk_exact(&retargeted, csz)?;
+    let padded_end = bkhd_end(&padded)?;
     let aligned = solve_xxh3_64_at_block(&padded, checksum, block).map_err(AlignError::Solve)?;
     let got = xxh3_64(&aligned);
     if got != checksum {
@@ -203,7 +250,7 @@ pub fn align_bnk_raw(
             want: checksum,
         });
     }
-    if aligned[..end] != padded[..end] || aligned[end + need..] != padded[end + need..] {
+    if aligned[..end] != padded[..end] || aligned[padded_end..] != padded[padded_end..] {
         return Err(AlignError::DecodeMismatch);
     }
     Ok(aligned)

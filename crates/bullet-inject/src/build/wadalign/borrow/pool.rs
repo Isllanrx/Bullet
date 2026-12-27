@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 const GLOBAL_WAD: &str = "global.wad.client";
 const UI_WAD: &str = "ui.wad.client";
 const FONT_RESERVE_THRESHOLD: usize = 1_500_000;
+const MESH_EXTENSION: &str = "scb";
 
 fn is_ui_wad(wad: &Path) -> bool {
     wad.file_name()
@@ -76,7 +77,15 @@ impl BorrowSlot {
             .map(|(_, ext)| ext)
     }
 
+    fn reads_as(&self, ext: Option<&str>) -> bool {
+        let mesh = |ext: &str| ext.eq_ignore_ascii_case(MESH_EXTENSION);
+        !self.extension().is_some_and(mesh) || ext.is_some_and(mesh)
+    }
+
     fn can_host(&self, need: &HostNeed<'_>) -> bool {
+        if !self.reads_as(need.prefer_ext) {
+            return false;
+        }
         if let Some(wad) = need.wad {
             if self.wad_path != wad {
                 return false;
