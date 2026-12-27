@@ -3,6 +3,7 @@ pub enum Construction {
     Tail,
     Block,
     Last32,
+    Mid32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +99,11 @@ fn last32_ok(total_len: usize, prefix_len: usize) -> bool {
     (total_len - 1) % 64 >= 31 && prefix_len <= total_len - 32
 }
 
+fn mid32_window(total_len: usize, last_start: usize) -> Option<usize> {
+    let room = total_len.checked_sub(last_start + 128)?;
+    Some(last_start + room / 64 * 64 + 32)
+}
+
 #[must_use]
 pub fn prefix_budget(csz: usize) -> usize {
     if csz <= 240 {
@@ -128,7 +134,8 @@ pub fn prefix_budget(csz: usize) -> usize {
         }
     }
     let last32 = if (csz - 1) % 64 >= 31 { csz - 32 } else { 0 };
-    tail.max(block).max(last32)
+    let mid32 = mid32_window(csz, last_start).unwrap_or(0);
+    tail.max(block).max(last32).max(mid32)
 }
 
 #[must_use]
@@ -144,11 +151,16 @@ pub fn choose_construction(prefix_len: usize, total_len: usize) -> Option<Constr
         Some(Construction::Block)
     } else if last32_ok(total_len, prefix_len) {
         Some(Construction::Last32)
+    } else if mid32_window(total_len, last_start).is_some_and(|window| prefix_len <= window) {
+        Some(Construction::Mid32)
     } else {
         None
     }
 }
 
+mod lanes;
 mod solve;
+#[cfg(test)]
+mod tests;
 
 pub use solve::{solve_xxh3_64_at_block, solve_xxh3_64_suffix};
