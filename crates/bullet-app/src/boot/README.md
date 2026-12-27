@@ -18,7 +18,7 @@ time of each slow step.
 | `startup/sealed/` | Restarts Bullet elevated when the client runs elevated and its lockfile cannot be read |
 | `startup/star_gate/` | GitHub sign-in (device flow), the star check and its saved verification |
 | `startup/injector.rs` | Chooses the provider at start, restores files a previous session left patched, refuses to start without a usable provider |
-| `startup/library.rs` | Resolves and seeds the skin library, prewarms the game index and custom mods, starts the skin sync |
+| `startup/library.rs` | Resolves and seeds the skin library, prewarms the game index and custom mods, starts the skin sync. The scan of every champion waits two minutes after the League client appears, so it does not compete with it for the disk |
 | `startup/reports.rs` | Startup reports: profile, folders, settings, game build, engine files, retired files |
 | `startup/update.rs` | The update question, the fallback to the download page, running the verified installer after shutdown |
 | `tray/panel.rs` | Control panel links and tray events |
