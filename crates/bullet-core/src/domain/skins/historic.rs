@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::overlay::OverlayTarget;
-use crate::selection::{ChampionId, ChromaId, SkinId, is_base_skin};
+use crate::selection::{ChampionId, ChromaId, SkinId, is_default_look};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoricEntry {
@@ -63,12 +63,12 @@ pub fn may_restore(
 ) -> bool {
     !has_overlay_target
         && !custom_skin_selected
-        && lcu_skin.is_none_or(|skin| is_base_skin(skin, champion_id))
+        && lcu_skin.is_none_or(|skin| is_default_look(skin, champion_id))
 }
 
 #[must_use]
 pub fn superseded_in_client(champion_id: ChampionId, lcu_skin: Option<SkinId>) -> bool {
-    lcu_skin.is_some_and(|skin| !is_base_skin(skin, champion_id))
+    lcu_skin.is_some_and(|skin| !is_default_look(skin, champion_id))
 }
 
 #[cfg(test)]
@@ -131,6 +131,18 @@ mod tests {
             !may_restore(238, false, true, None),
             "a selected custom skin is a choice"
         );
+    }
+
+    #[test]
+    fn the_default_look_of_rift_classic_is_not_a_choice() {
+        for slot in [0, 301, 302] {
+            let skin = Some(60_012_000 + slot);
+            assert!(may_restore(60_012, false, false, skin), "slot {slot}");
+            assert!(!superseded_in_client(60_012, skin), "slot {slot}");
+        }
+        assert!(!may_restore(60_012, false, false, Some(60_012_001)));
+        assert!(superseded_in_client(60_012, Some(60_012_001)));
+        assert!(!may_restore(12, false, false, Some(12_301)));
     }
 
     #[test]

@@ -1,8 +1,6 @@
-pub const CLASSIC_CHAMPION_OFFSET: u32 = 60_000;
-
-pub const CLASSIC_SKIN_OFFSET: u32 = 60_000_000;
-
-pub const CLASSIC_DEFAULT_SLOTS: [u32; 3] = [0, 301, 302];
+pub use bullet_core::selection::{
+    CLASSIC_CHAMPION_OFFSET, CLASSIC_DEFAULT_SLOTS, CLASSIC_SKIN_OFFSET,
+};
 
 #[must_use]
 pub fn is_classic_champion(id: u32) -> bool {
