@@ -297,6 +297,7 @@ impl CandidatePool {
                 .enumerate()
                 .filter(|(_, slot)| {
                     slot.spec.kind == CompressionType::Zstd
+                        && slot.reads_as(Some("bin"))
                         && slot.spec.usz >= min_usz
                         && slot.spec.csz >= min_csz
                 })

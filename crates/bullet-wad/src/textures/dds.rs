@@ -254,13 +254,19 @@ mod tests {
 
     #[test]
     fn an_impossible_size_in_the_header_offers_no_smaller_texture() {
-        for (flags, fourcc) in [(4u32, *b"DXT5"), (0x41, [0; 4])] {
+        let whole_blocks = 1 << 20;
+        for (flags, fourcc, side, levels) in [
+            (4u32, *b"DXT5", u32::MAX, 9),
+            (4, *b"DXT5", whole_blocks, 1),
+            (0x41, [0; 4], u32::MAX, 9),
+            (0x41, [0; 4], whole_blocks, 1),
+        ] {
             let mut dds = b"DDS ".to_vec();
             dds.resize(DDS_HEADER + 64, 0);
             for (at, value) in [
-                (12, u32::MAX),
-                (16, u32::MAX),
-                (28, 9),
+                (12, side),
+                (16, side),
+                (28, levels),
                 (80, flags),
                 (88, u32::MAX),
             ] {

@@ -1,7 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use crate::build::wadalign::stats::{Failure, failures_so_far};
 use crate::build::wadalign::{self, SlotKeys, WadAlignPatch, kept};
@@ -122,17 +121,6 @@ pub(super) fn plan_or_load(
     mods: &[String],
     cancel: &AtomicBool,
 ) -> Result<Planned, InjectError> {
-    plan_in_time(store, game_dir, mods_dir, mods, Duration::MAX, cancel)
-}
-
-pub(super) fn plan_in_time(
-    store: Option<&Path>,
-    game_dir: &Path,
-    mods_dir: &Path,
-    mods: &[String],
-    patience: Duration,
-    cancel: &AtomicBool,
-) -> Result<Planned, InjectError> {
     let key = store.and_then(|_| current_key(game_dir, mods_dir, mods, cancel));
     if cancel.load(Ordering::Relaxed) {
         return Err(InjectError::Cancelled);
@@ -148,9 +136,7 @@ pub(super) fn plan_in_time(
                 },
             });
         }
-        if let Some(planned) =
-            compose::from_parts(dir, key, game_dir, mods_dir, mods, patience, cancel)?
-        {
+        if let Some(planned) = compose::from_parts(dir, key, game_dir, mods_dir, mods, cancel)? {
             return Ok(planned);
         }
     }

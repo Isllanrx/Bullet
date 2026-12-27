@@ -3,100 +3,106 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use super::super::super::plan::{current_key, plan_in_time};
-use super::super::late::{self, Job, LATE_MOD};
+use super::super::super::late::{self, Job, LATE_MOD, plan_in_time};
+use super::super::super::plan::current_key;
+use super::super::super::warm::plan_gate;
 use super::*;
 use crate::error::InjectError;
 
 const TEXT: u64 = 0x5EED_0000_0000_0099;
 const SHORT: Duration = Duration::from_millis(60);
+const LONG: Duration = Duration::from_secs(30);
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn with_a_name(test: &str) -> (Fixture, MutexGuard<'static, ()>) {
     let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    late::stop();
     let fixture = setup(test);
     let text = fixture.game().join("DATA/FINAL/Text.en_US.wad.client");
     game_archive(&text, &[TEXT]);
     add_mod(&fixture, LATE_MOD, "Text.en_US.wad.client", TEXT);
+    add_mod(&fixture, LATE_MOD, "Zed.wad.client", ZED + 1);
     (fixture, turn)
 }
 
-fn arm(fixture: &Fixture, patience: Duration) -> Result<Planned, InjectError> {
-    let store = fixture.0.join("plans");
-    let names = ["skin".to_owned(), LATE_MOD.to_owned()];
-    let (game, mods) = (fixture.game(), fixture.mods());
-    let cancel = AtomicBool::new(false);
-    plan_in_time(Some(&store), &game, &mods, &names, patience, &cancel)
+fn names() -> [String; 2] {
+    ["skin".to_owned(), LATE_MOD.to_owned()]
 }
 
-fn slow_name(fixture: &Fixture) -> (std::sync::mpsc::Sender<late::Outcome>, Arc<AtomicBool>) {
+fn arm(fixture: &Fixture, patience: Duration) -> Planned {
+    let store = fixture.0.join("plans");
     let (game, mods) = (fixture.game(), fixture.mods());
+    let cancel = AtomicBool::new(false);
+    plan_in_time(Some(&store), &game, &mods, &names(), patience, &cancel).expect("plan")
+}
+
+fn name_still_running(fixture: &Fixture) -> Arc<Job> {
     let never = AtomicBool::new(false);
-    let key = current_key(&game, &mods, &[LATE_MOD.to_owned()], &never).expect("key");
-    let (send, done) = channel();
-    let stop = Arc::new(AtomicBool::new(false));
-    let stopped = Arc::clone(&stop);
-    late::leave_running(Job { key, stop, done });
-    (send, stopped)
+    let name = [LATE_MOD.to_owned()];
+    let key = current_key(&fixture.game(), &fixture.mods(), &name, &never);
+    assert!(key.is_some());
+    let job = Job::of(key);
+    late::run(Arc::clone(&job));
+    job
 }
 
 #[test]
-fn a_name_that_is_not_ready_never_holds_the_skin_back() {
+fn a_slow_name_never_holds_back_a_skin_that_changes_the_same_archive() {
     let (fixture, _turn) = with_a_name("late_name");
-    let (_never_sent, stopped) = slow_name(&fixture);
-    let planned = arm(&fixture, SHORT).expect("the skin alone");
-    assert_eq!(planned.patch.slot_count(), 1);
-    assert!(
-        planned
-            .patch
-            .wads
-            .keys()
-            .all(|wad| wad.ends_with("Zed.wad.client"))
-    );
+    let _running = name_still_running(&fixture);
+    let planned = arm(&fixture, SHORT);
+    assert_eq!(planned.patch.slot_count(), 1, "the skin alone");
     planned.origin.keep_now(Some(&fixture.0.join("plans")));
-    assert!(!stopped.load(Ordering::Relaxed));
     late::stop();
-    assert!(
-        stopped.load(Ordering::Relaxed),
-        "nothing goes on after the arm"
-    );
 
-    let next = arm(&fixture, Duration::MAX).expect("both");
-    assert_eq!(next.patch.slot_count(), 2, "the name is not lost for good");
+    let next = arm(&fixture, LONG);
+    assert_eq!(next.patch.slot_count(), 3, "the name is not lost for good");
 }
 
 #[test]
 fn a_name_that_is_ready_enters_with_the_skin() {
     let (fixture, _turn) = with_a_name("ready_name");
-    let planned = arm(&fixture, Duration::from_secs(30)).expect("both");
-    assert_eq!(planned.patch.slot_count(), 2);
+    let planned = arm(&fixture, LONG);
+    assert_eq!(planned.patch.slot_count(), 3);
     planned.origin.keep_now(Some(&fixture.0.join("plans")));
-    let again = arm(&fixture, Duration::ZERO).expect("kept");
-    assert!(again.origin.is_kept());
-    assert_eq!(again.patch.slot_count(), 2);
+    late::stop();
+    let again = arm(&fixture, Duration::ZERO);
+    assert!(again.origin.is_kept(), "nothing is prepared again");
+    assert_eq!(again.patch.slot_count(), 3);
 }
 
 #[test]
-fn a_warm_up_cut_short_leaves_the_name_to_the_arm() {
-    let (fixture, _turn) = with_a_name("handed_name");
-    let (send, stopped) = slow_name(&fixture);
-    let key = {
-        let never = AtomicBool::new(false);
-        let (game, mods) = (fixture.game(), fixture.mods());
-        current_key(&game, &mods, &[LATE_MOD.to_owned()], &never).expect("key")
-    };
-    let (game, mods) = (fixture.game(), fixture.mods());
-    let job = late::start(&game, &mods, &[LATE_MOD.to_owned()], key).expect("the running one");
-    let cut = job.wait(Duration::MAX, &AtomicBool::new(true));
-    assert!(matches!(cut, Some(Err(InjectError::Cancelled))));
-    assert!(!stopped.load(Ordering::Relaxed));
+fn a_name_without_a_place_costs_only_the_name() {
+    let (fixture, _turn) = with_a_name("no_place");
+    name_still_running(&fixture).end(false);
+    assert_eq!(arm(&fixture, LONG).patch.slot_count(), 1);
+}
 
-    drop(send);
-    let planned = arm(&fixture, Duration::MAX).expect("the skin");
-    assert_eq!(
-        planned.patch.slot_count(),
-        1,
-        "a name that failed costs only the name"
-    );
+#[test]
+fn a_warm_up_waiting_for_the_name_leaves_the_plans_free_for_an_arm() {
+    let (fixture, _turn) = with_a_name("free_gate");
+    let _running = name_still_running(&fixture);
+    let cancel = AtomicBool::new(false);
+    let store = fixture.0.join("plans");
+    let (game, mods) = (fixture.game(), fixture.mods());
+    std::thread::scope(|scope| {
+        let warm = scope.spawn(|| plan_ahead(Some(&store), &game, &mods, &names(), &cancel));
+        let skins = [names()[0].clone()];
+        let started = std::time::Instant::now();
+        while !super::super::is_planned(Some(&store), &game, &mods, &skins, &cancel) {
+            assert!(started.elapsed() < LONG, "the skin is planned first");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (free, freed) = channel();
+        scope.spawn(move || {
+            drop(plan_gate());
+            free.send(())
+        });
+        let gate = freed.recv_timeout(LONG);
+        cancel.store(true, Ordering::Relaxed);
+        assert!(gate.is_ok(), "an arm can plan while the name is prepared");
+        let ended = warm.join().expect("warm-up");
+        assert!(matches!(ended, Err(InjectError::Cancelled)));
+    });
 }
