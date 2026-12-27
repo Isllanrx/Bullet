@@ -5,25 +5,17 @@ use bullet_wad::prop::tree::{self, Field, Value};
 use bullet_wad::wad::WadFile;
 use tracing::debug;
 
+use super::DefaultAudio;
 use super::banks::{BankMisses, LoadedBank, load_bank, sidecar_path, write_sidecar};
+use super::candidates::{build_priorities, collect_candidates, plan_aliases};
 use super::units::{
     UnitEdit, UnitSnapshot, apply_unit_edits, base_tag_for, extra_skin_tags_from_events,
     rebase_bank_units, set_string_list, snapshot_units, string_items, strip_skin_numbered_events,
-    tag_prefix_end, write_bank_asset,
+    write_bank_asset,
 };
 use crate::error::ClassicError;
 use crate::gear_toggle::h;
 use crate::sound_bank::wwise_id;
-
-struct Candidate {
-    priority: isize,
-    is_base: bool,
-    unit: usize,
-    name: String,
-    prefix_end: usize,
-    suffix_start: usize,
-    listed: bool,
-}
 
 type SidecarMap = BTreeMap<String, (String, String, Vec<(u32, u32)>)>;
 
@@ -31,7 +23,7 @@ pub(super) fn rebase_skin_audio(
     wad: &WadFile,
     character: &str,
     fields: &mut [Field],
-    game_base_tags: Option<&[String]>,
+    default_audio: Option<&DefaultAudio>,
     wad_root: &Path,
     shipped: &mut BTreeMap<String, String>,
 ) -> Result<bool, ClassicError> {
@@ -42,10 +34,15 @@ pub(super) fn rebase_skin_audio(
     };
 
     let current_tags = string_items(audio, "tagEventList");
-    let base_tags: Vec<String> = match game_base_tags {
-        Some(list) if list.iter().any(|t| !t.is_empty()) => list.to_vec(),
+    let base_tags: Vec<String> = match default_audio {
+        Some(audio) if audio.tags.iter().any(|t| !t.is_empty()) => audio.tags.clone(),
         _ => vec![base_tag_for(&current_tags, character)],
     };
+    let default_events: BTreeSet<u32> = default_audio
+        .iter()
+        .flat_map(|d| d.events.iter())
+        .map(|n| wwise_id(n))
+        .collect();
 
     let mut changed = current_tags != base_tags;
 
@@ -71,6 +68,7 @@ pub(super) fn rebase_skin_audio(
                 &scan_tags,
                 &base_tags,
                 base_tag,
+                &default_events,
                 &removed_tags,
                 shipped,
             )?
@@ -112,6 +110,7 @@ fn merge_banks(
     tags: &[String],
     base_tags: &[String],
     base_tag: &str,
+    default_events: &BTreeSet<u32>,
     removed_tags: &[String],
     shipped: &mut BTreeMap<String, String>,
 ) -> Result<bool, ClassicError> {
@@ -165,11 +164,18 @@ fn merge_banks(
         };
         let prefix = &winner.name[..winner.prefix_end];
         let suffix = &winner.name[winner.suffix_start..];
+        let default_names = base_tags
+            .iter()
+            .filter(|t| !t.is_empty())
+            .map(|t| (t, format!("{prefix}{t}_{suffix}")))
+            .filter(|(t, name)| *t == base_tag || default_events.contains(&wwise_id(name)))
+            .map(|(_, name)| name)
+            .collect();
         let aliases = plan_aliases(
             winner,
             prefix,
             suffix,
-            base_tag,
+            default_names,
             removed_tags,
             &bank_events,
             &posted,
@@ -280,24 +286,6 @@ fn edit_of(edits: &mut BTreeMap<usize, UnitEdit>, idx: usize) -> &mut UnitEdit {
     })
 }
 
-fn build_priorities(tags: &[String], base_tags: &[String]) -> Vec<(String, isize)> {
-    let mut priorities: Vec<(String, isize)> = tags
-        .iter()
-        .filter(|t| !t.is_empty())
-        .enumerate()
-        .map(|(i, t)| (t.clone(), i as isize))
-        .collect();
-    let unconsulted: Vec<String> = base_tags
-        .iter()
-        .filter(|b| !b.is_empty() && !tags.iter().any(|t| t.eq_ignore_ascii_case(b)))
-        .cloned()
-        .collect();
-    for (i, tag) in unconsulted.iter().enumerate() {
-        priorities.push((tag.clone(), i as isize - unconsulted.len() as isize));
-    }
-    priorities
-}
-
 fn collect_bank_events(
     units: &[UnitSnapshot],
     loaded: &BTreeMap<String, LoadedBank>,
@@ -317,73 +305,4 @@ fn collect_bank_events(
         }
     }
     bank_events
-}
-
-fn collect_candidates(
-    units: &[UnitSnapshot],
-    priorities: &[(String, isize)],
-    is_base: &dyn Fn(&str) -> bool,
-) -> BTreeMap<(String, String), Vec<Candidate>> {
-    let mut candidates: BTreeMap<(String, String), Vec<Candidate>> = BTreeMap::new();
-    for (unit_idx, u) in units.iter().enumerate() {
-        for name in &u.events {
-            let Some(pe) = tag_prefix_end(name) else {
-                continue;
-            };
-            let rest = &name[pe..];
-            for (tag, priority) in priorities {
-                if rest.len() <= tag.len()
-                    || !rest[..tag.len()].eq_ignore_ascii_case(tag)
-                    || !rest[tag.len()..].starts_with('_')
-                {
-                    continue;
-                }
-                let ss = pe + tag.len() + 1;
-                let key = (
-                    name[..pe].to_ascii_lowercase(),
-                    name[ss..].to_ascii_lowercase(),
-                );
-                candidates.entry(key).or_default().push(Candidate {
-                    priority: *priority,
-                    is_base: is_base(tag),
-                    unit: unit_idx,
-                    name: name.clone(),
-                    prefix_end: pe,
-                    suffix_start: ss,
-                    listed: true,
-                });
-            }
-        }
-    }
-    candidates
-}
-
-fn plan_aliases(
-    winner: &Candidate,
-    prefix: &str,
-    suffix: &str,
-    base_tag: &str,
-    removed_tags: &[String],
-    bank_events: &BTreeMap<u32, Vec<usize>>,
-    posted: &BTreeSet<u32>,
-) -> Vec<String> {
-    let mut aliases = Vec::new();
-    if !winner.is_base {
-        aliases.push(format!("{prefix}{base_tag}_{suffix}"));
-    }
-    for dtag in removed_tags {
-        let alias = format!("{prefix}{dtag}_{suffix}");
-        let aid = wwise_id(&alias);
-        if alias.eq_ignore_ascii_case(&winner.name)
-            || aliases.iter().any(|a| a.eq_ignore_ascii_case(&alias))
-            || bank_events.contains_key(&aid)
-        {
-            continue;
-        }
-        if winner.is_base && !posted.contains(&aid) {
-            continue;
-        }
-        aliases.push(alias);
-    }
-    aliases
 }

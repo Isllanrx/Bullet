@@ -17,7 +17,12 @@ struct BaseIdentity {
     skin_name: Option<String>,
     skeleton: Option<String>,
     simple_skin: Option<String>,
-    tag_event_list: Option<Vec<String>>,
+    audio: Option<DefaultAudio>,
+}
+
+struct DefaultAudio {
+    tags: Vec<String>,
+    events: Vec<String>,
 }
 
 fn read_base_identity(
@@ -41,16 +46,20 @@ fn read_base_identity(
     let mesh = tree::field(&fields, h("skinMeshProperties")).and_then(Value::fields);
     let skeleton = mesh.and_then(|m| tree::field(m, h("skeleton")).and_then(raw_text));
     let simple_skin = mesh.and_then(|m| tree::field(m, h("simpleSkin")).and_then(raw_text));
-    let tag_event_list = tree::field(&fields, h("skinAudioProperties"))
+    let audio = tree::field(&fields, h("skinAudioProperties"))
         .and_then(Value::fields)
-        .and_then(|a| tree::field(a, h("tagEventList")))
-        .and_then(Value::items)
-        .map(|items| items.iter().filter_map(raw_text).collect());
+        .map(|a| DefaultAudio {
+            tags: units::string_items(a, "tagEventList"),
+            events: units::snapshot_units(a)
+                .into_iter()
+                .flat_map(|u| u.events)
+                .collect(),
+        });
     Ok(Some(BaseIdentity {
         skin_name,
         skeleton,
         simple_skin,
-        tag_event_list,
+        audio,
     }))
 }
 
@@ -175,7 +184,7 @@ pub(crate) fn rebase_slot0_identity(
             skin_name: None,
             skeleton: None,
             simple_skin: None,
-            tag_event_list: None,
+            audio: None,
         },
         Err(e) => {
             warn!(character, error = %e, "Base skin0.bin unreadable; using fallback base-skin identity");
@@ -183,7 +192,7 @@ pub(crate) fn rebase_slot0_identity(
                 skin_name: None,
                 skeleton: None,
                 simple_skin: None,
-                tag_event_list: None,
+                audio: None,
             }
         }
     };
@@ -306,7 +315,7 @@ pub(crate) fn rebase_slot0_identity(
         wad,
         character,
         &mut fields,
-        base.tag_event_list.as_deref(),
+        base.audio.as_ref(),
         wad_root,
         shipped,
     )? {
@@ -325,6 +334,7 @@ pub(crate) fn rebase_slot0_identity(
 
 mod audio;
 mod banks;
+mod candidates;
 mod mesh;
 mod units;
 
