@@ -251,6 +251,7 @@ No: sigues con esta versión; puedes actualizar después desde la página de des
     panel_repair_client_running: "Limpiando cachés del cliente, overlay y reiniciando el puente…",
     panel_repair_client_done: "Cliente corregido: {caches} cachés limpiadas y puente listo para la próxima partida.",
     panel_repair_client_partial: "Cliente reparado parcialmente ({caches} cachés limpiadas), pero algunos archivos estaban en uso: {error}",
+    panel_repair_client_wegame: "El cliente chino (Tencent) sigue abierto: ciérralo y vuelve a iniciarlo desde WeGame.",
     panel_stats_title: "Rendimiento de la sesión",
     panel_stats_empty: "Juega una partida para ver victorias, derrotas y tasa de victoria de esta sesión.",
     panel_stats_games: "partidas",

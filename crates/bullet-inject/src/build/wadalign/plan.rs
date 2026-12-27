@@ -1,6 +1,6 @@
 pub use super::host_index::{is_map_wad_path, map_copy_slots};
 
-use super::host_index::{HostIndex, HostSlot};
+use super::host_index::{GameArchives, HostIndex, HostSlot};
 use crate::error::InjectError;
 use bullet_wad::align::{
     AlignError, align_bnk_raw, align_bnk_zstd, align_raw_chunk, align_zstd_chunk, is_bnk,
@@ -8,7 +8,7 @@ use bullet_wad::align::{
 };
 use bullet_wad::prop::{DUMMY_INDEX_BASE, DUMMY_INDEX_STRIDE, is_prop, pad_prop_exact};
 use bullet_wad::wad::CompressionType;
-use bullet_wad::{bgra_tex_as_dxt5, smaller_textures};
+use bullet_wad::{bgra_tex_as_dxt5, opaque_bc3_as_bc1, smaller_textures};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -150,26 +150,29 @@ pub fn align_payload_into(
                     return Ok(chunk);
                 }
             }
-            let first = pad_to_slot(payload, slot.spec.usz, dummy_index)
-                .ok_or(AlignError::UncompressedTooLarge {
-                    payload: payload.len(),
-                    usz: slot.spec.usz,
-                })
-                .and_then(|padded| {
-                    align_zstd_chunk(&padded, slot.spec.csz, slot.spec.usz, slot.spec.checksum)
-                });
-            if first.is_ok() || !allow_downscale {
+            let fit = |bytes: &[u8]| {
+                let padded = pad_to_slot(bytes, slot.spec.usz, dummy_index).ok_or(
+                    AlignError::UncompressedTooLarge {
+                        payload: bytes.len(),
+                        usz: slot.spec.usz,
+                    },
+                )?;
+                align_zstd_chunk(&padded, slot.spec.csz, slot.spec.usz, slot.spec.checksum)
+            };
+            let first = fit(payload);
+            if first.is_ok() {
                 return first;
             }
-            for (smaller, _, _) in smaller_textures(payload) {
-                if let Some(padded) = pad_to_slot(&smaller, slot.spec.usz, dummy_index)
-                    && let Ok(chunk) =
-                        align_zstd_chunk(&padded, slot.spec.csz, slot.spec.usz, slot.spec.checksum)
-                {
-                    return Ok(chunk);
-                }
+            if let Some(Ok(chunk)) = opaque_bc3_as_bc1(payload).map(|bc1| fit(&bc1)) {
+                return Ok(chunk);
             }
-            first
+            if !allow_downscale {
+                return first;
+            }
+            smaller_textures(payload)
+                .iter()
+                .find_map(|(smaller, _, _)| fit(smaller).ok())
+                .map_or(first, Ok)
         }
         CompressionType::Raw => {
             if !raw_slot_takes(payload, slot.spec.usz) {
@@ -329,6 +332,7 @@ pub fn compute(
     };
     let mut out = PlanOutcome::default();
     let empty: Vec<&HostSlot> = Vec::new();
+    let mut archives = GameArchives::default();
 
     for (index, entry) in entries.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
@@ -361,6 +365,9 @@ pub fn compute(
         super::stats::own_cost(entry, before, started.elapsed());
         if let Some(placements) = placed {
             out.placements.extend(placements);
+            out.placed_entries.insert(entry.hash);
+        } else if archives.holds_unindexed_copy(entry) {
+            out.satisfied += 1;
             out.placed_entries.insert(entry.hash);
         } else {
             trace!(

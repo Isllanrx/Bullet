@@ -48,7 +48,7 @@ impl InjectionTrigger {
                     "Refusing to inject: the live champion is unknown, so the target cannot be validated"
                 );
             }
-            Self::release(armed).await;
+            self.cleanups.start(None, armed, "nothing_to_inject");
             return None;
         };
 
@@ -104,7 +104,7 @@ impl InjectionTrigger {
                 live_skin_id = ?live_skin_id,
                 "Nothing to inject this match: no skin chosen and no custom mod selected"
             );
-            Self::release(armed).await;
+            self.cleanups.start(None, armed, "nothing_to_inject");
             return None;
         };
 
@@ -137,7 +137,7 @@ impl InjectionTrigger {
                 live_key = ?key,
                 "The armed patcher was built for another selection; rebuilding against the running game"
             );
-            armed.overlay.shutdown().await;
+            self.cleanups.start(None, Some(armed), "another_selection");
         }
 
         self.inject_late(key, exclude, started_at, token).await
@@ -210,6 +210,25 @@ impl InjectionTrigger {
              The hook may land after the game has already read its WADs, in which case the stock \
              skin is what loads"
         );
+
+        tokio::select! {
+            biased;
+            () = self.cleanups.idle() => {}
+            () = self.cleanups.held_by_game() => {
+                warn!(
+                    champ_id,
+                    entry_id = ?entry_id,
+                    "The earlier overlay is still held by the running game; nothing is built for this game"
+                );
+                set_injection_status(
+                    &self.state_tx,
+                    InjectionStatus::Failed {
+                        error: "The earlier overlay is still held by the running game".into(),
+                    },
+                );
+                return None;
+            }
+        }
 
         let mods = self.collect_mods(key, true).await?;
 

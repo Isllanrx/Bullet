@@ -81,7 +81,7 @@ find the characters.
 | `animation/variants/effects/effect_keys/` | Points a name the default skin uses at the skin's own effect: when the skin emptied it and one spell names both keys, or when it leads to the version made for allies |
 | `animation/variants/effects/paired_effects.rs` | Plays an effect named for a side (`…_Q_LeftJet`) on the pair of attachment bones only that skin has, while the spell's buff lasts |
 | `animation/variants/effects/fixed_looks/` | Table of parts and effects the game gives a skin by its id alone, with no state behind them |
-| `animation/variants/effects/special_looks/` | Table of the looks no file of the game explains (`table.rs`: state, effects, bones, parts), each applied only when the installed skin still has every name it uses |
+| `animation/variants/effects/special_looks/` | Table of the looks no file of the game explains (`table.rs`: state, effects, bones, parts), each applied only when the installed skin still has every name it uses. A skin whose forms cycle keeps only the look's effects: its parts belong to the forms |
 | `animation/variants/effects/bone_effects.rs` | Holds a spell's cast effects on the bone the skin adds for that spell |
 | `binary.rs` | Bounds-checked little-endian reads shared by the mesh and sound bank parsers |
 | `error.rs` | Error type |
@@ -123,7 +123,9 @@ find the characters.
   equip animation (or idle). Gear drivers in the skin's bins read the markers. Loop flag, track, parallel and driver
   fields are the ones the game's own data uses. The graph is checked (every clip, track and mask reference
   resolves, unique keys, a cap on clip count) and a mesh that cannot take the markers (not v4, over 31 parts or
-  65,535 vertices) leaves the skin without the cycle. Because the game's own persistent effect conditions
+  65,535 vertices) leaves the skin without the cycle. A mesh over 31 parts first makes room, in this order and
+  only as far as needed: neighbouring parts that always appear together are joined, then twins the forms would
+  both copy, then parts hidden at the start that no file ever draws leave the mesh. Because the game's own persistent effect conditions
   recompute part visibility whenever a buff or animation changes, each form also gets a persistent effect
   condition in the skin bin, active while the form's state clip plays or its marker is visible, that shows the
   form's parts and marker and hides the others'; it is the mechanism the game itself uses to hold parts under

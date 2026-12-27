@@ -150,6 +150,12 @@ impl<'a> Search<'a> {
         }
     }
 
+    fn is_installed_language(&self, path: &str) -> bool {
+        self.installed.iter().any(|(language, _)| {
+            in_language(path, language).is_some_and(|own| own.eq_ignore_ascii_case(path))
+        })
+    }
+
     fn offer_names_in(&mut self, bin: &[u8]) {
         let Some((_, texts)) = stats::parsed(prop_file_references(bin)) else {
             return;
@@ -171,11 +177,7 @@ impl<'a> Search<'a> {
     fn search_mod(&mut self, index: &ModIndex, mount: &str) {
         if let Some(content) = index.mounts.get(mount) {
             for (hash, path) in &content.paths {
-                let spoken = in_language(path, "").is_some()
-                    && self
-                        .installed
-                        .iter()
-                        .all(|(language, _)| in_language(path, language).as_ref() != Some(path));
+                let spoken = in_language(path, "").is_some() && !self.is_installed_language(path);
                 if spoken && self.pending.remove(hash) {
                     self.settle(*hash, path);
                 }
