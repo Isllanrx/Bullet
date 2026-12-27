@@ -25,7 +25,7 @@ WebSocket event stream. This crate is Bullet's only way of knowing what is happe
 | `connection/lockfile.rs` | Finds and parses the client lockfile; builds the REST and WebSocket addresses |
 | `connection/client.rs` | REST client; every request has a timeout |
 | `connection/websocket.rs` | WebSocket connection and reconnection |
-| `connection/observer/` | Turns client events into game phases and app state updates. A lost connection keeps the champion, skin and phase; on reconnect another match id or no phase clears them, and without a client or a running game they expire after two minutes (`held.rs`) |
+| `connection/observer/` | Turns client events into game phases and app state updates. A lost connection keeps the champion, skin and phase; on reconnect another match id or no phase clears them, and without a client or a running game they expire after two minutes. A client closed in champion select clears them at once, so the game files go back, and a game that starts while the client does not answer moves the state to the match, once a second at most (`held.rs`) |
 | `session/pick/champ_select.rs` | Champion select session: both teams, picks, selected skins, when the phase is really over |
 | `session/pick/live_selection.rs` | The final, authoritative read of champion and skin, used right before building the overlay; covers ARAM, Arena and rotating modes |
 | `session/skins/skin_registration.rs` | Which skin id to register with the client and how |

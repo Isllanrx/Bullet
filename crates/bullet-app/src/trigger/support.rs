@@ -297,22 +297,26 @@ impl InjectionTrigger {
             prefetcher.cancel();
             return;
         }
+        let map_id = state.queue.as_ref().map(|q| q.map_id);
+        let new_pick = |id: &u32| !prefetcher.follows(*id, map_id);
+        let Some(champion_id) = state.champion_id.filter(new_pick) else {
+            return;
+        };
         let game_dir = self.effective_game_dir(None);
-        let Some(champion_alias) = state.champion_id.and_then(|id| {
-            bullet_classic::client_data::champion_alias(
-                &game_dir,
-                bullet_classic::builder::normalize_champion_id(id),
-            )
-        }) else {
+        let Some(champion_alias) = bullet_classic::client_data::champion_alias(
+            &game_dir,
+            bullet_classic::builder::normalize_champion_id(champion_id),
+        ) else {
             return;
         };
         prefetcher.warm_for(
             &game_dir,
             bullet_app::prefetch::PrefetchTarget {
-                map_id: state.queue.as_ref().map(|q| q.map_id),
+                map_id,
                 champion_alias: Some(champion_alias),
             },
         );
+        prefetcher.followed(champion_id, map_id);
     }
 
     pub(super) fn spawn_map_prewarm(
