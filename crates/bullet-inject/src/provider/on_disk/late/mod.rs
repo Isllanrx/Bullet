@@ -1,3 +1,5 @@
+mod parts;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -192,13 +194,18 @@ pub(super) fn plan_in_time(
 ) -> Result<Planned, InjectError> {
     let skins = without_name(mods)
         .filter(|_| !compose::is_planned(store, game_dir, mods_dir, mods, cancel));
+    let game_by = *GAME_BY.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(skins) = skins else {
-        return plan_or_load(store, game_dir, mods_dir, mods, cancel);
+        return parts::plan_before(game_by, store, game_dir, mods_dir, mods, cancel)
+            .map(|skins| skins.planned);
     };
     let job = start(game_dir, mods_dir, cancel)?;
     let planning = Instant::now();
-    let without = plan_or_load(store, game_dir, mods_dir, &skins, cancel)?;
-    let game_by = *GAME_BY.lock().unwrap_or_else(PoisonError::into_inner);
+    let planned = parts::plan_before(game_by, store, game_dir, mods_dir, &skins, cancel)?;
+    let without = planned.planned;
+    if !planned.whole {
+        return Ok(without);
+    }
     let now = Instant::now();
     let Some(patience) = time_for_the_name(patience, game_by, now, now - planning) else {
         info!("The game is about to start; the skins apply without their loading-screen name");

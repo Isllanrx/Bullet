@@ -276,6 +276,14 @@ mod tests {
             .expect("the timer says when the game starts")
             .saturating_duration_since(Instant::now());
         assert!(left <= Duration::from_secs(12) && left > Duration::from_secs(5));
+        assert_eq!(state.game_starts_by(), state.game_expected_by);
+        drop(state);
+        set_phase(&tx, GamePhase::Reconnect);
+        assert_eq!(
+            rx.borrow().game_starts_by(),
+            None,
+            "a reconnect has no deadline"
+        );
     }
 
     #[test]

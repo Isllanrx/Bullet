@@ -49,7 +49,7 @@ impl InjectionTrigger {
         picks: Vec<bullet_classic::loading_name::LoadingNamePick>,
         other_mods: Vec<PathBuf>,
     ) -> Option<String> {
-        let game_expected_by = self.state_rx.borrow().game_expected_by;
+        let game_expected_by = self.state_rx.borrow().game_starts_by();
         if super::Prep::current() == super::Prep::Arm
             && !time_for_the_name(game_expected_by, std::time::Instant::now())
         {
