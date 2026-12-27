@@ -181,7 +181,7 @@ impl OverlaySession {
                     }
                 }
                 finished = next_import(&mut self.pending_import) => {
-                    if let Some(finished) = finished { self.finish_import(finished).await; }
+                    if let Some(finished) = finished { self.finish_import(finished, catalog_champion).await; }
                 }
                 explored = import::next_explore(&mut self.pending_explore) => {
                     self.explore.loading = false;

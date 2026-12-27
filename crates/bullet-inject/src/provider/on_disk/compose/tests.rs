@@ -6,7 +6,6 @@ use super::super::warm::{WarmOutcome, plan_ahead};
 use super::super::warm_tests::{Fixture, files_in, noise, same_slots, seed, wad, wad_many};
 use crate::build::wadalign::WadAlignPatch;
 use crate::build::wadalign::borrow::UNLOADED_DONOR_PATHS;
-use crate::error::InjectError;
 use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::{PropEntry, PropFile, serialize_prop_file};
 
@@ -210,46 +209,31 @@ fn a_plan_short_of_the_slots_another_mod_took_is_not_kept_as_its_own() {
     assert!(plan(&fixture, true, &["ahri"]).origin.is_kept());
 }
 
-const LUX: u64 = 0x5EED_0000_0000_0099;
-
-fn add_broken_mod(fixture: &Fixture, name: &str, champion: &str, hash: u64) {
-    let archive = format!("{champion}.wad.client");
-    let data = fixture.game().join("DATA/FINAL/Champions");
-    game_archive(&data.join(&archive), &[hash]);
-    add_mod(fixture, name, &archive, hash);
-    std::fs::remove_file(fixture.mods().join(name).join("META/info.json")).expect("info");
-}
-
-fn try_plan(fixture: &Fixture, mods: &[&str]) -> Result<Planned, InjectError> {
-    let store = fixture.0.join("plans");
-    let names: Vec<String> = mods.iter().map(|name| (*name).to_owned()).collect();
-    let (game, folder) = (fixture.game(), fixture.mods());
-    let cancel = AtomicBool::new(false);
-    plan_or_load(Some(&store), &game, &folder, &names, &cancel)
-}
-
 #[test]
-fn a_mod_that_cannot_be_planned_is_left_out_and_the_others_apply() {
-    let fixture = setup("broken_part");
-    add_broken_mod(&fixture, "broken", "Lux", LUX);
-    let mods = ["skin", "broken", "map"];
-    let planned = try_plan(&fixture, &mods).expect("the other mods apply");
-    assert_eq!(planned.patch.slot_count(), 2);
-    let store = fixture.0.join("plans");
-    planned.origin.keep_now(Some(&store));
-    assert_eq!(files_in(&store), 2, "no plan of the whole list is kept");
-    let again = try_plan(&fixture, &mods).expect("again");
-    assert_eq!(again.origin.read.len(), 2);
-    assert_eq!(again.patch.slot_count(), 2);
+fn a_plan_that_left_a_champion_at_the_base_look_is_not_kept() {
+    let fixture = setup("base_look");
+    let skin0 = wad_path_hash("data/characters/ahri/skins/skin0.bin");
+    let mesh = wad_path_hash("assets/characters/ahri/skins/base/ahri.skn");
+    let data = fixture.game().join("DATA/FINAL/Champions/Ahri.wad.client");
+    game_archive(&data, &[skin0, mesh]);
+    let folder = fixture.mods().join("ahri");
+    std::fs::create_dir_all(folder.join("META")).expect("meta");
+    std::fs::write(folder.join("META/info.json"), "{}").expect("info");
+    let files = vec![
+        (skin0, noise(9_000, seed()), 9_000),
+        (mesh, noise(1_500, seed().wrapping_add(1)), 1_500),
+    ];
+    wad_many(&folder.join("WAD/Ahri.wad.client"), 0, files);
+    let other = vec![(ZED + 1, noise(1_500, seed().wrapping_add(2)), 1_500)];
+    wad_many(&folder.join("WAD/Zed.wad.client"), 0, other);
+
+    let outcome = warm(&fixture, &["ahri"]);
+
+    assert!(
+        matches!(&outcome, WarmOutcome::Done(report) if report.placed == 1 && !report.kept),
+        "{outcome:?}"
+    );
+    assert_eq!(files_in(&fixture.0.join("plans")), 0);
 }
 
-#[test]
-fn when_no_mod_can_be_planned_the_error_is_returned() {
-    let fixture = setup("all_broken");
-    add_broken_mod(&fixture, "broken", "Lux", LUX);
-    add_broken_mod(&fixture, "worse", "Ahri", LUX + 1);
-    let Err(error) = try_plan(&fixture, &["broken", "worse"]) else {
-        panic!("nothing could be planned");
-    };
-    assert!(error.to_string().contains("mod 'broken'"), "{error}");
-}
+mod broken;

@@ -18,7 +18,7 @@ pub const SKIP_MAGIC: u32 = 0x184D_2A50;
 pub const SKIPPABLE_HEADER: usize = 8;
 
 const RAW_HEADROOM: usize = 2048;
-const MIN_SLOT_CSZ: usize = 241;
+pub const MIN_SLOT_CSZ: usize = 241;
 
 #[derive(Debug)]
 pub enum AlignError {

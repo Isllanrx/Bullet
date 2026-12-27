@@ -6,7 +6,7 @@ mod windows;
 #[cfg(target_os = "macos")]
 pub use macos::disk_kind;
 #[cfg(windows)]
-pub use windows::disk_kind;
+pub use windows::{disk_kind, fixed_drive_roots};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiskKind {

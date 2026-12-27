@@ -91,6 +91,10 @@ pub(super) fn clear_recovery_state() {
     }
 }
 
+pub fn recovery_record_pending() -> bool {
+    applied_json_path().is_none_or(|record| record.try_exists().unwrap_or(true))
+}
+
 fn read_manifest() -> Vec<AppliedWad> {
     let Some(json_p) = applied_json_path() else {
         return Vec::new();

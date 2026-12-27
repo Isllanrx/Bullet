@@ -1,5 +1,5 @@
 use crate::error::InjectError;
-use bullet_wad::align::{SlotSpec, slots_from_wad};
+use bullet_wad::align::{MIN_SLOT_CSZ, SlotSpec, slots_from_wad};
 use bullet_wad::hash::wad_path_hash;
 use bullet_wad::{CompressionType, WadFile};
 use std::collections::{HashMap, HashSet};
@@ -167,6 +167,33 @@ impl HostSlot {
 }
 
 pub type HostIndex = HashMap<String, Vec<HostSlot>>;
+
+#[derive(Default)]
+pub struct GameArchives(HashMap<PathBuf, Option<WadFile>>);
+
+impl GameArchives {
+    pub fn get(&mut self, path: &Path) -> Option<&WadFile> {
+        let archive = self.0.entry(path.to_path_buf()).or_insert_with(|| {
+            WadFile::open_toc_only(path)
+                .inspect_err(|e| {
+                    debug!(wad = %path.display(), error = %e, "Game archive not readable; its files are not looked up");
+                })
+                .ok()
+        });
+        archive.as_ref()
+    }
+
+    pub fn holds_unindexed_copy(&mut self, entry: &super::plan::ModEntry) -> bool {
+        let Some(wad) = entry.game_wad.as_deref().and_then(|path| self.get(path)) else {
+            return false;
+        };
+        wad.entry(entry.hash).is_some_and(|game| {
+            game.compressed_size < MIN_SLOT_CSZ && game.uncompressed_size == entry.uncompressed_size
+        }) && wad
+            .read(entry.hash)
+            .is_ok_and(|game| game.is_some() && game == entry.payload())
+    }
+}
 
 const SHARED_WADS: [&str; 7] = [
     "Global.wad.client",
