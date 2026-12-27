@@ -1,4 +1,102 @@
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use bullet_core::supervisor::Supervisor;
+use tokio::sync::watch;
+
 use super::*;
+
+const CLEANUP_GAME_GRACE: Duration = Duration::from_secs(2);
+
+pub(super) struct Cleanups {
+    chain: Mutex<Chain>,
+    pub(super) game_running: fn() -> bool,
+}
+
+struct Chain {
+    tasks: Supervisor,
+    last: Option<watch::Receiver<()>>,
+}
+
+async fn closed(last: Option<watch::Receiver<()>>) {
+    if let Some(mut last) = last {
+        while last.changed().await.is_ok() {}
+    }
+}
+
+fn a_game_is_running() -> bool {
+    ProcessFinder::find_any_process(&bullet_platform::game_version::GAME_EXES)
+        .is_ok_and(|found| found.is_some())
+}
+
+impl Cleanups {
+    pub(super) fn new() -> Self {
+        Self {
+            chain: Mutex::new(Chain {
+                tasks: Supervisor::new(CancellationToken::new()),
+                last: None,
+            }),
+            game_running: a_game_is_running,
+        }
+    }
+
+    fn chain(&self) -> MutexGuard<'_, Chain> {
+        self.chain.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn start(
+        &self,
+        running: Option<bullet_inject::overlay_process::OverlayProcess>,
+        armed: Option<ArmedPatcher>,
+        reason: &'static str,
+    ) {
+        if running.is_none() && armed.is_none() {
+            return;
+        }
+        let (finished, this) = watch::channel(());
+        let mut chain = self.chain();
+        let previous = chain.last.replace(this);
+        chain
+            .tasks
+            .spawn_oneshot("overlay-cleanup", move |_| async move {
+                closed(previous).await;
+                stop_patchers(running, armed, reason).await;
+                drop(finished);
+            });
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        let last = &self.chain().last;
+        last.as_ref().is_some_and(|last| last.has_changed().is_ok())
+    }
+
+    pub(super) async fn idle(&self) {
+        let last = self.chain().last.clone();
+        closed(last).await;
+    }
+
+    pub(super) async fn ended(&self) {
+        let Some(last) = self.chain().last.clone() else {
+            return std::future::pending().await;
+        };
+        closed(Some(last)).await;
+        if !self.pending() {
+            self.chain().last = None;
+        }
+    }
+
+    pub(super) async fn held_by_game(&self) {
+        if self.pending() {
+            tokio::time::sleep(CLEANUP_GAME_GRACE).await;
+            while self.pending() {
+                if (self.game_running)() {
+                    return;
+                }
+                tokio::time::sleep(GAME_PROCESS_POLL).await;
+            }
+        }
+        std::future::pending().await
+    }
+}
 
 static NEXT_ARM_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -10,20 +108,19 @@ pub(super) fn resume_for_reconnect(
     running: Option<bullet_inject::overlay_process::OverlayProcess>,
     wanted: WantedSkin,
     arm_id: u64,
+    cleanups: &Cleanups,
 ) -> (
     Option<ArmedPatcher>,
     Option<bullet_inject::overlay_process::OverlayProcess>,
 ) {
-    let running = running.and_then(|mut overlay| match overlay.ready_for_next_game() {
-        Ok(()) => Some(overlay),
-        Err(exit_code) => {
-            warn!(
-                exit_code,
-                "The patcher exited with the game; the reconnect will build a new one"
-            );
-            None
-        }
-    });
+    let mut running = running;
+    if let Some(Err(exit_code)) = running.as_mut().map(|o| o.ready_for_next_game()) {
+        warn!(
+            exit_code,
+            "The patcher exited with the game, or its files are being put back; the reconnect will build a new one"
+        );
+        cleanups.start(running.take(), None, "reconnect");
+    }
     match (running, wanted) {
         (Some(overlay), WantedSkin::Skin(key)) => (
             Some(ArmedPatcher {
