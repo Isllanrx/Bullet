@@ -45,6 +45,23 @@ fn game_dir() -> std::path::PathBuf {
 }
 
 #[test]
+fn a_place_reserved_for_a_data_file_is_never_a_mesh() {
+    let zstd = |usz| spec(20_000, usz, CompressionType::Zstd);
+    let hosts = index(vec![
+        host(1, false, zstd(40_000)),
+        host(2, false, zstd(50_000)),
+    ]);
+    let donors = HashMap::from([
+        (1, "assets/mesh.scb".to_owned()),
+        (2, "assets/image.tex".to_owned()),
+    ]);
+    let mut pool = CandidatePool::from_index(&hosts, &HashMap::new(), &donors);
+    let taken = pool.take_fitting(10_000, 5_000).expect("the image");
+    assert_eq!(taken.path.as_deref(), Some("assets/image.tex"));
+    assert!(pool.take_fitting(10_000, 5_000).is_none());
+}
+
+#[test]
 #[ignore = "reads the live game install"]
 fn a_real_install_hands_the_font_slots_to_the_pool() {
     if std::env::var("BULLET_GAME_DIR").is_err() {

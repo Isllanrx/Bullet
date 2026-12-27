@@ -1,9 +1,10 @@
 mod compose;
+mod late;
 mod plan;
 mod restore;
 pub mod warm;
 
-pub use compose::late::LATE_MOD;
+pub use late::LATE_MOD;
 pub use restore::uninstall::{UNINSTALL_FLAG, UninstallCleanup, uninstall_cleanup};
 
 use std::sync::Arc;
@@ -169,8 +170,8 @@ async fn plan_patch(
             wadalign::stats::begin();
             let store = wadalign::kept::plans_folder();
             let result =
-                plan::plan_in_time(store, &game_dir, &mods_dir, &mods, NAME_PATIENCE, &cancel);
-            compose::late::stop();
+                late::plan_in_time(store, &game_dir, &mods_dir, &mods, NAME_PATIENCE, &cancel);
+            late::stop();
             (result, wadalign::stats::finish())
         }
     })
