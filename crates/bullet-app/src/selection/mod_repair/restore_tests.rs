@@ -193,3 +193,144 @@ fn test_restore_skips_compatible_mods_and_mods_whose_backup_is_gone() {
     assert!(outcome.failed.is_empty());
     let _ = std::fs::remove_dir_all(&dir); // ignore-ok: cleanup
 }
+
+fn backup_of(state: &Path) -> Vec<u8> {
+    std::fs::read(state.join(ORIGINALS_DIR).join("skins").join("Zed.fantome")).expect("backup")
+}
+
+fn check_mods(root: &Path, game_dir: &Path, state: &Path) -> RepairReport {
+    repair_custom_mods(&[root.to_path_buf()], game_dir, state, &|| false)
+}
+
+fn repaired_once(name: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf, Vec<u8>) {
+    let dir = temp(name);
+    let game_dir = game(&dir, &[shared(&[0, 1, 44])]);
+    let root = dir.join("custom_mods");
+    let archive = root.join("skins").join("Zed.fantome");
+    fantome(&archive, &[shared(&[0, 1])]);
+    let original = std::fs::read(&archive).expect("read");
+    let state = dir.join("state");
+    check_mods(&root, &game_dir, &state);
+    (dir, game_dir, root, archive, original)
+}
+
+fn edit_verdicts(state: &Path, edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>)) {
+    let path = state.join(VERDICTS_FILE);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("verdicts")).expect("json");
+    edit(json.as_object_mut().expect("object"));
+    std::fs::write(&path, serde_json::to_vec(&json).expect("json")).expect("write");
+}
+
+#[test]
+fn test_the_authors_original_survives_a_second_repair() {
+    let (dir, _, root, archive, original) = repaired_once("twice");
+    let state = dir.join("state");
+    let game_dir = game(&dir, &[shared(&[0, 1, 44, 45])]);
+
+    let second = check_mods(&root, &game_dir, &state);
+    assert_eq!(second.repaired, vec![archive.clone()]);
+    assert_eq!(backup_of(&state), original);
+    assert_eq!(
+        restore_originals(std::slice::from_ref(&root), &state).restored,
+        1
+    );
+    assert_eq!(std::fs::read(&archive).expect("read"), original);
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: cleanup
+}
+
+#[test]
+fn test_a_repair_that_is_no_longer_needed_gives_the_original_back() {
+    let (dir, _, root, archive, original) = repaired_once("undone");
+    let state = dir.join("state");
+    let game_dir = game(&dir, &[shared(&[0, 1])]);
+
+    let second = check_mods(&root, &game_dir, &state);
+    assert!(second.repaired.is_empty() && second.incompatible.is_empty());
+    assert_eq!(std::fs::read(&archive).expect("read"), original);
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: cleanup
+}
+
+#[test]
+fn test_a_replaced_mod_is_the_new_original_and_the_older_one_is_kept_aside() {
+    let (dir, game_dir, root, archive, first) = repaired_once("replaced_again");
+    let state = dir.join("state");
+    fantome(&archive, &[shared(&[0, 44])]);
+    let newer = std::fs::read(&archive).expect("read");
+
+    assert_eq!(check_mods(&root, &game_dir, &state).repaired.len(), 1);
+    assert_eq!(backup_of(&state), newer);
+    let aside = files_in(&state.join("mod_originals_replaced")).expect("aside");
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    assert_eq!(std::fs::read(&aside[0]).expect("read"), first);
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: cleanup
+}
+
+#[test]
+fn test_verdicts_of_an_older_release_still_protect_the_original() {
+    let (dir, _, root, _, original) = repaired_once("legacy");
+    let state = dir.join("state");
+    edit_verdicts(&state, |json| {
+        json.remove("written");
+        json.remove("revision");
+    });
+    let game_dir = game(&dir, &[shared(&[0, 1, 44, 45])]);
+
+    check_mods(&root, &game_dir, &state);
+    assert_eq!(backup_of(&state), original);
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: cleanup
+}
+
+#[test]
+fn test_a_new_revision_of_the_repair_rules_checks_every_mod_again() {
+    let (dir, game_dir, root, _, original) = repaired_once("revision");
+    let state = dir.join("state");
+    assert_eq!(check_mods(&root, &game_dir, &state).checked, 0);
+    edit_verdicts(&state, |json| {
+        json.insert("revision".into(), 0.into());
+    });
+
+    assert_eq!(check_mods(&root, &game_dir, &state).checked, 1);
+    assert_eq!(backup_of(&state), original);
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: cleanup
+}
+
+#[test]
+fn test_the_repair_button_forgets_verdicts_but_not_which_files_bullet_wrote() {
+    let (dir, game_dir, root, _, original) = repaired_once("button");
+    let state = dir.join("state");
+    forget_verdicts(&state);
+    let again = check_mods(&root, &game_dir, &state);
+    assert_eq!(again.checked, 1);
+    forget_verdicts(&state);
+    let game_dir = game(&dir, &[shared(&[0, 1, 44, 45])]);
+
+    check_mods(&root, &game_dir, &state);
+    assert_eq!(backup_of(&state), original);
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: cleanup
+}
+
+#[test]
+fn test_a_repaired_mod_folder_keeps_the_original_wad_through_a_second_repair() {
+    let dir = temp("folder_twice");
+    let game_dir = game(&dir, &[shared(&[0, 1, 44])]);
+    let root = dir.join("custom_mods");
+    let mod_dir = root.join("skins").join("ZedFolder");
+    std::fs::create_dir_all(mod_dir.join("META")).expect("meta");
+    std::fs::write(mod_dir.join("META").join("info.json"), br#"{"Name":"Zed"}"#).expect("info");
+    let wad = mod_dir.join("WAD").join("Zed.wad.client");
+    std::fs::create_dir_all(wad.parent().expect("parent")).expect("dir");
+    let original = wad_bytes(&[(skin0(), serialize_prop_links(&[shared(&[0, 1])], 3))]);
+    std::fs::write(&wad, &original).expect("wad");
+    let state = dir.join("state");
+    check_mods(&root, &game_dir, &state);
+
+    let game_dir = game(&dir, &[shared(&[0, 1, 44, 45])]);
+    assert_eq!(check_mods(&root, &game_dir, &state).repaired.len(), 1);
+    assert_eq!(
+        restore_originals(std::slice::from_ref(&root), &state).restored,
+        1
+    );
+    assert_eq!(std::fs::read(&wad).expect("read"), original);
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: cleanup
+}

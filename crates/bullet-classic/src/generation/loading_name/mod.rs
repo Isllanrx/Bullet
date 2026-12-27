@@ -15,7 +15,7 @@ pub mod rst;
 mod tests;
 
 pub use locale::{client_locale, language_wad, strategy_for};
-pub use records::{champion_aliases, ships_language_table};
+pub use records::{champion_aliases, form_record_table, ships_language_table};
 
 pub const MOD_FOLDER: &str = "bullet_loading_name";
 

@@ -63,7 +63,8 @@ irm https://raw.githubusercontent.com/Isllanrx/Bullet/main/install.ps1 | iex
 ```
 
 The installer lets you pick its language (all 25 languages Bullet supports) and Bullet starts in the language you
-picked. The PowerShell command downloads the latest release, checks its SHA-256 against `SHA256SUMS` and installs it
+picked. The PowerShell command downloads the latest release, checks the signature of `SHA256SUMS` (when OpenSSL 3 is
+available, as in Git for Windows), checks the installer's SHA-256 against it and installs it
 silently. Bullet is not code-signed, so Windows SmartScreen may warn the first time.
 
 **Updates:** Bullet checks GitHub for a new release and asks **Update now / Not now**. Updating downloads the

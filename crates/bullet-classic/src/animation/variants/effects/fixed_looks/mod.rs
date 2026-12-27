@@ -88,6 +88,10 @@ const LOOKS: [FixedLook; 6] = [
     },
 ];
 
+pub fn tabled_skins() -> impl Iterator<Item = (&'static str, u32)> {
+    LOOKS.iter().map(|look| (look.alias, look.skin))
+}
+
 #[must_use]
 pub fn fixed_look_of(alias: &str, family: &[u32]) -> Option<&'static FixedLook> {
     LOOKS

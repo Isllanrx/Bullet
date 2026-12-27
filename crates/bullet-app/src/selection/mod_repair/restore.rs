@@ -21,54 +21,37 @@ pub fn restore_originals(roots: &[PathBuf], state_dir: &Path) -> RestoreOutcome 
         collect_mods(root, &mut mods);
         for (path, package) in mods {
             let key = path.display().to_string();
-            let Some((repaired_stamp, Verdict::Repaired)) = verdicts.mods.get(&key).cloned() else {
+            let Some(written) = verdicts.written.get(&key) else {
                 continue;
             };
-            if package_stamp(&path, package).as_ref() != Some(&repaired_stamp) {
+            if package_stamp(&path, package).as_ref() != Some(written) {
                 debug!(mod_path = %path.display(), "Custom mod changed since it was repaired; its old original is not put back");
                 continue;
             }
             let Ok(relative) = path.strip_prefix(root) else {
                 continue;
             };
-            let backup_root = originals.join(relative);
-            let backups = if backup_root.is_dir() {
-                match files_in(&backup_root) {
-                    Ok(files) => files,
-                    Err(e) => {
-                        outcome.failed.push(format!(
-                            "could not read the backup of '{}': {e}",
-                            path.display()
-                        ));
-                        continue;
-                    }
+            let backups = match backups_in(&originals.join(relative)) {
+                Ok(backups) => backups,
+                Err(e) => {
+                    outcome.failed.push(format!(
+                        "could not read the backup of '{}': {e}",
+                        path.display()
+                    ));
+                    continue;
                 }
-            } else if backup_root.is_file() {
-                vec![backup_root.clone()]
-            } else {
-                Vec::new()
             };
             if backups.is_empty() {
                 debug!(mod_path = %path.display(), "Repaired custom mod has no backup to put back");
                 continue;
             }
-            let mut moved = 0;
-            for backup in &backups {
-                let Ok(inside) = backup.strip_prefix(&originals) else {
-                    continue;
-                };
-                let target = root.join(inside);
-                match std::fs::rename(backup, &target) {
-                    Ok(()) => moved += 1,
-                    Err(e) => outcome
-                        .failed
-                        .push(format!("could not put back '{}': {e}", target.display())),
-                }
-            }
+            let (moved, failed) = put_back(root, &originals, &backups);
+            outcome.failed.extend(failed);
             if moved == 0 {
                 continue;
             }
             verdicts.mods.remove(&key);
+            verdicts.written.remove(&key);
             if let Some(current) = package_stamp(&path, package) {
                 verdicts.kept_original.insert(key, current);
             }
@@ -83,4 +66,19 @@ pub fn restore_originals(roots: &[PathBuf], state_dir: &Path) -> RestoreOutcome 
         "Custom mods restored to their original files at the user's request"
     );
     outcome
+}
+
+pub fn forget_verdicts(state_dir: &Path) -> bool {
+    let path = state_dir.join(VERDICTS_FILE);
+    let Some(_guard) = ScanGuard::try_enter(state_dir) else {
+        return false;
+    };
+    if !path.exists() {
+        return false;
+    }
+    let mut verdicts = load_verdicts(&path);
+    verdicts.mods.clear();
+    verdicts.kept_original.clear();
+    save_verdicts(&path, &verdicts);
+    true
 }

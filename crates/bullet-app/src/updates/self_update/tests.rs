@@ -291,3 +291,10 @@ fn test_the_handoff_records_the_running_version_and_the_offered_one() {
     );
     let _ = std::fs::remove_dir_all(&state); // ignore-ok: fixture cleanup
 }
+
+#[test]
+fn install_script_checks_the_signature_the_release_publishes() {
+    let script = include_str!("../../../../../install.ps1");
+    assert!(script.contains(&format!("'{SIGNATURE_FILE}'")));
+    assert!(script.contains(&encode_hex(&RELEASE_PUBLIC_KEY)));
+}
