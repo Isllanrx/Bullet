@@ -16,6 +16,7 @@ use std::sync::atomic::AtomicBool;
 use tracing::debug;
 
 const MAX_PARTS: usize = 8;
+const MAX_LINK_TRIES: usize = 4;
 const FIRST_PART_DUMMY: usize = 0x8000;
 const MAP_BIN_COUNT: u32 = 100;
 
@@ -139,25 +140,40 @@ impl<'a> BinHoster<'a> {
             .filter(|(i, _)| !moved_set.contains(i))
             .map(|(_, object)| object.clone())
             .collect();
+        let tries = if keep.is_empty() { MAX_LINK_TRIES } else { 1 };
         for parts in 1..=MAX_PARTS.min(moved.len()) {
             let pieces = split_prop(&part_bin, parts).ok()?;
-            let Some((links, taken)) = self.host_pieces(pool, &pieces) else {
-                continue;
-            };
-            let stub = serialize_prop_file(&PropFile {
-                version: file.version,
-                links,
-                entries: keep.clone(),
-            })
-            .ok();
-            let dummy = self.dummy();
-            if let Some(stub_bytes) = stub
-                && let Some(own) = fit_own(slot, &stub_bytes, dummy)
-            {
-                return Some((own, stub_bytes, taken));
+            let mut refused = Taken::new();
+            let mut fitted = None;
+            let mut hosted_once = false;
+            for _ in 0..tries {
+                let Some((links, taken)) = self.host_pieces(pool, &pieces) else {
+                    break;
+                };
+                hosted_once = true;
+                let stub = serialize_prop_file(&PropFile {
+                    version: file.version,
+                    links,
+                    entries: keep.clone(),
+                })
+                .ok();
+                let dummy = self.dummy();
+                if let Some(stub_bytes) = stub
+                    && let Some(own) = fit_own(slot, &stub_bytes, dummy)
+                {
+                    fitted = Some((own, stub_bytes, taken));
+                    break;
+                }
+                let same_links_again = taken.is_empty();
+                refused.extend(taken);
+                if same_links_again {
+                    break;
+                }
             }
-            release_all(pool, taken);
-            return None;
+            release_all(pool, refused);
+            if hosted_once {
+                return fitted;
+            }
         }
         None
     }
@@ -297,3 +313,7 @@ pub(super) fn move_plans(file: &PropFile, usz: usize, whole: bool) -> Vec<Vec<us
     }
     plans
 }
+
+#[cfg(test)]
+#[path = "hosted_tests.rs"]
+mod tests;
