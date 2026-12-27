@@ -27,6 +27,12 @@ impl std::fmt::Debug for LcuClient {
 }
 
 impl LcuClient {
+    #[cfg(test)]
+    pub(crate) fn over_plain_http(mut self) -> Self {
+        self.base_url = self.base_url.replacen("https", "http", 1);
+        self
+    }
+
     pub(crate) fn base_url_str(&self) -> &str {
         &self.base_url
     }
