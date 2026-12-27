@@ -23,6 +23,48 @@ fn lobby(pick: ArmKey) -> ArmKey {
     }
 }
 
+fn hovering(champion: u32, skin_id: u32) -> bullet_core::state::AppState {
+    let mut state = picked(GamePhase::ChampSelect, None, skin_id);
+    state.hovered_champion = Some(champion);
+    state.hovered_skin = state.overlay_target.take();
+    state
+}
+
+#[test]
+fn the_saved_skin_of_a_hovered_champion_is_prepared_before_the_lock() {
+    let state = hovering(81, 81_005);
+    assert_eq!(
+        predicted_picks(&state),
+        [(key(81_005), WarmReason::ChampSelect)]
+    );
+    assert_eq!(wanted_skin_when(&state, true), WantedSkin::Nothing);
+    let mut lobby = hovering(81, 81_005);
+    lobby.phase = GamePhase::Lobby;
+    assert!(predicted_picks(&lobby).is_empty());
+}
+
+#[test]
+fn a_locked_champion_is_armed_at_once_with_its_saved_skin() {
+    let mut state = hovering(81, 81_005);
+    state.hovered_champion = None;
+    state.champion_id = Some(81);
+    state.selected_skin_id = Some(81_000);
+    let saved = WantedSkin::Skin(key(81_005));
+    assert_eq!(wanted_skin_when(&state, true), saved);
+    state.selected_skin_id = Some(81_003);
+    assert_eq!(
+        wanted_skin_when(&state, true),
+        WantedSkin::Nothing,
+        "a skin picked in the client wins"
+    );
+    state.selected_skin_id = Some(81_000);
+    state.champion_id = Some(22);
+    assert_eq!(wanted_skin_when(&state, true), WantedSkin::Nothing);
+    state.champion_id = Some(81);
+    state.hovered_skin = None;
+    assert_eq!(wanted_skin_when(&state, true), WantedSkin::Nothing);
+}
+
 #[tokio::test]
 async fn an_arm_waiting_its_turn_keeps_the_warm_up_of_its_own_skin() {
     let mut ahead = Ahead::new();

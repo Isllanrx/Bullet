@@ -15,7 +15,29 @@ pub const LATE_MOD: &str = "bullet_loading_name";
 
 const POLL: Duration = Duration::from_millis(25);
 
+const ARM_NEEDS: Duration = Duration::from_secs(2);
+
 static CURRENT: Mutex<Option<Arc<Job>>> = Mutex::new(None);
+static GAME_BY: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn expect_game_by(moment: Option<Instant>) {
+    *GAME_BY.lock().unwrap_or_else(PoisonError::into_inner) = moment;
+}
+
+pub(super) fn time_for_the_name(
+    patience: Duration,
+    game_by: Option<Instant>,
+    now: Instant,
+    planning: Duration,
+) -> Option<Duration> {
+    let Some(game_by) = game_by else {
+        return Some(patience);
+    };
+    let spare = game_by
+        .saturating_duration_since(now)
+        .checked_sub(ARM_NEEDS + planning)?;
+    Some(patience.min(spare))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Name {
@@ -174,7 +196,14 @@ pub(super) fn plan_in_time(
         return plan_or_load(store, game_dir, mods_dir, mods, cancel);
     };
     let job = start(game_dir, mods_dir, cancel)?;
+    let planning = Instant::now();
     let without = plan_or_load(store, game_dir, mods_dir, &skins, cancel)?;
+    let game_by = *GAME_BY.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = Instant::now();
+    let Some(patience) = time_for_the_name(patience, game_by, now, now - planning) else {
+        info!("The game is about to start; the skins apply without their loading-screen name");
+        return Ok(without);
+    };
     match job.wait(patience, &|| cancel.load(Ordering::Relaxed)) {
         Name::Interrupted => return Err(InjectError::Cancelled),
         Name::Missing => return Ok(without),

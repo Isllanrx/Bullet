@@ -129,6 +129,19 @@ mod prep_tests {
     }
 
     #[test]
+    fn the_name_is_left_out_when_the_game_is_about_to_start() {
+        let now = std::time::Instant::now();
+        let after = |seconds| Some(now + Duration::from_secs(seconds));
+        assert!(mods::time_for_the_name(None, now));
+        assert!(mods::time_for_the_name(after(6), now));
+        assert!(!mods::time_for_the_name(after(3), now));
+        assert!(!mods::time_for_the_name(
+            Some(now),
+            after(1).expect("later")
+        ));
+    }
+
+    #[test]
     fn a_library_package_wins_only_when_the_user_asked_for_the_library_download() {
         assert!(!library_wins(None));
         assert!(!library_wins(Some("".into())));

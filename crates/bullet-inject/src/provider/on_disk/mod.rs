@@ -4,7 +4,7 @@ mod plan;
 mod restore;
 pub mod warm;
 
-pub use late::LATE_MOD;
+pub use late::{LATE_MOD, expect_game_by};
 pub use restore::uninstall::{UNINSTALL_FLAG, UninstallCleanup, uninstall_cleanup};
 
 use std::sync::Arc;

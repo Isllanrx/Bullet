@@ -4,6 +4,15 @@ pub(crate) use super::extract::extracted_mod_is_complete;
 pub(crate) use super::extract::prepare_mod_directory;
 use super::*;
 
+const NAME_NEEDS: Duration = Duration::from_secs(5);
+
+pub(crate) fn time_for_the_name(
+    game_expected_by: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    game_expected_by.is_none_or(|by| by.saturating_duration_since(now) >= NAME_NEEDS)
+}
+
 impl InjectionTrigger {
     async fn tft_mod(&self) -> Option<String> {
         let loadout = self.state_rx.borrow().tft_loadout.clone();
@@ -26,11 +35,27 @@ impl InjectionTrigger {
         }
     }
 
+    pub(super) fn parent_skin(&self, champ_id: u32) -> Option<u32> {
+        let state = self.state_rx.borrow();
+        [&state.overlay_target, &state.hovered_skin]
+            .into_iter()
+            .flatten()
+            .find(|target| target.champion_id == champ_id)
+            .map(|target| target.skin_id)
+    }
+
     pub(crate) async fn loading_name_mod(
         &self,
         picks: Vec<bullet_classic::loading_name::LoadingNamePick>,
         other_mods: Vec<PathBuf>,
     ) -> Option<String> {
+        let game_expected_by = self.state_rx.borrow().game_expected_by;
+        if super::Prep::current() == super::Prep::Arm
+            && !time_for_the_name(game_expected_by, std::time::Instant::now())
+        {
+            info!("The game is about to start; the skin goes in without its loading-screen name");
+            return None;
+        }
         let game_dir = self.effective_game_dir(None);
         let mods_dir = self.paths.mods_dir.clone();
         let built = tokio::task::spawn_blocking(move || {
@@ -119,14 +144,7 @@ impl InjectionTrigger {
             {
                 Some(prepared) => {
                     if let Some(first) = prepared.first() {
-                        let parent_skin_id = {
-                            let state = self.state_rx.borrow();
-                            state
-                                .overlay_target
-                                .as_ref()
-                                .filter(|t| t.champion_id == champ_id)
-                                .map(|t| t.skin_id)
-                        };
+                        let parent_skin_id = self.parent_skin(champ_id);
                         loading_picks.push(bullet_classic::loading_name::LoadingNamePick {
                             mod_folder: self.paths.mods_dir.join(first),
                             skin_id: entry_id,

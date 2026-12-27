@@ -86,6 +86,7 @@ impl InjectionTrigger {
             lobby,
             ..
         } = key;
+        bullet_inject::provider::on_disk::expect_game_by(self.state_rx.borrow().game_expected_by);
         let arm_id = session::next_arm_id();
         let started = std::time::Instant::now();
 
