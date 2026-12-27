@@ -200,48 +200,53 @@ impl RelayServer {
             }
         };
 
-        let room_arc = {
-            let mut rooms = self.rooms.write().await;
-            let opened = !rooms.contains_key(&key);
-            let room = rooms
-                .entry(key.clone())
-                .or_insert_with(|| Arc::new(RwLock::new(Room::new())))
-                .clone();
-            if opened {
-                info!(
-                    room_prefix = room_prefix(&key),
-                    rooms = rooms.len(),
-                    "Relay: room opened"
-                );
-            }
-            room
-        };
+        self.run_client_session(ws_stream, key).await;
+    }
 
-        self.run_client_session(ws_stream, room_arc, key).await;
+    async fn join_room(
+        &self,
+        key: &str,
+        sender: Sender<String>,
+    ) -> Option<(Arc<RwLock<Room>>, usize)> {
+        let mut rooms = self.rooms.write().await;
+        let opened = !rooms.contains_key(key);
+        let room = rooms
+            .entry(key.to_owned())
+            .or_insert_with(|| Arc::new(RwLock::new(Room::new())))
+            .clone();
+        let session_id = {
+            let mut joining = room.write().await;
+            if joining.is_full() {
+                return None;
+            }
+            joining.add_member(sender)
+        };
+        if opened {
+            info!(
+                room_prefix = room_prefix(key),
+                rooms = rooms.len(),
+                "Relay: room opened"
+            );
+        }
+        Some((room, session_id))
     }
 
     async fn run_client_session(
         &self,
         ws: tokio_tungstenite::WebSocketStream<TcpStream>,
-        room_arc: Arc<RwLock<Room>>,
         room_key: String,
     ) {
         let (mut write, mut read) = ws.split();
         let (tx, mut rx) = channel::<String>(MEMBER_QUEUE);
 
-        let session_id = {
-            let mut room = room_arc.write().await;
-            if room.is_full() {
-                drop(room);
-                note_room_full("during the handshake");
-                let frame = CloseFrame {
-                    code: CloseCode::Library(CLOSE_ROOM_FULL),
-                    reason: "room is full".into(),
-                };
-                let _ = write.send(Message::Close(Some(frame))).await; // ignore-ok: the client is told best effort and retries on its own otherwise
-                return;
-            }
-            room.add_member(tx)
+        let Some((room_arc, session_id)) = self.join_room(&room_key, tx).await else {
+            note_room_full("during the handshake");
+            let frame = CloseFrame {
+                code: CloseCode::Library(CLOSE_ROOM_FULL),
+                reason: "room is full".into(),
+            };
+            let _ = write.send(Message::Close(Some(frame))).await; // ignore-ok: the client is told best effort and retries on its own otherwise
+            return;
         };
 
         let prefix = room_prefix(&room_key);

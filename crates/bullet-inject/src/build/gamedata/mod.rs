@@ -22,6 +22,7 @@ mod index;
 mod tests;
 
 const GAMEDATA_STAMP_FILE: &str = ".bullet-gamedata-stamp";
+const GAMEDATA_REVISION: u32 = 1;
 const GAMEDATA_SOURCE_FILE: &str = ".bullet-gamedata-source.json";
 
 fn has_gamedata_layers(meta: &Json) -> bool {
@@ -198,7 +199,7 @@ pub fn materialize_one_mod(mod_dir: &Path, game: &index::GameMap) -> Result<bool
             wad_paths.push(first);
         }
     }
-    let expected_stamp = wad_stamp(&wad_paths);
+    let expected_stamp = format!("r{GAMEDATA_REVISION};{}", wad_stamp(&wad_paths));
     if !has_gamedata_layers(&current_info)
         && std::fs::read_to_string(&stamp_path).is_ok_and(|s| s.trim() == expected_stamp)
     {

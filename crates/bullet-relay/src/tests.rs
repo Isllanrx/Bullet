@@ -182,3 +182,24 @@ fn throttle_admits_one_warning_per_window_and_counts_the_rest() {
 fn room_prefix_never_exposes_more_than_eight_characters() {
     assert_eq!(room_prefix("0123456789abcdef0123456789abcdef"), "01234567");
 }
+
+#[tokio::test]
+async fn test_a_room_cannot_be_removed_while_a_member_is_joining_it() {
+    let server = RelayServer::new();
+    let key = "0123456789abcdef0123456789abcdef";
+    let (first, _first_rx) = channel(MEMBER_QUEUE);
+    let (room, _) = server.join_room(key, first).await.expect("join");
+    let reading = room.read().await;
+
+    let (second, _second_rx) = channel(MEMBER_QUEUE);
+    let joining = server.join_room(key, second);
+    tokio::pin!(joining);
+    let waited = tokio::time::timeout(Duration::from_millis(100), &mut joining).await;
+    assert!(waited.is_err(), "the join waits for the room");
+    assert!(
+        server.rooms.try_write().is_err(),
+        "the last member could remove the room under the one joining it"
+    );
+    drop(reading);
+    assert!(joining.await.is_some());
+}

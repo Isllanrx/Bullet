@@ -7,7 +7,7 @@ mod testing;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
-use audit::{client_audit, install_audit, mod_audit, skin_audit};
+use audit::{client_audit, install_audit, mod_audit, patch_check, skin_audit};
 use build::{check, package, signing, version};
 use lint::{adr008, comment_lexers, comments};
 use probes::{app, classic, mesh, wad, wadalign};
@@ -42,6 +42,7 @@ fn main() {
         "wadalign-audit" => wadalign::audit::run_wadalign_audit(&args[2..]),
         "wadalign-donors" => wadalign::donors::run_wadalign_donors(&args[2..]),
         "install-audit" => install_audit::run_install_audit(&args[2..]),
+        "patch-check" => patch_check::run_patch_check(&args[2..]),
         "skin-audit" => skin_audit::run_skin_audit(&args[2..]),
         "mod-audit" => mod_audit::run_mod_audit(&args[2..]),
         "prop-roundtrip" => wad::run_prop_roundtrip(&args[2..]),
@@ -99,6 +100,9 @@ fn print_help() {
     );
     eprintln!(
         "  install-audit    - After (un)install: files, hashes and registry as bullet.iss promises (installed | uninstalled [--kept-user-content])"
+    );
+    eprintln!(
+        "  patch-check      - After a game patch: one OK/FAIL line per format version, table of names and skin generation, read-only ([--root <game>])"
     );
     eprintln!(
         "  skin-audit       - Generate every skin of every champion from the installed game and report defects ([--root <game>] [--out <file>] [Alias...])"

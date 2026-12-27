@@ -71,6 +71,9 @@ pub struct PlayerChampionSelection {
 #[serde(rename_all = "camelCase")]
 pub struct GameflowGameData {
     #[serde(default)]
+    pub game_id: u64,
+
+    #[serde(default)]
     pub player_champion_selections: Vec<PlayerChampionSelection>,
 }
 

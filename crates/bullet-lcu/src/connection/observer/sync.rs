@@ -3,12 +3,26 @@ use bullet_core::state::set_phase;
 use tracing::{debug, info, warn};
 
 use super::LcuObserver;
+use super::held::{HeldMatch, belongs_to_a_match};
 use crate::champ_select::apply_session_to_state;
 use crate::client::LcuClient;
 use crate::error::LcuError;
 
 impl LcuObserver {
-    pub(super) async fn sync_initial_state(&self, rest_client: &LcuClient) -> Option<GamePhase> {
+    pub(super) async fn sync_initial_state(
+        &self,
+        rest_client: &LcuClient,
+        held: &mut HeldMatch,
+    ) -> Option<GamePhase> {
+        let phase_read = rest_client.get_gameflow_phase().await;
+        let phase = phase_read.as_ref().ok().copied();
+        let match_id = if phase.is_none_or(belongs_to_a_match) {
+            read_match_id(rest_client).await
+        } else {
+            None
+        };
+        held.reconnected(&self.state_tx, phase, match_id);
+
         match rest_client.get_current_summoner().await {
             Ok(summoner) => {
                 let puuid = (!summoner.puuid.is_empty()).then(|| summoner.puuid.clone());
@@ -34,7 +48,7 @@ impl LcuObserver {
             }
         }
 
-        let initial_phase = match rest_client.get_gameflow_phase().await {
+        let initial_phase = match phase_read {
             Ok(phase) => phase,
             Err(e) => {
                 warn!(error = %e, "Could not sync the initial gameflow phase; the state may be stale until the next client event");
@@ -80,6 +94,32 @@ impl LcuObserver {
         Some(initial_phase)
     }
 
+    pub(super) async fn after_event(
+        &self,
+        rest_client: &LcuClient,
+        held: &mut HeldMatch,
+        live_sync_failures: &mut u32,
+    ) {
+        let (phase, champion_known) = {
+            let state = self.state_tx.borrow();
+            (state.phase, state.champion_id.is_some())
+        };
+        if held.needs_match_id(phase) {
+            held.learned(read_match_id(rest_client).await);
+        }
+        if phase == GamePhase::Reconnect
+            && !champion_known
+            && let Err(e) = self.sync_live_game_selection(rest_client).await
+        {
+            *live_sync_failures += 1;
+            if *live_sync_failures == 1 {
+                warn!(error = %e, "Live match champion unavailable during reconnect; retrying on the next client event");
+            } else {
+                debug!(error = %e, attempt = *live_sync_failures, "Live match champion still unavailable during reconnect");
+            }
+        }
+    }
+
     pub(super) async fn sync_live_game_selection(
         &self,
         rest_client: &LcuClient,
@@ -98,6 +138,16 @@ impl LcuObserver {
             bullet_core::state::set_selected_skin(&self.state_tx, live.skin_id);
         }
         Ok(())
+    }
+}
+
+async fn read_match_id(rest_client: &LcuClient) -> Option<u64> {
+    match rest_client.get_gameflow_session().await {
+        Ok(session) => Some(session.game_data.game_id).filter(|id| *id != 0),
+        Err(e) => {
+            debug!(error = %e, "Match id unavailable from the gameflow session");
+            None
+        }
     }
 }
 

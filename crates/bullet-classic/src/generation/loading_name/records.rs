@@ -6,6 +6,8 @@ use bullet_wad::wad::WadFile;
 
 use super::{LoadingNamePick, rst};
 
+const LOADING_NAME_REVISION: u32 = 1;
+
 pub(super) fn loading_stamp(wad_path: &Path, picks: &[&LoadingNamePick]) -> String {
     let meta = std::fs::metadata(wad_path).ok();
     let len = meta.as_ref().map_or(0, std::fs::Metadata::len);
@@ -14,7 +16,7 @@ pub(super) fn loading_stamp(wad_path: &Path, picks: &[&LoadingNamePick]) -> Stri
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_secs());
-    let mut out = format!("{len}:{mtime}");
+    let mut out = format!("r{LOADING_NAME_REVISION};{len}:{mtime}");
     for p in picks {
         out.push('|');
         out.push_str(&p.mod_folder.to_string_lossy());
@@ -26,15 +28,19 @@ pub(super) fn loading_stamp(wad_path: &Path, picks: &[&LoadingNamePick]) -> Stri
     out
 }
 
-fn form_records(alias: &str) -> &'static [&'static str] {
-    match alias.to_ascii_lowercase().as_str() {
-        "cassiopeia" => &["cassiopeia_death"],
-        "elise" => &["elisespider"],
-        "fiddlesticks" => &["fiddlestickseffigy"],
-        "fizz" => &["fizzbait", "fizzshark", "jade_fizzbait", "jade_fizzshark"],
-        "kogmaw" => &["jade_kogmawdead", "kogmawdead"],
-        "locke" => &["locketotem"],
-        "lux" => &[
+const FORM_RECORDS: [(&str, &[&str]); 19] = [
+    ("cassiopeia", &["cassiopeia_death"]),
+    ("elise", &["elisespider"]),
+    ("fiddlesticks", &["fiddlestickseffigy"]),
+    (
+        "fizz",
+        &["fizzbait", "fizzshark", "jade_fizzbait", "jade_fizzshark"],
+    ),
+    ("kogmaw", &["jade_kogmawdead", "kogmawdead"]),
+    ("locke", &["locketotem"]),
+    (
+        "lux",
+        &[
             "luxair",
             "luxdark",
             "luxfire",
@@ -45,20 +51,34 @@ fn form_records(alias: &str) -> &'static [&'static str] {
             "luxstorm",
             "luxwater",
         ],
-        "monkeyking" => &["monkeykingflying"],
-        "nasus" => &["jade_nasusult", "nasusult"],
-        "nidalee" => &["jade_nidaleecougar", "nidaleecougar"],
-        "orianna" => &["oriannaball", "oriannanoball"],
-        "quinn" => &["quinnvalor"],
-        "rammus" => &["jade_rammusdbc", "jade_rammuspb", "rammusdbc", "rammuspb"],
-        "shyvana" => &["jade_shyvanadragon", "shyvanadragon"],
-        "sona" => &["sonadjgenre01", "sonadjgenre02", "sonadjgenre03"],
-        "swain" => &["jade_swaindemonform", "swaindemonform"],
-        "syndra" => &["syndraorbs", "syndrasphere"],
-        "zed" => &["zedshadow"],
-        "zoe" => &["zoeorbs"],
-        _ => &[],
-    }
+    ),
+    ("monkeyking", &["monkeykingflying"]),
+    ("nasus", &["jade_nasusult", "nasusult"]),
+    ("nidalee", &["jade_nidaleecougar", "nidaleecougar"]),
+    ("orianna", &["oriannaball", "oriannanoball"]),
+    ("quinn", &["quinnvalor"]),
+    (
+        "rammus",
+        &["jade_rammusdbc", "jade_rammuspb", "rammusdbc", "rammuspb"],
+    ),
+    ("shyvana", &["jade_shyvanadragon", "shyvanadragon"]),
+    ("sona", &["sonadjgenre01", "sonadjgenre02", "sonadjgenre03"]),
+    ("swain", &["jade_swaindemonform", "swaindemonform"]),
+    ("syndra", &["syndraorbs", "syndrasphere"]),
+    ("zed", &["zedshadow"]),
+    ("zoe", &["zoeorbs"]),
+];
+
+#[must_use]
+pub fn form_record_table() -> &'static [(&'static str, &'static [&'static str])] {
+    &FORM_RECORDS
+}
+
+fn form_records(alias: &str) -> &'static [&'static str] {
+    FORM_RECORDS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(alias))
+        .map_or(&[], |(_, records)| records)
 }
 
 pub(super) fn language_wads(game_dir: &Path) -> Vec<PathBuf> {

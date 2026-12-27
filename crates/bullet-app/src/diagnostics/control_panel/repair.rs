@@ -134,8 +134,7 @@ pub fn repair_skins_and_mods(
     game_dir: &Path,
 ) -> RepairSkinsReport {
     let mut cleared_generated = 0usize;
-    let repair_index = state_dir.join("mod_repair.json");
-    if repair_index.exists() && std::fs::remove_file(&repair_index).is_ok() {
+    if crate::mod_repair::forget_verdicts(state_dir) {
         cleared_generated += 1;
     }
     if let Ok(data_dir) = bullet_platform::paths::data_dir() {
