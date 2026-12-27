@@ -77,6 +77,31 @@ pub(super) fn is_planned(
             .is_ok_and(|groups| groups.len() > 1 && groups.iter().all(|group| kept(group)))
 }
 
+pub(super) fn split_unplanned(
+    store: &Path,
+    game_dir: &Path,
+    mods_dir: &Path,
+    mods: &[String],
+    cancel: &AtomicBool,
+) -> Option<(Vec<String>, Vec<String>)> {
+    let main = mods.first()?;
+    let kept = |mods: &[String]| {
+        current_key(game_dir, mods_dir, mods, cancel).is_some_and(|key| kept::is_kept(store, key))
+    };
+    let groups = independent_groups(game_dir, mods_dir, mods).ok()?;
+    if groups.len() < 2 || kept(mods) {
+        return None;
+    }
+    let later: Vec<String> = groups
+        .into_iter()
+        .filter(|group| !group.contains(main) && !kept(group))
+        .flatten()
+        .collect();
+    let (later, now): (Vec<String>, Vec<String>) =
+        mods.iter().cloned().partition(|name| later.contains(name));
+    (!later.is_empty()).then_some((now, later))
+}
+
 pub(super) fn from_parts(
     store: &Path,
     whole: kept::PlanKey,

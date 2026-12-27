@@ -103,6 +103,42 @@ fn a_game_about_to_start_never_waits_for_the_name() {
     assert!(started.elapsed() < LONG);
 }
 
+fn arm_with_a_map(fixture: &Fixture, game_in: Option<Duration>) -> Planned {
+    late::expect_game_by(game_in.map(|left| std::time::Instant::now() + left));
+    let store = fixture.0.join("plans");
+    let mods = ["skin".to_owned(), "map".to_owned()];
+    let cancel = AtomicBool::new(false);
+    let (game, folder) = (fixture.game(), fixture.mods());
+    let planned = plan_in_time(Some(&store), &game, &folder, &mods, LONG, &cancel);
+    late::expect_game_by(None);
+    planned.expect("plan")
+}
+
+#[test]
+fn a_map_not_planned_yet_never_costs_the_skin() {
+    let (fixture, _turn) = with_a_name("late_map");
+    let hurried = arm_with_a_map(&fixture, Some(Duration::ZERO));
+    assert_eq!(hurried.patch.slot_count(), 1, "the skin alone");
+    let calm = arm_with_a_map(&fixture, Some(LONG));
+    assert_eq!(
+        calm.patch.slot_count(),
+        2,
+        "the map enters when there is time"
+    );
+    assert!(
+        calm.origin.is_kept(),
+        "both plans are kept for the next arm"
+    );
+    let again = arm_with_a_map(&fixture, Some(Duration::ZERO));
+    assert_eq!(again.patch.slot_count(), 2, "a kept map costs no time");
+}
+
+#[test]
+fn without_a_deadline_every_mod_is_planned() {
+    let (fixture, _turn) = with_a_name("no_deadline");
+    assert_eq!(arm_with_a_map(&fixture, None).patch.slot_count(), 2);
+}
+
 #[test]
 fn a_name_without_a_place_costs_only_the_name() {
     let (fixture, _turn) = with_a_name("no_place");

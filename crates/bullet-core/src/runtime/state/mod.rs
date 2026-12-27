@@ -105,6 +105,12 @@ pub type StateSender = watch::Sender<AppState>;
 
 impl AppState {
     #[must_use]
+    pub fn game_starts_by(&self) -> Option<std::time::Instant> {
+        self.game_expected_by
+            .filter(|_| self.phase.is_champ_select())
+    }
+
+    #[must_use]
     pub fn shown_party_status(&self) -> PartyStatus {
         if self.party_share {
             self.party_status.clone()
