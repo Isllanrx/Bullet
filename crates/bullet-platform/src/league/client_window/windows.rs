@@ -4,9 +4,10 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, FindWindowW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, SetForegroundWindow,
+    IsIconic, IsWindowVisible, SetForegroundWindow, USER_DEFAULT_SCREEN_DPI,
 };
 use windows::core::w;
 
@@ -109,6 +110,27 @@ pub fn get_monitor_work_area(hwnd: HWND) -> Option<WindowRect> {
             }
         } else {
             None
+        }
+    }
+}
+
+#[must_use]
+pub fn client_scale() -> f32 {
+    find_client_hwnd().map_or(1.0, monitor_scale)
+}
+
+fn monitor_scale(hwnd: HWND) -> f32 {
+    let (mut dpi_x, mut dpi_y) = (0, 0);
+    let read = unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y)
+    };
+    match read {
+        Ok(()) if dpi_x > 0 => dpi_x as f32 / USER_DEFAULT_SCREEN_DPI as f32,
+        Ok(()) => 1.0,
+        Err(e) => {
+            debug!(error = %e, "Monitor scale unreadable; the overlay is placed at 100%");
+            1.0
         }
     }
 }

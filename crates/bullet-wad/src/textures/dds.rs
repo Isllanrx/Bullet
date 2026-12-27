@@ -160,8 +160,7 @@ fn dds_block(fourcc: &[u8; 4]) -> Option<u64> {
 fn dds_level_size(block: Option<u64>, bits: u32, w: u32, h: u32) -> u64 {
     match block {
         Some(b) => {
-            let blocks = (w as u64).div_ceil(4).max(1) * (h as u64).div_ceil(4).max(1);
-            blocks.saturating_mul(b)
+            ((w as u64).div_ceil(4).max(1) * (h as u64).div_ceil(4).max(1)).saturating_mul(b)
         }
         None => ((w as u64) * (h as u64)).saturating_mul(bits as u64) / 8,
     }
@@ -253,6 +252,25 @@ pub fn smaller_textures(data: &[u8]) -> Vec<(Vec<u8>, u32, u32)> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_impossible_size_in_the_header_offers_no_smaller_texture() {
+        for (flags, fourcc) in [(4u32, *b"DXT5"), (0x41, [0; 4])] {
+            let mut dds = b"DDS ".to_vec();
+            dds.resize(DDS_HEADER + 64, 0);
+            for (at, value) in [
+                (12, u32::MAX),
+                (16, u32::MAX),
+                (28, 9),
+                (80, flags),
+                (88, u32::MAX),
+            ] {
+                write_u32(&mut dds, at, value);
+            }
+            dds[84..88].copy_from_slice(&fourcc);
+            assert!(smaller_textures(&dds).is_empty());
+        }
+    }
+
     fn bgra_tex(width: u16, height: u16) -> Vec<u8> {
         let mut t = Vec::new();
         t.extend_from_slice(b"TEX\x00");
@@ -326,16 +344,6 @@ mod tests {
         let (_, w, h) = smaller[0];
         assert_eq!((w, h), (4, 4));
         assert_eq!(&smaller[0].0[0..4], b"DDS ");
-    }
-
-    #[test]
-    fn smaller_textures_empty_for_impossible_dimensions() {
-        let mut dds = vec![0u8; DDS_HEADER + 16];
-        dds[..4].copy_from_slice(&DDS_MAGIC);
-        for at in [12, 16, 28, 88] {
-            write_u32(&mut dds, at, u32::MAX);
-        }
-        assert!(smaller_textures(&dds).is_empty());
     }
 
     #[test]

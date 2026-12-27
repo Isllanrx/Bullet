@@ -147,10 +147,13 @@ fn host_smaller(
     dummy_index: u32,
     cancel: &AtomicBool,
 ) -> Option<(BorrowSlot, Vec<u8>)> {
-    if !is_texture(&content.raw) {
+    if cancel.load(Ordering::Relaxed) || !is_texture(&content.raw) {
         return None;
     }
     for (smaller, width, height) in bullet_wad::smaller_textures(&content.raw) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
         let item = Item {
             payload: &smaller,
             ext: Some("dds"),
@@ -227,6 +230,9 @@ pub fn host_overflow(
         .into_iter()
         .partition(|content| is_bank(&content.entries[0].path, &content.raw));
     for bank in &banks {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
         let hosted = host_bank(pool, &bank.entries[0].path, &bank.raw)
             .map(|(donor, chunk)| {
                 let target = BorrowTarget {
@@ -248,6 +254,9 @@ pub fn host_overflow(
         .collect();
     let hosted = host_items(pool, &items, cancel);
     for ((content, item), hosted) in files.iter().zip(&items).zip(hosted) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
         let hosted = hosted.or_else(|refusal| {
             let smaller = host_smaller(pool, content, item.dummy_index, cancel).ok_or(refusal);
             outcome.lowered += usize::from(smaller.is_ok());

@@ -28,11 +28,11 @@ injector needs.
 | `league/game_version.rs` | Reads the game build timestamp and notices when it changes |
 | `os/storage/fs/mod.rs`, `os/storage/fs/archive/` | Atomic writes (write to a temporary file, then rename) and tree mirroring; `fs/archive/` is the safe archive extraction that rejects path traversal, symlinks and oversized content (`pinned.rs` holds the handle checks that keep every written file inside the destination) |
 | `ui/pages/overlay_window/mod.rs`, `ui/pages/overlay_model/mod.rs`, `ui/overlay/overlay.slint` | The skin selection window that follows the League client window; `overlay_model/mod.rs` holds the search, rows, mods panel and selection logic as plain functions |
-| `ui/pages/overlay_window/view.rs`, `ui/pages/overlay_window/render.rs`, `ui/pages/overlay_window/placement.rs` | Creating and wiring the Slint view, rendering the model into it, and placing the window beside the client |
+| `ui/pages/overlay_window/view.rs`, `ui/pages/overlay_window/render.rs`, `ui/pages/overlay_window/placement.rs` | Creating and wiring the Slint view, rendering the model into it, and placing the window beside the client. Sizes are kept in logical pixels and scaled by the DPI of the monitor the client is on; a window the user hid stays hidden while the client only moves, and comes back with the next champion, when the client is minimized and restored, or in the next champion select |
 | `ui/overlay/parts/overlay_types.slint`, `ui/overlay/parts/overlay_cards.slint`, `ui/overlay/parts/overlay_controls.slint`, `ui/overlay/overlay_header.slint`, `ui/overlay/overlay_list.slint`, `ui/overlay/overlay_preview.slint` | The overlay's data types, skin cards and gems, buttons and tabs, header, scrolling list and chroma preview |
 | `league/client_settings.rs` | Sets `install.crash_reporting.enabled: false` in the League client's `Config/LeagueClientSettings.yaml`, changing only that line (or adding the missing section) and keeping the file's indentation and line endings; a missing file is left alone |
 | `league/client_window/` | Locates the League client window so the overlay can follow it; `backdrop.rs` sets the DWM system backdrop and dark title bar of a window |
-| `ui/desktop/tray/mod.rs`, `ui/desktop/tray/window.rs` | The system tray icon (`tray/window.rs` is its Win32 window and message loop); a click opens the control panel, the right-click menu only shows the status, "Open Bullet" and "Quit". Shows the new-version notification; clicking it opens the release page |
+| `ui/desktop/tray/mod.rs`, `ui/desktop/tray/window.rs` | The system tray icon (`tray/window.rs` is its Win32 window and message loop); a click opens the control panel, the right-click menu only shows the status, "Open Bullet" and "Quit". Shows the new-version notification; clicking it opens the release page. The icon is added again on `TaskbarCreated`, which the elevated process lets through the message filter |
 | `ui/pages/panel/mod.rs`, `ui/panel/panel.slint`, `ui/panel/panel_types.slint`, `ui/panel/panel_parts.slint` | The control panel: status, options, party, folders and diagnostics in one window |
 | `os/storage/preferences.rs` | Persisted on/off preferences: skin injection (on by default), accept matches automatically (off by default), roll a random skin when none is chosen (on by default) and light match loading (on by default) |
 | `os/storage/disk.rs` | Whether the disk under a path is solid-state or rotational (seek-penalty query on its volume), logged at startup so performance reports show what the game is read from |
@@ -54,7 +54,8 @@ injector needs.
 ## Design notes
 
 - **No hardcoded locations.** Every path is discovered at runtime, because Bullet is meant to run on many
-  machines with different setups.
+  machines with different setups. With more than one install, the game folder is that of the running client, then
+  the folder the user chose, then the one the Riot Client registered, then the last one seen running.
 - **Text is never hardcoded in one language.** Anything the user reads goes through `ui/locale/i18n/mod.rs`. The selection
   window uses the client's language; dialogs that can open before the client is running use the Windows
   language.

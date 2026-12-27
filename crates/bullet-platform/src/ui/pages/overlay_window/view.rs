@@ -18,9 +18,9 @@ pub(super) fn create(
 
 pub(super) fn finish(view: &views::OverlayWindow, hwnd: isize) {
     native::prepare(view.window(), hwnd);
-    view.window().on_winit_window_event(|_, event| {
+    view.window().on_winit_window_event(|window, event| {
         if let winit::event::WindowEvent::Resized(size) = event {
-            let (width, height) = (size.width as i32, size.height as i32);
+            let (width, height) = logical_size((size.width, size.height), window.scale_factor());
             if width > 0 && height > 0 {
                 OVERLAY_SIZE.0.store(width, Ordering::Relaxed);
                 OVERLAY_SIZE.1.store(height, Ordering::Relaxed);
@@ -29,6 +29,11 @@ pub(super) fn finish(view: &views::OverlayWindow, hwnd: isize) {
         slint::winit_030::EventResult::Propagate
     });
     with_overlay(|overlay| overlay.hwnd = hwnd);
+}
+
+pub(super) fn logical_size((width, height): (u32, u32), scale: f32) -> (i32, i32) {
+    let logical = |pixels: u32| (pixels as f32 / scale).round() as i32;
+    (logical(width), logical(height))
 }
 
 pub(super) fn wire(view: &views::OverlayWindow) {
@@ -152,7 +157,11 @@ pub(super) fn wire(view: &views::OverlayWindow) {
                 });
         });
     });
-    view.on_hide_requested(|| with_overlay(|overlay| overlay.hide()));
+    view.on_hide_requested(|| {
+        DISMISSED.store(true, Ordering::Relaxed);
+        info!(reason = "dismissed", "Overlay hidden");
+        with_overlay(|overlay| overlay.hide());
+    });
     view.on_minimize(|| with_overlay(Overlay::toggle_collapsed));
 }
 
