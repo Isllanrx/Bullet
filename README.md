@@ -63,7 +63,8 @@ irm https://raw.githubusercontent.com/Isllanrx/Bullet/main/install.ps1 | iex
 ```
 
 The installer lets you pick its language (all 25 languages Bullet supports) and Bullet starts in the language you
-picked. The PowerShell command downloads the latest release, checks its SHA-256 against `SHA256SUMS` and installs it
+picked. The PowerShell command downloads the latest release, checks the signature of `SHA256SUMS` (when OpenSSL 3 is
+available, as in Git for Windows), checks the installer's SHA-256 against it and installs it
 silently. Bullet is not code-signed, so Windows SmartScreen may warn the first time.
 
 **Updates:** Bullet checks GitHub for a new release and asks **Update now / Not now**. Updating downloads the
@@ -88,7 +89,7 @@ This builds from the public source, so it has Bullet's own window but not the in
 - **Customize Identity & TFT:** Summoner Icons, Borders, Banners, Titles, Tokens, and TFT Tacticians, Booms, Portals, and Arenas.
 - **Custom Mods (`.fantome`, `.modpkg`, `.zip`):** Import and repair custom skins, maps, HUDs, fonts, and announcers.
 - **Party Mode:** Skin and identity sync in rooms of up to 10 players (only your team's picks are used), encrypted end to end with `XChaCha20-Poly1305` under a key shared by the invite or derived from the League lobby.
-- **All Regions & Languages:** Works across all Riot servers (including WeGame/CN), TFT (integrated and standalone), Classic Rift (JADE), and tested on the Chinese (Tencent/WeGame) client, and available in 25 languages: English, Português (BR), Español, Français, Deutsch, Italiano, Polski, Русский, Türkçe, 한국어, 日本語, 简体中文, 繁體中文, Tiếng Việt, ไทย, Bahasa Indonesia, العربية, Nederlands, Svenska, Čeština, Magyar, Română, Ελληνικά, Українська and हिन्दी.
+- **All Regions & Languages:** Works across Riot servers, TFT (integrated and standalone) and Classic Rift (JADE). It supports the folder layout and languages of the Chinese (Tencent/WeGame) client, and a user reported skins showing in a match with it. Available in 25 languages: English, Português (BR), Español, Français, Deutsch, Italiano, Polski, Русский, Türkçe, 한국어, 日本語, 简体中文, 繁體中文, Tiếng Việt, ไทย, Bahasa Indonesia, العربية, Nederlands, Svenska, Čeština, Magyar, Română, Ελληνικά, Українська and हिन्दी.
 - **Privacy & Retention:** Zero telemetry. All logs, caches, and preferences stay local to the current desktop user (`%LOCALAPPDATA%\Bullet`); Party Mode sends only encrypted blobs through a relay, which keeps rooms in memory; if the relay cannot be reached directly, its address is looked up through public DNS-over-HTTPS resolvers (Google, Cloudflare, Quad9). Bullet connects to GitHub (update check and star confirmation) and, in party mode, to the relay. Browsing or importing community mods from the client contacts `runeforge.dev` or `divineskins.gg`. A skin library download from GitHub happens only if you set `BULLET_SKIN_SYNC`.
 
 ## FAQ

@@ -13,7 +13,7 @@ In: calls from the other crates. Out: typed results and `PlatformError`.
 | `storage/fs/` | Atomic writes and safe archive extraction |
 | `storage/preferences.rs` | On/off options kept as small files in the state folder |
 | `storage/vault/` | Sealing local data for the current user (DPAPI on Windows) |
-| `storage/disk/` | Kind of disk behind a path |
+| `storage/disk/` | Kind of disk behind a path, and the fixed drives of the machine |
 | `system/launch/process/` | Process discovery and image paths |
 | `system/launch/desktop.rs` | Which desktop a process is on, its command line, ending it |
 | `system/launch/elevation/` | UAC prompts, unelevated launch, clearing run-as-admin flags |

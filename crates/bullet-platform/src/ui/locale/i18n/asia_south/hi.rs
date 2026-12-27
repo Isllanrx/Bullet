@@ -231,6 +231,7 @@ pub(crate) static HINDI: Text = Text {
     panel_repair_client_running: "क्लाइंट कैश, ओवरले स्थिति साफ़ की जा रही है और ब्रिज रीसेट हो रहा है…",
     panel_repair_client_done: "क्लाइंट की मरम्मत हो गई: {caches} कैश साफ़ किए गए और ब्रिज अगले मैच के लिए तैयार है।",
     panel_repair_client_partial: "क्लाइंट की आंशिक मरम्मत हुई ({caches} कैश साफ़), लेकिन कुछ फ़ाइलें उपयोग में थीं: {error}",
+    panel_repair_client_wegame: "चीनी (Tencent) क्लाइंट खुला छोड़ा गया है: उसे बंद करके WeGame से दोबारा शुरू करें।",
     panel_stats_title: "स्किन प्रदर्शन",
     panel_stats_empty: "प्रत्येक स्किन की जीत, हार और जीत दर देखने के लिए एक मैच खेलें।",
     panel_stats_games: "मैच",

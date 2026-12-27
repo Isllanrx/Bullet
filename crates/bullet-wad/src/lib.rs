@@ -13,8 +13,8 @@ pub use hashing::{hash, hash_index};
 pub use meshes::{is_skn, submesh_names, trim_skn_to_fit};
 pub use properties::prop;
 pub use textures::{
-    TexInfo, bgra_tex_as_dxt5, dds_to_tex, encode_dxt5, is_dds, smaller_textures, tex_info,
-    tex_to_dds,
+    TexInfo, bgra_tex_as_dxt5, dds_to_tex, encode_dxt5, is_dds, opaque_bc3_as_bc1,
+    smaller_textures, tex_info, tex_to_dds,
 };
 
 pub mod error;

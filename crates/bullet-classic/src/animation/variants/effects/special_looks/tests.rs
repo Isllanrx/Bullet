@@ -38,6 +38,7 @@ fn shown(effect: &str, bones: &[&str], buff: bool) -> Result<Vec<u8>, &'static s
         bones: &names(bones),
         parts: &[],
         record: &record(buff),
+        clips: &BTreeSet::new(),
     };
     special_look(&skin(), look, &model)
         .expect("parses")
@@ -78,4 +79,60 @@ fn a_special_look_the_installed_game_no_longer_matches_is_refused() {
     );
     assert!(special_looks_of("Evelynn", &[1]).is_empty());
     assert!(special_looks_of("Ahri", &[7]).is_empty());
+}
+
+fn declaring(script: &str) -> Vec<u8> {
+    let fields = vec![named("mScriptName", text(script))];
+    bin(vec![entry("SpellObject", 3, fields)])
+}
+
+fn refusal(alias: &str, skin: u32, clips: &[u32], record: &[u8]) -> Option<&'static str> {
+    let looks = special_looks_of(alias, &[skin]);
+    let look = looks.first().expect("the skin has a look");
+    let stacked = match &look.when {
+        When::Stacks {
+            while_part_shows, ..
+        } => *while_part_shows,
+        _ => None,
+    };
+    let parts: Vec<String> = [look.shows, look.hides, look.rest_hides]
+        .concat()
+        .into_iter()
+        .chain(stacked)
+        .map(str::to_owned)
+        .collect();
+    let model = Model {
+        names: &BTreeMap::new(),
+        bones: &[],
+        parts: &parts,
+        record,
+        clips: &clips.iter().copied().collect(),
+    };
+    missing_from_model(look, &model).expect("parses")
+}
+
+#[test]
+fn a_look_tied_to_a_clip_the_graph_dropped_is_refused() {
+    let looks = special_looks_of("Lucian", &[72]);
+    let Some(When::PlayingWithout { clips, without }) = looks.first().map(|look| &look.when) else {
+        panic!("Lucian 72 follows its clips");
+    };
+    let all = [*clips, *without].concat();
+    assert_eq!(refusal("Lucian", 72, &all, &declaring("Any")), None);
+    assert_eq!(
+        refusal("Lucian", 72, &all[1..], &declaring("Any")),
+        Some("special_look_clip_missing")
+    );
+}
+
+#[test]
+fn a_look_counted_from_a_script_the_record_dropped_is_refused() {
+    assert_eq!(
+        refusal("Irelia", 37, &[], &declaring("IreliaPassiveStacks")),
+        None
+    );
+    assert_eq!(
+        refusal("Irelia", 37, &[], &declaring("IreliaOther")),
+        Some("special_look_state_missing")
+    );
 }

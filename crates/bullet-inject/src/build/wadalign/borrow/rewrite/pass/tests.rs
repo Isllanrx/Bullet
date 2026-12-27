@@ -7,6 +7,8 @@ use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::{PropEntry, PropFile, parse_prop_file, serialize_prop_file};
 use bullet_wad::writer::{WadWriter, optimal_raw};
 
+mod main_skin;
+
 const AHRI: &str = "Champions/Ahri.wad.client";
 const XAYAH: &str = "Champions/Xayah.wad.client";
 const GLOBAL: &str = "Global.wad.client";
@@ -201,23 +203,6 @@ fn bins_that_link_each_other_are_hosted_children_first() {
         parsed.links.first().map(|link| wad_path_hash(link)),
         Some(pass.redirects[&wad_path_hash(VFX)].path_hash)
     );
-}
-
-#[test]
-fn a_skin0_that_fits_nowhere_does_not_stop_the_other_entries() {
-    let mut slots = donors(2, 4_096, 8_192);
-    slots.push(slot(AHRI, SKIN0, 0x100, 2_000, 4_096));
-    slots.push(slot(AHRI, SKIN, 0x200, 30_000, 65_536));
-    let hosts = hosts(slots);
-    let mut entries = [
-        bin(SKIN0, &[], &[], 60_000),
-        bin(SKIN, &[], &[ASSET], 0),
-        entry(ASSET, &text(2_000, 3)),
-    ];
-    let pass = planned(&hosts, &mut entries);
-    assert!(!pass.plan.placed_entries.contains(&wad_path_hash(SKIN0)));
-    assert!(pass.plan.placed_entries.contains(&wad_path_hash(SKIN)));
-    assert!(pass.redirects.contains_key(&wad_path_hash(ASSET)));
 }
 
 #[test]

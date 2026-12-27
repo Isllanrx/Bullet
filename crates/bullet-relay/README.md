@@ -13,7 +13,7 @@ them along.
 Limits:
 
 - at most **10 members** per room (both teams); an eleventh connection gets `409 Room is full`,
-- at most **16** simultaneous connections per peer address,
+- at most **16** simultaneous connections per peer address by default,
 - a WebSocket handshake has 10 seconds, and a connection that does not join within 15 seconds is closed with
   code 4008,
 - at most **8 KiB** per message,
@@ -36,14 +36,17 @@ cargo run -p bullet-relay --release
 | --- | --- | --- |
 | `HOST` | `0.0.0.0` | Address to listen on |
 | `PORT` | `8787` | Port to listen on |
+| `MAX_CONNECTIONS_PER_IP` | `16` | Simultaneous connections accepted from one address |
 | `RUST_LOG` | `info` | Log level |
 
 Put it behind a TLS terminator (a reverse proxy or tunnel) and point Bullet at it with `wss://`, either through
 `BULLET_RELAY_URL` or through `party.json` in `%LOCALAPPDATA%\Bullet\state`. Plain `ws://` is only meant for
 local testing.
 
-The per-address limit uses the address of the TCP peer, not a forwarded header. Behind a reverse proxy every
-client has the proxy's address, so the whole server is then limited to 16 connections.
+Behind a reverse proxy or tunnel every user reaches the relay from the proxy's address, so the per-address limit
+applies to all of them together and, at the default, the 17th connection is refused. Set `MAX_CONNECTIONS_PER_IP` to
+the number of connections the relay should serve (1024 at most are accepted in total) and limit each user at the
+proxy. The relay does not read `X-Forwarded-For` or similar headers: any client can write them.
 
 `Ctrl+C` stops the server cleanly.
 

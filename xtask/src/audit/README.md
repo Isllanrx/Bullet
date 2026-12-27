@@ -11,6 +11,7 @@ code.
 | `form_audit.rs` | Renders each step of a skin's form cycle for the skin audit |
 | `install_audit/` | `install-audit`: files and registry entries after installing or uninstalling |
 | `mod_audit/` | `mod-audit`: runs the startup repair on copies of custom mods and checks every entry |
+| `patch_check/` | `patch-check`: the quick read-only checks to run after a game patch |
 | `skin_audit/` | `skin-audit`: generates every skin and chroma and reports defects |
 
 ## Rules that must not break

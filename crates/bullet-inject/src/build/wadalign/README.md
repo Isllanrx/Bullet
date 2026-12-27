@@ -32,6 +32,11 @@ prepared copies that carry it, and the list of files that did not fit.
 - A BIN that does not change is never written. A champion root BIN is read, never rewritten.
 - A donor must be a file the match does not load. If the list that proves it cannot be read, that donor tier
   closes. TFT and mods that touch the loot files get no loot donor.
+- The `.scb` meshes of the fixed donor list lend only to meshes, so no other file is read through a mesh path. An old
+  `.sco` mesh is converted to `.scb` on its way to a donor.
+- Sound banks lend through `borrow/banks/`: unused champion skin banks first, then the banks of map features the
+  server switches on, then the ward skin bank. Classic Rift lends `MODE_Jade_SFX`, which its own map loads, only after
+  every other bank.
 - Every patched range is recorded and flushed before the first byte is written, so an interrupted run is repaired
   from the game file.
 - Prepared copies live in `_bullet_sources` on the game's volume, outside the game folder. One lock serialises
@@ -60,7 +65,10 @@ At run time the patch goes into the prepared copies, which [`ltf`](../../provide
 `BULLET_LOG=debug`, `Mod entry outcomes` lists each entry as `in` or `OUT`. Failures of one kind are logged once
 per run and counted after that.
 
-Kept plans are in `state\wad_plans_v1`, up to 1 GiB, oldest removed first.
+Kept plans are in `state\wad_plans_v1`, up to 1 GiB, least recently used removed first. Room is made by removing plans
+of another Bullet version and then the oldest ones until the cap and 2 GiB of free space both hold. If removing all of
+them would not be enough, none of the current version is removed. The plan of an unselected mod is dated as ten years
+old, so it leaves first, and storing one never removes a selected plan.
 
 ## Tests
 

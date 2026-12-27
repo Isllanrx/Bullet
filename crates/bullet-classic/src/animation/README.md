@@ -11,7 +11,9 @@ form and is the `form_cycle` value of the generation log.
 1. Fewer than two gears, identical gears, or a default skin with gears of its own (the game switches those): `no_forms`.
 2. Forms with another mesh or skeleton are merged into one model; if not possible: `model_refused` or `mesh_swap`.
 3. No mesh, no marker part, or a mesh that cannot take markers (31 parts, 65535 vertices): `no_mesh`,
-   `no_marker_part`, `mesh_rejects_markers`.
+   `no_marker_part`, `mesh_rejects_markers`. A mesh over 31 parts first makes room, in this order and only as far as
+   needed: neighbouring parts that always appear together are joined, then twins the forms would both copy, then parts
+   hidden at the start that no file ever draws leave the mesh.
 4. No graph, the default skin's graph, or a graph that fails the checks (clip limit, keys): `no_animation_graph`,
    `default_skin_graph`, `graph_rejects_cycle`.
 5. Otherwise `added`: every clip is copied per form and `Toggle` (what `Ctrl+5` plays) walks the forms. One invisible
@@ -26,7 +28,8 @@ Skipped for `form_variant` builds; step 3 only when no cycle was added.
 2. `variants/effects/effect_keys/`: default effect names point at the skin's own effect.
 3. `variants/part_family.rs`: a hidden second look shows while the ultimate's buff lasts.
 4. Camera and paired-bone effects, then `bone_effects.rs` for the spell found in step 1.
-5. `fixed_looks/`, `special_looks/` and `clip_looks/` tables, applied only if the install still has every name.
+5. `fixed_looks/`, `special_looks/` and `clip_looks/` tables, applied only if the install still has every name. A skin
+   whose forms cycle keeps only the effects of its special look: its parts belong to the forms.
 
 ## Modules
 

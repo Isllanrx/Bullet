@@ -6,7 +6,7 @@ Project automation, run through Cargo: `cargo xtask <command>`. Nothing here shi
 | --- | --- |
 | [`src/build`](src/build/README.md) | `check`, `package`, `installer`, `set-version`, `release-key`, `sign-sums` |
 | [`src/lint`](src/lint/README.md) | `adr008`, `comments`, the file size sweep |
-| [`src/audit`](src/audit/README.md) | `install-audit`, `skin-audit`, `mod-audit`, `client-audit`, `client-dump` |
+| [`src/audit`](src/audit/README.md) | `install-audit`, `skin-audit`, `mod-audit`, `client-audit`, `client-dump`, `patch-check` |
 | [`src/probes`](src/probes/README.md) | the game and client probes |
 | [`src/testing`](src/testing/README.md) | `harness`, `smoke`, `fuzz` |
 
@@ -31,6 +31,7 @@ rather than an assumption.
 
 | Command | What it proves |
 | --- | --- |
+| `patch-check [--root <game>]` | The command to run after a game patch. Read-only against the installed game, one `[OK]` or `[FAIL]` line with the reason per check, non-zero exit on any failure: WAD version and entry types (`wad-types`), skin generation and placement of two skins through `wadalign-probe`, the `.bin` version of every champion's base skin, the sound bank version form sounds understand (a newer one fails; the older banks the game still ships are counted), and every champion, skin and form record that a table in `bullet-classic` names. It takes about a minute or two. It does not audit every skin (`skin-audit`) nor run the slow format round trips (`prop-roundtrip`, `mesh-roundtrip`) |
 | `wad-probe <filter…>` | Every matching entry in the game archives decodes |
 | `wad-types` | How many entries of each storage type the installed game uses |
 | `wad-writer-probe` | Copying real archives through the writer reproduces every entry |

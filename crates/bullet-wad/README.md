@@ -19,6 +19,7 @@ crate:
 - **BIN / PROP.** The game's property files. They also list the other `.bin` files they depend on.
 - **.fantome** and **.modpkg.** Mod packages.
 - **TEX / DDS** textures and **.skn** models, as far as Bullet needs them.
+- **.sco** text meshes, only to rewrite them as `.scb`.
 
 ## Segments
 
@@ -28,7 +29,7 @@ crate:
 | [`src/properties`](src/properties/README.md) | BIN/PROP parser, serializer and type conversion |
 | [`src/hashing`](src/hashing/README.md) | Path, property and content hashes, hash index |
 | [`src/textures`](src/textures/README.md) | TEX and DDS conversion |
-| [`src/meshes`](src/meshes/README.md) | Model submeshes |
+| [`src/meshes`](src/meshes/README.md) | Model submeshes and old text meshes |
 | [`src/simd`](src/simd/README.md) | AVX2 scanning and pixel kernels |
 
 `src/lib.rs` re-exports the modules flat (`bullet_wad::wad`, `bullet_wad::align`, `bullet_wad::prop`), and

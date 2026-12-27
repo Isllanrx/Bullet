@@ -10,7 +10,7 @@ player in the app state, plus an `LcuClient` other crates use to read and write 
 | --- | --- |
 | `client.rs` | REST client with a 5 second timeout per request |
 | `lockfile/` | Finds the client folder and the lockfile, falls back to the client's command line, builds the addresses, logs each outcome once |
-| `observer/` | The loop that waits for the client, syncs the initial state, follows events and reconnects |
+| `observer/` | The loop that waits for the client, syncs the initial state, follows events and reconnects; `held.rs` decides what survives a lost connection |
 | `request_log.rs` | Logs slow requests and the first failure of each kind |
 | `tls.rs` | TLS connector for the WebSocket, for the client's self-signed certificate |
 | `websocket.rs` | Event frames, subscribed topics and the reconnect delay |
@@ -23,6 +23,8 @@ player in the app state, plus an `LcuClient` other crates use to read and write 
 - Each problem is logged once, not on every retry. Waiting for a closed client must not fill the log.
 - A champion select read on connect fills the state before events arrive, so starting Bullet in the middle of one
   still works.
+- A lost connection keeps the champion, skin and phase. On reconnect another match id or no phase clears them, and
+  without a client or a running game they expire after two minutes.
 
 ## How it fails
 

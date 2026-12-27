@@ -188,6 +188,7 @@ pub fn report(
     let mut kept: Vec<(usize, String)> = Vec::new();
     let mut kept_bytes = 0u64;
     let mut unreferenced_total = 0usize;
+    let mut counted: HashSet<u64> = HashSet::new();
     for entry in entries {
         let kind = Kind::of(&entry.path);
         let size = entry.uncompressed_size as u64;
@@ -196,6 +197,9 @@ pub fn report(
         row.2 += size;
         if placed.contains(&entry.hash) {
             row.0 += 1;
+            continue;
+        }
+        if !counted.insert(entry.hash) {
             continue;
         }
         if unreferenced.contains(&entry.hash) {

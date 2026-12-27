@@ -19,7 +19,7 @@ mod tests;
 pub use copy::{
     learn_shared_sources, missing_space_mb, stage_missing, stage_paths, warm_shared_sources,
 };
-pub use index::staging_root;
+pub use index::{is_bullet_prepared_folder, staging_root};
 
 use copy::stage_now;
 use index::{

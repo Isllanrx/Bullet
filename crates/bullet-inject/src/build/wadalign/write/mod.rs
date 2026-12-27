@@ -1,7 +1,7 @@
 mod recovery;
 pub mod staging;
 
-pub use recovery::{restore_from_disk, scan_unrestored};
+pub use recovery::{recovery_record_pending, restore_from_disk, scan_unrestored};
 
 use super::patch::{SlotPatch, WadAlignPatch};
 use super::plan::Placement;

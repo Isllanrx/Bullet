@@ -25,7 +25,7 @@ exactly the slot's stored size.
 | `align/chunk/cache.rs` | Aligned chunks kept in memory (64 MiB) and on disk (`wad_chunks_v1`, 512 MiB) |
 | `align/chunk/fit/` | Compression ladder; `warm.rs` remembers per slot the level that fit (`wad_levels_v1.txt`) |
 | `align/chunk/stats.rs` | Per-thread counters of calls, cache hits and time |
-| `align/constructions/` | Where in the chunk the 8 bytes that force the checksum can be solved |
+| `align/constructions/` | Picks where the 16 or 32 solved bytes of an aligned chunk go, so the frame before them gets the most room: two 16-byte windows at the start of two tail stripes, a window in the last full block, the last 32 bytes, or the upper 32 bytes of the latest tail stripe that ends before the final stripe (a 262-byte slot then takes a 160-byte prefix instead of 64); `lanes.rs` solves the 32-byte windows |
 | `align/bnk/` | Wwise banks: pad the header, retarget the bank id to the target path |
 | `align/frame/` | Tells where a zstd frame ends and whether a slot holds a Bullet patch |
 | `align/xxh3.rs`, `align/xxh3_asm.rs` | XXH3 internals used by the solver, with an AVX2 path and a scalar fallback |
@@ -41,6 +41,9 @@ exactly the slot's stored size.
 - An aligned chunk is accepted only if its XXH3 equals the slot's and it decodes to the payload, also when it
   comes from the cache.
 - Slots under 241 bytes, and entries split in subchunks, are never offered as slots.
+- A padded sound bank keeps its media aligned. Every bank of the game starts the payload of its `DATA` section on a
+  16-byte offset. A bank is grown to its slot inside `BKHD` as far as keeps that offset, and the bytes left over,
+  fewer than 16, go to the end of `DATA`.
 - Large payloads stay in one zstd frame: the string table only fits its slot with long-distance matching, and
   independent smaller frames did not fit.
 

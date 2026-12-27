@@ -1,17 +1,18 @@
 # bullet-wad: meshes
 
 Reads the parts of a `.skn` model that Bullet needs: the submesh names, and a way to drop the last submesh when a
-model is slightly too large for a slot.
+model is slightly too large for a slot. It also rewrites an old text mesh (`.sco`) as a binary one (`.scb`).
 
 ## In and out
 
-In: `.skn` bytes. Out: whether they are a model, the submesh names, or a shorter model.
+In: `.skn` or `.sco` bytes. Out: whether they are a model, the submesh names, a shorter model, or `.scb` bytes.
 
 ## Modules
 
 | Module | Purpose |
 | --- | --- |
 | `skn.rs` | `is_skn`, `submesh_names`, `trim_skn_to_fit` |
+| `sco.rs` | `is_sco`, `sco_to_scb`. The game ships no `.sco` mesh; the result is the `r3d2Mesh` 3.2 layout of `.scb` |
 
 ## Rules that must not break
 
@@ -23,12 +24,13 @@ In: `.skn` bytes. Out: whether they are a model, the submesh names, or a shorter
 
 ## How it fails
 
-No log lines. `submesh_names` returns an empty list and `trim_skn_to_fit` returns `None`. The caller decides what
-to report.
+No log lines. `submesh_names` returns an empty list, `trim_skn_to_fit` returns `None` and `sco_to_scb` returns
+`WadError::InvalidMesh`. The caller decides what to report.
 
 ## Tests
 
-`skn/tests.rs` covers the trim conditions, every truncation and malformed headers.
+`skn/tests.rs` covers the trim conditions, every truncation and malformed headers; `sco/tests.rs` covers the
+conversion and broken input.
 
 ```powershell
 cargo test -p bullet-wad skn

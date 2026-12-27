@@ -19,9 +19,37 @@ and, on spawn, an `OverlayProcess` whose shutdown puts things back.
 | `ltk_off.rs` | The same interface without the feature: nothing is discovered or started |
 | `on_disk/mod.rs` | `spawn_on_disk`: clean up, plan, write, hand back the session |
 | `on_disk/plan.rs` | Uses a kept plan or plans now; decides when a plan is kept |
-| `on_disk/compose/` | Builds one patch from one kept plan per independent mod |
+| `on_disk/compose/` | Builds one patch from one kept plan per independent mod; `late.rs` plans the skin name of the loading screen on its own thread |
 | `on_disk/restore/` | Places the prepared game files and puts the originals back |
-| `on_disk/warm.rs` | `warm_plan`: plans a pick before the arm without writing to the game |
+| `on_disk/restore/uninstall.rs` | The `bullet.exe --uninstall-cleanup` action |
+| `on_disk/warm.rs` | `warm_plan` and `warm_spare`: plan before the arm without writing to the game |
+
+## Plans and warm-up
+
+`compose` puts a patch together from one kept plan for each independent mod, so adding a map or a font to a ready skin
+plans nothing again. Only the missing part is planned, away from the slots the others already use. Mods that change
+the same game archive, or that write the same slot, are planned together.
+
+Recompressing the game text for the loading-screen name took 9 to 18 s on one user's PC. An arm therefore waits for
+that plan at most 3 s after the skins are ready and applies them without it. A warm-up waits for as long as it takes,
+and one that is cut short leaves the work to the arm.
+
+`warm_plan` plans a pick without restoring anything or touching the game's files, keeps the plan for the arm, then
+copies the archives the plan touches that have no prepared copy. One plan runs at a time, and nothing is copied while a
+game process exists or an arm runs. `warm_spare`, for a mod that is installed but not selected, only plans: it copies
+nothing and keeps the plan ranked below every selected one until an arm reads it.
+
+## Uninstall cleanup
+
+`--uninstall-cleanup` puts the game's original files back, then deletes `_bullet_sources` only when the folder carries
+Bullet's file index, never following links.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Clean |
+| 2 | The game is open |
+| 3 | Originals not restored; the record and the copies stay |
+| 4 | Originals back, but a copies folder stayed |
 
 ## Selection
 

@@ -14,7 +14,7 @@ time of each slow step.
 
 | Module | What it holds |
 | --- | --- |
-| `cli.rs` | Command-line modes that exit before the app starts (`--native-diagnostics`, macOS patcher) |
+| `cli.rs` | Command-line modes that exit before the app starts (`--native-diagnostics`, `--uninstall-cleanup`, macOS patcher) |
 | `startup/sealed/` | Restarts Bullet elevated when the client runs elevated and its lockfile cannot be read |
 | `startup/star_gate/` | GitHub sign-in (device flow), the star check and its saved verification |
 | `startup/injector.rs` | Chooses the provider at start, restores files a previous session left patched, refuses to start without a usable provider |
@@ -22,6 +22,7 @@ time of each slow step.
 | `startup/reports.rs` | Startup reports: profile, folders, settings, game build, engine files, retired files |
 | `startup/update.rs` | The update question, the fallback to the download page, running the verified installer after shutdown |
 | `tray/panel.rs` | Control panel links and tray events |
+| `tray/facts.rs` | The system facts the control panel shows (autostart, tools, game, elevated League), read off the interface thread: the last value is returned at once and one probe refreshes it while the panel asks |
 | `tray/repair.rs` | Repair skins, repair client, reset defaults, mark a problem, export diagnostics |
 | `tray/tasks.rs` | Tray status, notices, update checks, activation listener, dropped-log monitor |
 

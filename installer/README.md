@@ -7,7 +7,8 @@ in `dist\installer`.
 
 | File | What it does |
 | --- | --- |
-| `bullet.iss` | The whole installer and uninstaller |
+| `bullet.iss` | The installer and the uninstall steps |
+| `uninstall.iss` | Included by `bullet.iss`: developer mode, putting the game files back and removing the record |
 | `Languages/` | Translations that do not ship with Inno Setup |
 
 ## What it installs
@@ -19,8 +20,8 @@ notices and `party.json`, under `Program Files\Bullet`. It needs administrator r
 
 - A Start menu entry, an optional desktop icon and an optional "start with Windows" entry (off by default).
 - Removes compatibility layer flags set on `bullet.exe`.
-- Sets `AllowDevelopmentWithoutDevLicense` to 1, which turns on Windows developer mode. The uninstaller does not
-  turn it back off.
+- Sets `AllowDevelopmentWithoutDevLicense` to 1, which turns on Windows developer mode. The uninstaller turns it
+  off again only when the setup recorded that it turned it on.
 - Removes an older per-user copy in `%LOCALAPPDATA%\Programs\Bullet`.
 
 ## Rules that must not break
@@ -28,6 +29,8 @@ notices and `party.json`, under `Program Files\Bullet`. It needs administrator r
 - The `AppId` never changes: updates and `install-audit` find the installed copy by it.
 - `tools\` is emptied before the new files are copied, so no old tool stays behind.
 - Uninstalling keeps `library`, `skins` and `custom_mods` unless the user says yes. A silent uninstall keeps them.
+- Uninstalling runs `bullet.exe --uninstall-cleanup` to put the game's original files back. The `state` and `logs`
+  folders are removed only when that succeeded; otherwise the user is told and the record and prepared copies stay.
 - A silent update started with `/relaunch=1` reopens Bullet, including the previous version when the update fails.
 - A silent install does not write the language file, so the app keeps the language the user already has.
 

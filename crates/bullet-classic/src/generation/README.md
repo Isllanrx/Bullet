@@ -17,7 +17,7 @@ and the output mods folder. Out: a mod folder (`WAD/`, `META/info.json`), here `
 | 7 | `store/state_variants.rs` | Looks the game picks by skin id while a spell lasts |
 | 8 | `store/standard/special_look.rs` | Looks no game file explains, from fixed tables checked against the install |
 | 9 | `store/standard/own_graph.rs` | A changed animation graph gets its own key and file, so the game's copy cannot replace it |
-| 10 | `generator/baseskin/` | The slot-0 bin takes the default skin's name, mesh, skeleton and audio identity; voice banks are merged |
+| 10 | `generator/baseskin/` | The slot-0 bin takes the default skin's name, mesh, skeleton and audio identity; voice banks are merged, and `candidates.rs` makes the skin's sounds answer to the names the default skin plays them by |
 | 11 | `generator/rift/characters.rs` | Companions (pets, summons, forms) found in the champion's bins; each repeats steps 4 and 10, a chroma without one borrows its parent's |
 | 12 | `generator/slots/record/`, `generator/publish.rs` | The facts of each bin go to `META/manifest.json`; the `.partial` folder is renamed into place |
 

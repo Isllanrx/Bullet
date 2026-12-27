@@ -7,8 +7,8 @@ this crate, so the rest of Bullet can be read and tested as ordinary Rust.
 
 At startup this crate answers the practical questions:
 
-- **Where is the game?** A running game or client process, then the Riot Client metadata, then the folder the user
-  chose, then the folder last seen. Bullet never assumes a drive letter, folder name, region or language.
+- **Where is the game?** A running game or client process, then the folder the user chose, then the one the Riot
+  Client registered, then the folder last seen. Bullet never assumes a drive letter, folder name, region or language.
 - **Where does Bullet keep its data?** Under the signed-in user's `%LOCALAPPDATA%\Bullet`. The user is resolved
   through the Windows API, not a guessed path.
 - **Where are the engine files?** `BULLET_TOOLS_DIR`, `tools` beside the executable, the install folder and the

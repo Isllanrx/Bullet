@@ -18,8 +18,8 @@ client window position, the client's settings.
 
 ## Rules that must not break
 
-- The game folder comes from discovery, in this order: a running game or client process, Riot Client metadata, the
-  folder the user chose, the folder last seen. Never a fixed drive letter.
+- The game folder comes from discovery, in this order: a running game or client process, the folder the user chose,
+  the one the Riot Client registered, the folder last seen. Never a fixed drive letter.
 - A folder counts only with the game executable and its `DATA` folder.
 - Engine files are looked for in `BULLET_TOOLS_DIR`, `tools` beside the executable, the install folder's `tools`
   and the data folder's `tools`.

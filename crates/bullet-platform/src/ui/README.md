@@ -29,6 +29,13 @@ In: view data from `bullet-app`, the client's language. Out: Slint windows, the 
 | `pages/views.rs` | View data shared by the pages |
 | `desktop/tray/`, `dialog.rs`, `shell.rs`, `clipboard.rs`, `hotkey.rs` | Tray, native dialogs, opening pages and folders, clipboard, the mark-a-problem shortcut (Ctrl+Shift+B, during a match) |
 
+## Window and tray behavior
+
+- The selection window keeps its size in logical pixels and scales it by the DPI of the monitor the client is on.
+- A window the user hid stays hidden while the client only moves. It comes back with the next champion, when the
+  client is minimized and restored, or in the next champion select.
+- The tray icon is added again on `TaskbarCreated`, which the elevated process lets through the message filter.
+
 ## Adding a text
 
 1. Add a field to `Text` in `src/ui/locale/i18n/mod.rs`.
