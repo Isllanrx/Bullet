@@ -69,6 +69,48 @@ fn an_entry_no_bin_names_is_still_offered_a_slot() {
 }
 
 #[test]
+fn an_sco_mesh_is_borrowed_as_the_scb_its_donor_path_names() {
+    let mut pool = pool_with(16384, 65536, "data/host.scb");
+    let sco = b"[ObjectBegin]\nVerts= 3\n0 0 0\n1 0 0\n0 1 0\nFaces= 1\n3 0 1 2 m 0 0 1 0 0 1\n";
+    let entries = [entry(
+        "data/mesh.sco",
+        0x5C0,
+        sco,
+        Some("Champions/Ahri.wad.client"),
+    )];
+
+    let outcome = host_overflow(
+        &mut pool,
+        &entries.iter().collect::<Vec<_>>(),
+        &std::sync::atomic::AtomicBool::new(false),
+    );
+
+    assert!(outcome.skipped.is_empty());
+    let slot = zstd::decode_all(&outcome.placements[0].1.chunk[..]).unwrap();
+    assert!(slot.starts_with(&bullet_wad::sco_to_scb(sco).unwrap()));
+}
+
+#[test]
+fn a_mesh_donor_lends_its_slot_to_meshes_only() {
+    let mut pool = pool_with(16384, 65536, "data/host.SCB");
+    let entries = [entry(
+        "data/new.tex",
+        0xABCD,
+        &[3u8; 2048],
+        Some("Champions/Ahri.wad.client"),
+    )];
+
+    let outcome = host_overflow(
+        &mut pool,
+        &entries.iter().collect::<Vec<_>>(),
+        &std::sync::atomic::AtomicBool::new(false),
+    );
+
+    assert!(outcome.placements.is_empty());
+    assert_eq!(outcome.skipped.len(), 1);
+}
+
+#[test]
 fn host_overflow_places_and_records_redirect() {
     let mut pool = pool_with(16384, 262144, "data/host.tex");
     let entries = [entry(

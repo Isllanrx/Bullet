@@ -77,6 +77,11 @@ patch.
 - **Writes are atomic and sequential.** `X.wad.client` is written as `X.wad.client.partial` first; payloads read
   from files are laid out in file and offset order so reads stay sequential. Audio banks (`.bnk`, `.wpk`) are
   stored uncompressed like the game stores them; `r3d2` followed by a model or animation tag is not audio.
+- **A padded sound bank keeps its media aligned.** Every bank of the game starts the payload of its `DATA` section
+  on a 16-byte offset. A bank is grown to its slot inside `BKHD` as far as keeps that offset, and the bytes left
+  over, fewer than 16, go to the end of `DATA`.
+- **Text meshes are converted.** The game ships no `.sco` mesh; `sco_to_scb` rewrites one as the `r3d2Mesh` 3.2
+  layout of `.scb`.
 
 ## Testing
 

@@ -60,33 +60,25 @@ impl BankDonor {
     }
 }
 
-pub const SHARED_MAP_EVENTS_DONORS: [&str; 2] = [
-    "assets/sounds/wwise2016/sfx/shared/items_sightward_skin09_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/env_map11_bloom2025_events.bnk",
-];
+const BLOOM_EVENTS_DONOR: &str =
+    "assets/sounds/wwise2016/sfx/shared/env_map11_bloom2025_events.bnk";
+const RUBY_EVENTS_DONOR: &str =
+    "assets/sounds/wwise2016/sfx/shared/mode_ruby_global_sfx_events.bnk";
+const JADE_EVENTS_DONOR: &str = "assets/sounds/wwise2016/sfx/shared/mode_jade_sfx_events.bnk";
+const SLIME_EVENTS_DONOR: &str = "assets/sounds/wwise2016/sfx/shared/mode_slime2018_sfx_events.bnk";
+const MAP14_EVENTS_DONOR: &str = "assets/sounds/wwise2016/sfx/shared/env_map14_sfx_events.bnk";
 
-pub const MAP11_EVENTS_DONORS: [&str; 3] = [
-    "assets/sounds/wwise2016/sfx/shared/mode_ruby_global_sfx_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/items_sightward_skin09_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/env_map11_bloom2025_events.bnk",
+pub const WARD_SKIN_EVENTS_DONORS: [&str; 1] =
+    ["assets/sounds/wwise2016/sfx/shared/items_sightward_skin09_events.bnk"];
+pub const MAP11_FEATURE_EVENTS_DONORS: [&str; 2] = [RUBY_EVENTS_DONOR, BLOOM_EVENTS_DONOR];
+pub const MAP12_FEATURE_EVENTS_DONORS: [&str; 4] = [
+    JADE_EVENTS_DONOR,
+    SLIME_EVENTS_DONOR,
+    BLOOM_EVENTS_DONOR,
+    MAP14_EVENTS_DONOR,
 ];
-
-pub const MAP12_EVENTS_DONORS: [&str; 5] = [
-    "assets/sounds/wwise2016/sfx/shared/mode_jade_sfx_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/mode_slime2018_sfx_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/items_sightward_skin09_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/env_map11_bloom2025_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/env_map14_sfx_events.bnk",
-];
-
-const MAP11_ONLY_EVENTS_DONORS: [&str; 1] =
-    ["assets/sounds/wwise2016/sfx/shared/mode_ruby_global_sfx_events.bnk"];
-
-const MAP12_ONLY_EVENTS_DONORS: [&str; 3] = [
-    "assets/sounds/wwise2016/sfx/shared/mode_jade_sfx_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/mode_slime2018_sfx_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/env_map14_sfx_events.bnk",
-];
+const MAP453_FEATURE_EVENTS_DONORS: [&str; 3] =
+    [SLIME_EVENTS_DONOR, BLOOM_EVENTS_DONOR, MAP14_EVENTS_DONOR];
 
 fn add_donor(
     out: &mut Vec<BankDonor>,
@@ -274,27 +266,26 @@ pub fn discover_bank_donors_for_map(
         }
     }
 
-    let donor_map = donor_map(map_id);
-    let primary_map = match donor_map {
-        12 => "map12",
-        30 => "map30",
-        453 => "map453",
-        _ => "map11",
+    let (primary_map, features): (&str, &[&str]) = match donor_map(map_id) {
+        12 => ("map12", &MAP12_FEATURE_EVENTS_DONORS),
+        30 => ("map30", &[BLOOM_EVENTS_DONOR]),
+        453 => ("map453", &MAP453_FEATURE_EVENTS_DONORS),
+        _ => ("map11", &MAP11_FEATURE_EVENTS_DONORS),
     };
-
-    if hosts.contains_key(primary_map) {
-        collector.collect_map_list(primary_map, &SHARED_MAP_EVENTS_DONORS, 2);
+    let lenders: &[(&str, &[&str])] = if hosts.contains_key(primary_map) {
+        &[(primary_map, features)]
     } else {
-        for fallback in ["map11", "map12"] {
-            collector.collect_map_list(fallback, &SHARED_MAP_EVENTS_DONORS, 2);
-        }
+        &[
+            ("map11", &[BLOOM_EVENTS_DONOR]),
+            ("map12", &[BLOOM_EVENTS_DONOR]),
+        ]
+    };
+    for (mount, features) in lenders {
+        collector.collect_map_list(mount, features, 2);
+        collector.collect_map_list(mount, &WARD_SKIN_EVENTS_DONORS, 3);
     }
-
-    match donor_map {
-        12 => collector.collect_map_list("map12", &MAP12_ONLY_EVENTS_DONORS, 3),
-        453 => collector.collect_map_list("map453", &MAP12_ONLY_EVENTS_DONORS, 3),
-        30 => collector.collect_map_list("map30", &SHARED_MAP_EVENTS_DONORS, 3),
-        _ => collector.collect_map_list("map11", &MAP11_ONLY_EVENTS_DONORS, 3),
+    if primary_map == "map453" {
+        collector.collect_map_list("map453", &[JADE_EVENTS_DONOR], 4);
     }
 
     collector

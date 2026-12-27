@@ -3,21 +3,23 @@ use super::super::stats::{self, entry_name};
 use super::assign::{Item, Refusal, host_items};
 use super::banks::{host_bank, is_bank};
 use super::pool::{BorrowSlot, CandidatePool};
+use bullet_wad::error::WadError;
 use bullet_wad::hash::content_checksum;
 use bullet_wad::prop::is_prop;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tracing::debug;
+use tracing::{debug, warn};
 
 const TEX_SIGNATURE: &[u8; 4] = b"TEX\0";
 const DDS_SIGNATURE: &[u8; 4] = b"DDS ";
+const SCB_SIGNATURE: &[u8] = b"r3d2Mesh";
 const MESH_SIGNATURES: [&[u8]; 4] = [
     &[0x33, 0x22, 0x11, 0x00],
     &[0x74, 0x27, 0x00, 0x00],
     b"r3d2sklt",
-    b"r3d2Mesh",
+    SCB_SIGNATURE,
 ];
 const ANIMATION_SIGNATURES: [&[u8]; 2] = [b"r3d2anmd", b"r3d2canm"];
 
@@ -79,11 +81,21 @@ fn rank(payload: &[u8]) -> Rank {
     }
 }
 
-fn hostable_payload(raw: &[u8]) -> Option<Vec<u8>> {
+fn hostable_payload(raw: &[u8]) -> Result<Vec<u8>, WadError> {
     if raw.starts_with(TEX_SIGNATURE) {
-        return bullet_wad::tex_to_dds(raw).ok();
+        return bullet_wad::tex_to_dds(raw);
     }
-    Some(raw.to_vec())
+    if bullet_wad::is_sco(raw) {
+        return bullet_wad::sco_to_scb(raw);
+    }
+    Ok(raw.to_vec())
+}
+
+fn donor_extension<'a>(content: &'a Content<'_>) -> Option<&'a str> {
+    if content.payload.starts_with(SCB_SIGNATURE) {
+        return Some("scb");
+    }
+    extension(&content.entries[0].path)
 }
 
 impl BorrowOutcome {
@@ -182,9 +194,17 @@ fn unique_contents<'a>(
             contents[at].entries.push(entry);
             continue;
         }
-        let Some(payload) = hostable_payload(&raw) else {
-            outcome.refuse(entry, Refusal::NoFit);
-            continue;
+        let payload = match hostable_payload(&raw) {
+            Ok(payload) => payload,
+            Err(error) => {
+                warn!(
+                    path = %entry_name(entry),
+                    %error,
+                    "Mod file not converted for a donor slot; it stays out"
+                );
+                outcome.refuse(entry, Refusal::NoFit);
+                continue;
+            }
         };
         known.insert(key, contents.len());
         contents.push(Content {
@@ -222,7 +242,7 @@ pub fn host_overflow(
         .iter()
         .map(|content| Item {
             payload: &content.payload,
-            ext: extension(&content.entries[0].path),
+            ext: donor_extension(content),
             dummy_index: pool.next_dummy(),
         })
         .collect();
