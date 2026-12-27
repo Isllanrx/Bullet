@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Barrier, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::super::super::late::{self, Job, LATE_MOD, plan_in_time};
@@ -89,7 +89,12 @@ fn a_game_about_to_start_never_waits_for_the_name() {
         Some(3 * second)
     );
     assert_eq!(time(20, 1), Some(8 * second));
-    assert_eq!(time(10, 1), Some(7 * second), "all the time left is used");
+    assert_eq!(
+        time(10, 1),
+        Some(5 * second),
+        "a longer wait keeps twice the time of the arm"
+    );
+    assert_eq!(time(7, 1), Some(3 * second), "never less than before");
     assert_eq!(time(5, 1), Some(2 * second), "the arm keeps its own time");
     assert_eq!(time(4, 3), None, "a slow plan needs that time again");
     assert_eq!(time(0, 0), None);
@@ -173,4 +178,25 @@ fn a_warm_up_waiting_for_the_name_leaves_the_plans_free_for_an_arm() {
         let ended = warm.join().expect("warm-up");
         assert!(matches!(ended, Err(InjectError::Cancelled)));
     });
+}
+
+#[test]
+fn two_starts_at_the_same_time_share_one_name() {
+    let (fixture, _turn) = with_a_name("one_name");
+    let (game, mods) = (fixture.game(), fixture.mods());
+    let together = Barrier::new(2);
+    let start = || {
+        together.wait();
+        late::start(&game, &mods, &AtomicBool::new(false)).expect("job")
+    };
+    let (early, arm) = std::thread::scope(|scope| {
+        let early = scope.spawn(start);
+        let arm = scope.spawn(start);
+        (early.join().expect("early"), arm.join().expect("arm"))
+    });
+    assert!(
+        Arc::ptr_eq(&early, &arm),
+        "the later start must not stop the earlier one"
+    );
+    late::stop();
 }

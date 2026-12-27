@@ -260,7 +260,8 @@ impl OverlaySession {
             {
                 members.push(me.to_owned());
             }
-            for peer in &state.kept_party_peers() {
+            let kept = state.kept_party_peers();
+            for peer in &kept {
                 let name = peer.display_name.trim();
                 members.push(if name.is_empty() {
                     format!("Player #{}", peer.member_id % 1000)
@@ -268,7 +269,7 @@ impl OverlaySession {
                     name.to_owned()
                 });
             }
-            while members.len() + state.party_removed.len() < connected {
+            while members.len() + state.party_peers.len() - kept.len() < connected {
                 members.push(format!("Player #{}", members.len() + 1));
             }
         }
