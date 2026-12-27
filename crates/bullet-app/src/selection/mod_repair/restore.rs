@@ -46,6 +46,7 @@ pub fn restore_originals(roots: &[PathBuf], state_dir: &Path) -> RestoreOutcome 
                 continue;
             }
             let (moved, failed) = put_back(root, &originals, &backups);
+            let whole = failed.is_empty();
             outcome.failed.extend(failed);
             if moved == 0 {
                 continue;
@@ -53,9 +54,12 @@ pub fn restore_originals(roots: &[PathBuf], state_dir: &Path) -> RestoreOutcome 
             verdicts.mods.remove(&key);
             verdicts.written.remove(&key);
             if let Some(current) = package_stamp(&path, package) {
+                if !whole {
+                    verdicts.written.insert(key.clone(), current.clone());
+                }
                 verdicts.kept_original.insert(key, current);
             }
-            outcome.restored += 1;
+            outcome.restored += usize::from(whole);
         }
     }
     save_verdicts(&verdicts_path, &verdicts);
