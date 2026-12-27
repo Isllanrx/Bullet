@@ -1,11 +1,15 @@
 use bullet_core::party::TeamMember;
 use bullet_core::phase::GamePhase;
 use bullet_core::selection::{ChampionId, SkinId};
-use bullet_core::state::{StateSender, set_champion, set_phase, set_selected_skin, set_team};
+use bullet_core::state::{
+    StateSender, set_champion, set_game_expected_by, set_hovered_champion, set_phase,
+    set_selected_skin, set_team,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::error::LcuError;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use tracing::{debug, info, warn};
 
@@ -21,6 +25,9 @@ pub struct ChampSelectPlayer {
     pub champion_id: ChampionId,
 
     pub selected_skin_id: SkinId,
+
+    #[serde(default)]
+    pub champion_pick_intent: ChampionId,
 
     pub assigned_position: Option<String>,
 
@@ -50,6 +57,8 @@ pub struct ChampSelectAction {
     pub action_type: String,
     #[serde(default)]
     pub completed: bool,
+    #[serde(default)]
+    pub champion_id: ChampionId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +96,21 @@ impl ChampSelectSession {
     pub fn local_selection(&self) -> Result<(ChampionId, SkinId), LcuError> {
         let player = self.local_player().ok_or(LcuError::LocalPlayerNotFound)?;
         Ok((player.champion_id, player.selected_skin_id))
+    }
+
+    #[must_use]
+    pub fn hovered_champion(&self) -> Option<ChampionId> {
+        let player = self.local_player().filter(|p| p.champion_id == 0)?;
+        self.local_pick_action()
+            .map(|action| action.champion_id)
+            .filter(|champion| *champion > 0)
+            .or(Some(player.champion_pick_intent))
+            .filter(|champion| *champion > 0)
+    }
+
+    fn time_left(&self) -> Option<Duration> {
+        let left = self.timer.as_ref()?.adjusted_time_left_in_phase;
+        u64::try_from(left).ok().map(Duration::from_millis)
     }
 
     #[must_use]
@@ -128,6 +152,7 @@ pub fn apply_session_to_state(state_tx: &StateSender, session: &ChampSelectSessi
         );
     }
     set_team(state_tx, local_puuid, team);
+    set_hovered_champion(state_tx, session.hovered_champion());
 
     match session.local_selection() {
         Ok((champ_id, skin_id)) => {
@@ -166,6 +191,9 @@ pub fn apply_session_to_state(state_tx: &StateSender, session: &ChampSelectSessi
                         .map(|t| t.adjusted_time_left_in_phase),
                     "Champ select entered finalization"
                 );
+                if let Some(left) = session.time_left() {
+                    set_game_expected_by(state_tx, Instant::now() + left);
+                }
                 set_phase(state_tx, GamePhase::Finalization);
             }
         }
@@ -242,6 +270,55 @@ mod tests {
         assert_eq!(state.champion_id, Some(21));
         assert_eq!(state.selected_skin_id, Some(21069));
         assert_eq!(state.phase, GamePhase::Finalization);
+        assert_eq!(state.hovered_champion, None);
+        let left = state
+            .game_expected_by
+            .expect("the timer says when the game starts")
+            .saturating_duration_since(Instant::now());
+        assert!(left <= Duration::from_secs(12) && left > Duration::from_secs(5));
+        assert_eq!(state.game_starts_by(), state.game_expected_by);
+        drop(state);
+        set_phase(&tx, GamePhase::Reconnect);
+        assert_eq!(
+            rx.borrow().game_starts_by(),
+            None,
+            "a reconnect has no deadline"
+        );
+    }
+
+    #[test]
+    fn a_champion_pointed_at_is_known_before_it_is_locked() {
+        let session = |champion: u32, intent: u32, action: u32| -> ChampSelectSession {
+            serde_json::from_value(serde_json::json!({
+                "localPlayerCellId": 0,
+                "myTeam": [{
+                    "cellId": 0,
+                    "championId": champion,
+                    "championPickIntent": intent,
+                    "selectedSkinId": 0
+                }],
+                "actions": [[{
+                    "id": 0,
+                    "actorCellId": 0,
+                    "type": "pick",
+                    "completed": champion > 0,
+                    "championId": action
+                }]]
+            }))
+            .expect("valid session")
+        };
+        assert_eq!(session(0, 0, 0).hovered_champion(), None);
+        assert_eq!(session(0, 107, 0).hovered_champion(), Some(107));
+        assert_eq!(session(0, 107, 235).hovered_champion(), Some(235));
+        assert_eq!(session(235, 0, 235).hovered_champion(), None);
+
+        let (tx, rx) = new_state_channel();
+        apply_session_to_state(&tx, &session(0, 107, 0));
+        assert_eq!(rx.borrow().hovered_champion, Some(107));
+        assert_eq!(rx.borrow().champion_id, None);
+        apply_session_to_state(&tx, &session(107, 0, 107));
+        assert_eq!(rx.borrow().hovered_champion, None);
+        assert_eq!(rx.borrow().champion_id, Some(107));
     }
 
     #[test]

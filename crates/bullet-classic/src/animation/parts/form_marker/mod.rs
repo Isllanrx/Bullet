@@ -55,6 +55,11 @@ fn name_bytes(name: &str) -> Option<[u8; PART_NAME]> {
 }
 
 #[must_use]
+pub fn parts_over_limit(skn: &[u8], added: usize) -> usize {
+    count(skn, 8).map_or(0, |parts| (parts + added).saturating_sub(MAX_PARTS))
+}
+
+#[must_use]
 pub fn add_parts(skn: &[u8], markers: &[String], copies: &[(String, String)]) -> Option<Vec<u8>> {
     if (markers.is_empty() && copies.is_empty())
         || count(skn, 0)? != SKN_MAGIC as usize
@@ -80,7 +85,7 @@ pub fn add_parts(skn: &[u8], markers: &[String], copies: &[(String, String)]) ->
     let added = markers.len() * MARKER_VERTICES;
     let new_parts = parts + copies.len() + markers.len();
     if new_parts > MAX_PARTS
-        || vertex_count + added > MAX_VERTICES
+        || (!relative_indices && vertex_count + added > MAX_VERTICES)
         || !(52..=72).contains(&vertex_size)
         || vertices_end > skn.len()
     {
@@ -209,6 +214,36 @@ pub fn hide_at_start(skin_bin: &[u8], names: &[String]) -> Result<Option<Vec<u8>
     let joined = hidden
         .split_whitespace()
         .chain(names.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let Some(value) = string_value(&joined) else {
+        return Ok(None);
+    };
+    tree::set_field(mesh, h("initialSubmeshToHide"), value);
+    file.entries[at].body = tree::write_fields(&fields).map_err(bin_error)?;
+    serialize_prop_file(&file).map(Some).map_err(bin_error)
+}
+
+pub fn show_at_start(skin_bin: &[u8], names: &[String]) -> Result<Option<Vec<u8>>, ClassicError> {
+    let mut file = parse_prop_file(skin_bin).map_err(bin_error)?;
+    let Some(at) = file
+        .entries
+        .iter()
+        .position(|e| e.class_hash == h(SKIN_CLASS))
+    else {
+        return Ok(None);
+    };
+    let mut fields = tree::parse_fields(&file.entries[at].body).map_err(bin_error)?;
+    let Some(mesh) = mesh_fields(&mut fields) else {
+        return Ok(None);
+    };
+    let hidden = tree::field(mesh, h("initialSubmeshToHide"))
+        .and_then(text)
+        .unwrap_or_default();
+    let joined = hidden
+        .split([' ', ','])
+        .filter(|part| !part.is_empty())
+        .filter(|part| !names.iter().any(|name| name.eq_ignore_ascii_case(part)))
         .collect::<Vec<_>>()
         .join(" ");
     let Some(value) = string_value(&joined) else {

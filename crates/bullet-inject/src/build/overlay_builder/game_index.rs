@@ -81,6 +81,7 @@ pub fn get_or_index_game(game_dir: &Path) -> Result<Arc<GameIndexMap>, InjectErr
                 "Game WADs indexed"
             );
             if unreadable > 0 || !unlisted.is_empty() {
+                crate::wadalign::stats::failed(crate::wadalign::stats::Failure::GameRead);
                 return Ok(Arc::new(index));
             }
             if let Some(file) = saved {

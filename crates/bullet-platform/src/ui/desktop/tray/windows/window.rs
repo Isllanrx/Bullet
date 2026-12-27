@@ -6,9 +6,10 @@ use windows::Win32::UI::Shell::{
     NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, HICON, IDI_APPLICATION, LoadIconW, MF_DISABLED,
-    MF_GRAYED, MF_SEPARATOR, MF_STRING, PostQuitMessage, RegisterClassW, SetForegroundWindow,
+    AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON,
+    IDI_APPLICATION, LoadIconW, MF_DISABLED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSGFLT_ALLOW,
+    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
     SetMenuDefaultItem, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
     WINDOW_EX_STYLE, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP,
     WNDCLASSW, WS_OVERLAPPED,
@@ -21,6 +22,40 @@ struct TrayState {
     status_text: String,
     status_shared: Arc<std::sync::Mutex<String>>,
     balloon_shared: Arc<std::sync::Mutex<Option<Balloon>>>,
+    taskbar_created: u32,
+}
+
+pub(super) fn restores_icon(msg: u32, taskbar_created: u32) -> bool {
+    taskbar_created != 0 && msg == taskbar_created
+}
+
+fn watch_taskbar(hwnd: HWND) -> u32 {
+    let message = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    if message == 0 {
+        warn!(
+            error = %windows::core::Error::from_thread(),
+            "TaskbarCreated could not be registered; the tray icon is lost if Explorer restarts"
+        );
+    } else if let Err(e) = unsafe { ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, None) }
+    {
+        warn!(error = %e, "TaskbarCreated is filtered; the tray icon is lost if Explorer restarts");
+    }
+    message
+}
+
+fn add_icon(nid: &NOTIFYICONDATAW) {
+    unsafe {
+        if Shell_NotifyIconW(NIM_ADD, nid).as_bool() {
+            info!("Tray icon added");
+        } else if Shell_NotifyIconW(NIM_MODIFY, nid).as_bool() {
+            debug!("The tray icon was already there");
+        } else {
+            warn!(
+                error = %windows::core::Error::from_thread(),
+                "Shell_NotifyIcon refused to add the tray icon; Bullet will run without one"
+            );
+        }
+    }
 }
 
 pub(super) fn run_tray_message_loop(
@@ -101,16 +136,8 @@ pub(super) fn run_tray_message_loop(
     let initial_tip = format!("Bullet v{}: {}", crate::version::display_version(), title);
     fill_wide(&mut nid.szTip, &initial_tip);
 
-    unsafe {
-        if Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
-            info!("Tray icon added");
-        } else {
-            warn!(
-                error = %windows::core::Error::from_thread(),
-                "Shell_NotifyIcon refused to add the tray icon; Bullet will run without one"
-            );
-        }
-    }
+    let taskbar_created = watch_taskbar(hwnd);
+    add_icon(&nid);
 
     let mut state = Box::new(TrayState {
         nid,
@@ -118,6 +145,7 @@ pub(super) fn run_tray_message_loop(
         status_text: title,
         status_shared,
         balloon_shared,
+        taskbar_created,
     });
 
     unsafe {
@@ -261,6 +289,10 @@ unsafe extern "system" fn tray_wnd_proc(
             unsafe {
                 PostQuitMessage(0);
             }
+            LRESULT(0)
+        }
+        _ if restores_icon(msg, state.taskbar_created) => {
+            add_icon(&state.nid);
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },

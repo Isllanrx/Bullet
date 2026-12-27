@@ -231,7 +231,7 @@ impl ClassicChampion {
         std::fs::write(meta.join("info.json"), info.to_string())?;
 
         remove_if_present(&final_dir)?;
-        std::fs::rename(&partial, &final_dir)?;
+        publish_folder(&partial, &final_dir)?;
         let (files, bytes) = reuse::tree_size(&final_dir);
 
         info!(

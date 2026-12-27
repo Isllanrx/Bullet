@@ -20,7 +20,7 @@ pub struct ClipAlias {
     pub variants: usize,
 }
 
-fn clip_entries(fields: &mut [tree::Field]) -> Option<&mut ClipEntries> {
+pub(crate) fn clip_entries(fields: &mut [tree::Field]) -> Option<&mut ClipEntries> {
     match tree::field_mut(fields, h("mClipDataMap")) {
         Some(Value::Map {
             key: FIELD_HASH,
@@ -31,7 +31,10 @@ fn clip_entries(fields: &mut [tree::Field]) -> Option<&mut ClipEntries> {
     }
 }
 
-fn clip_keys(graph_bin: &[u8], graph_key: u32) -> Result<Option<BTreeSet<u32>>, ClassicError> {
+pub(crate) fn clip_keys(
+    graph_bin: &[u8],
+    graph_key: u32,
+) -> Result<Option<BTreeSet<u32>>, ClassicError> {
     let file = parse_prop_file(graph_bin).map_err(bin_error)?;
     let Some(entry) = file.entries.iter().find(|e| e.key_hash == graph_key) else {
         return Ok(None);

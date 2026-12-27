@@ -276,3 +276,80 @@ fn match_watch_signals_entered_game_once_per_match_and_clears_on_end() {
     live.clear_entered_game();
     assert!(!live.is_in_live_game());
 }
+
+const PROXY_TARGET: &str = "BULLET_TEST_LIVE_URL";
+
+#[tokio::test]
+async fn the_running_game_is_reached_without_the_environment_proxy() {
+    if let Ok(url) = std::env::var(PROXY_TARGET) {
+        let client = local_client().expect("client");
+        assert!(client.get(url).send().await.is_err());
+        return;
+    }
+    let counted = || {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(stream);
+            }
+        });
+        (port, hits)
+    };
+    let (target, reached) = counted();
+    let (proxy, proxied) = counted();
+    let name = "game::live_game::tests::the_running_game_is_reached_without_the_environment_proxy";
+    let status = std::process::Command::new(std::env::current_exe().expect("exe"))
+        .args([name, "--exact"])
+        .env(
+            PROXY_TARGET,
+            format!("https://127.0.0.1:{target}/liveclientdata"),
+        )
+        .env("HTTPS_PROXY", format!("http://127.0.0.1:{proxy}"))
+        .env("ALL_PROXY", format!("http://127.0.0.1:{proxy}"))
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .status()
+        .expect("child test");
+    assert!(status.success());
+    assert_eq!(proxied.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(reached.load(std::sync::atomic::Ordering::SeqCst) > 0);
+}
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("captured").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_missing_game_log_folder_is_reported_once_with_the_folder_that_was_tried() {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let game = std::env::temp_dir()
+        .join(format!("bullet_no_logs_{}", std::process::id()))
+        .join("Game");
+    tracing::subscriber::with_default(subscriber, || {
+        super::logs::report_game_log(&game, SystemTime::now());
+        super::logs::report_game_log(&game, SystemTime::now());
+    });
+    let text = String::from_utf8(captured.0.lock().expect("captured").clone()).expect("utf8");
+    assert_eq!(text.matches("has no log folder").count(), 1, "{text}");
+    assert!(text.contains("GameLogs"), "{text}");
+}

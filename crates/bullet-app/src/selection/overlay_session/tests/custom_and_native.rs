@@ -149,3 +149,45 @@ fn extreme_all_ten_categories_roundtrip_and_mutual_exclusion_preserves_globals()
     assert_eq!(rx.borrow().mods.announcer, sel_globals.announcer);
     assert_eq!(rx.borrow().mods.others.len(), 6);
 }
+
+#[tokio::test]
+async fn an_import_that_ends_after_the_champion_changed_keeps_the_new_champions_mods() {
+    let root = TempDir::new("late_import");
+    let state_dir = TempDir::new("late_import_state");
+    make_mod(&root.0.join("skins/238/NeonZed"), "Zed.wad.client");
+    make_mod(&root.0.join("skins/24/JaxSahur"), "Jax.wad.client");
+    let (tx, rx) = bullet_core::state::new_state_channel();
+    let (_commands_tx, commands) = tokio::sync::mpsc::unbounded_channel();
+    let mut session = OverlaySession::new(
+        OverlayController::detached(),
+        commands,
+        tx,
+        rx,
+        root.0.clone(),
+        ModsConfig {
+            roots: vec![ModRoot {
+                path: root.0.clone(),
+                source: ModSource::Bullet,
+            }],
+            own_root: root.0.clone(),
+            state_dir: state_dir.0.clone(),
+            game_dir: root.0.clone(),
+            injection_tools: Vec::new(),
+        },
+    );
+    let jax = session.refresh_mods(24, Some("Jax".into())).await;
+    assert_eq!(jax.available.skin.len(), 1);
+
+    let zed_import = import::FinishedImport {
+        category: ModCategory::Skin,
+        champion: Some(238),
+        alias: Some("Zed".into()),
+        source: root.0.join("zed.fantome"),
+        outcome: Ok(root.0.join("skins/238/NeonZed")),
+        text: bullet_platform::i18n::Language::for_locale(None).text(),
+        from_watcher: false,
+    };
+    session.finish_import(zed_import, Some(24)).await;
+
+    assert_eq!(session.mod_catalog, jax.available);
+}

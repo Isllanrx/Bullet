@@ -1,9 +1,11 @@
-use super::borrow::{BorrowSlot, CandidatePool};
+use super::borrow::{BorrowPass, BorrowSlot, CandidatePool};
 use super::host_index::{HostIndex, HostSlot};
-use super::plan::{ModEntry, Placement, pad_to_slot};
+use super::plan::{ModEntry, Placement, dummy_index, pad_to_slot};
 use crate::error::InjectError;
 use bullet_wad::align::align_zstd_chunk;
-use bullet_wad::prop::{DUMMY_INDEX_BASE, DUMMY_INDEX_STRIDE, split_prop};
+use bullet_wad::prop::split_prop;
+use std::collections::HashSet;
+use std::path::PathBuf;
 use tracing::info;
 
 const MAX_PARTS: usize = 4;
@@ -25,7 +27,7 @@ pub fn is_skin0_path(path: &str) -> bool {
     lower.starts_with("data/characters/") && lower.ends_with("/skins/skin0.bin")
 }
 
-fn champion_of(wad: &std::path::Path) -> Option<String> {
+pub(super) fn champion_of(wad: &std::path::Path) -> Option<String> {
     let base = wad.file_name()?.to_str()?.split('.').next()?;
     (!base.is_empty()).then(|| base.to_ascii_lowercase())
 }
@@ -51,6 +53,18 @@ pub fn skin0_path_of(entry: &ModEntry) -> Option<String> {
     None
 }
 
+pub fn left_unplaced(entries: &[ModEntry], pass: &BorrowPass) -> HashSet<PathBuf> {
+    entries
+        .iter()
+        .filter(|entry| skin0_path_of(entry).is_some())
+        .filter(|entry| {
+            !pass.plan.placed_entries.contains(&entry.hash)
+                && !pass.unreferenced.contains(&entry.hash)
+        })
+        .filter_map(|entry| entry.game_wad.clone())
+        .collect()
+}
+
 fn stub_bytes(links: &[String]) -> Vec<u8> {
     let mut stub = Vec::with_capacity(16 + links.len() * 64);
     stub.extend_from_slice(b"PROP");
@@ -63,14 +77,6 @@ fn stub_bytes(links: &[String]) -> Vec<u8> {
     }
     stub.extend_from_slice(&0u32.to_le_bytes());
     stub
-}
-
-fn dummy_index(nth: usize) -> u32 {
-    DUMMY_INDEX_BASE.wrapping_add(
-        u32::try_from(nth)
-            .unwrap_or(0)
-            .wrapping_mul(DUMMY_INDEX_STRIDE),
-    )
 }
 
 fn placed_in(
@@ -128,12 +134,9 @@ fn with_growth(len: usize) -> usize {
     len + len / RESERVE_GROWTH
 }
 
-pub fn reserve(pool: &mut CandidatePool, skin0: &ModEntry) -> Vec<BorrowSlot> {
-    let Some(payload) = skin0.payload() else {
-        return Vec::new();
-    };
+pub fn reserve(pool: &mut CandidatePool, payload: &[u8]) -> Vec<BorrowSlot> {
     for n_parts in 1..=MAX_PARTS {
-        let Ok(parts) = split_prop(&payload, n_parts) else {
+        let Ok(parts) = split_prop(payload, n_parts) else {
             break;
         };
         let snapshot = pool.clone();
@@ -160,12 +163,13 @@ fn own_slot<'a>(hosts: &'a HostIndex, entry: &ModEntry) -> Option<&'a HostSlot> 
         .values()
         .flatten()
         .filter(|slot| slot.path_hash == entry.hash && !slot.shared)
-        .find(|slot| {
+        .filter(|slot| {
             entry
                 .game_wad
                 .as_deref()
                 .is_none_or(|wad| slot.wad_path == wad)
         })
+        .min_by_key(|slot| (&slot.wad_path, slot.data_offset))
 }
 
 pub fn apply_with_pool(

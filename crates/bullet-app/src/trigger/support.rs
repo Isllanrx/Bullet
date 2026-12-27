@@ -169,8 +169,7 @@ impl InjectionTrigger {
         });
 
         let dir = from_process
-            .or_else(|| bullet_platform::paths::normalize_game_dir(&self.paths.game_dir))
-            .or_else(bullet_platform::paths::discover_game_dir)
+            .or_else(|| bullet_platform::paths::current_game_dir(&self.paths.game_dir))
             .unwrap_or_else(|| self.paths.game_dir.clone());
 
         if !dir.is_dir() {
@@ -298,22 +297,26 @@ impl InjectionTrigger {
             prefetcher.cancel();
             return;
         }
+        let map_id = state.queue.as_ref().map(|q| q.map_id);
+        let new_pick = |id: &u32| !prefetcher.follows(*id, map_id);
+        let Some(champion_id) = state.champion_id.filter(new_pick) else {
+            return;
+        };
         let game_dir = self.effective_game_dir(None);
-        let Some(champion_alias) = state.champion_id.and_then(|id| {
-            bullet_classic::client_data::champion_alias(
-                &game_dir,
-                bullet_classic::builder::normalize_champion_id(id),
-            )
-        }) else {
+        let Some(champion_alias) = bullet_classic::client_data::champion_alias(
+            &game_dir,
+            bullet_classic::builder::normalize_champion_id(champion_id),
+        ) else {
             return;
         };
         prefetcher.warm_for(
             &game_dir,
             bullet_app::prefetch::PrefetchTarget {
-                map_id: state.queue.as_ref().map(|q| q.map_id),
+                map_id,
                 champion_alias: Some(champion_alias),
             },
         );
+        prefetcher.followed(champion_id, map_id);
     }
 
     pub(super) fn spawn_map_prewarm(
@@ -326,13 +329,18 @@ impl InjectionTrigger {
         if !slot.try_claim(fp) {
             return;
         }
+        let game_dir = self.effective_game_dir(None);
+        if self.pipeline_config(game_dir.clone()).provider_kind
+            == bullet_inject::provider::ProviderKind::OnDisk
+        {
+            return;
+        }
         let selection = selection.clone();
         let slot = slot.clone();
         let dirs = self.ltf_tools_dirs();
         let roots = self.paths.mod_roots.clone();
         let mods_dir = self.paths.mods_dir.clone();
         let prewarm_dir = mods_dir.clone();
-        let game_dir = self.effective_game_dir(None);
         helpers.spawn_oneshot("map-prewarm", move |_| async move {
             let staged = tokio::task::spawn_blocking(move || {
                 let catalog = bullet_core::mods::scan_catalog(&roots, None, &|_| true);
@@ -355,6 +363,9 @@ impl InjectionTrigger {
                     &map_selection,
                     None,
                     &mods_dir,
+                    &[],
+                    bullet_app::mods_store::Staging::InBackground,
+                    &Default::default(),
                 );
                 let staged = bullet_inject::gamedata::materialize_gamedata_mods(
                     staged, &mods_dir, &game_dir,

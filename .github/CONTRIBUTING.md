@@ -11,7 +11,8 @@ Thanks for contributing! Because Bullet integrates with the League Client, every
 ## Development Setup
 
 1. Install [Rust](https://rustup.rs) (toolchain from `rust-toolchain.toml`). On Windows, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) to build installers.
-2. Run `cargo xtask check` (and `cargo deny check` if dependencies changed) before opening a PR.
+2. Run `cargo xtask check` (and `cargo deny check` if dependencies changed), or open the pull request and let CI run them.
+3. Target `dev`. Only `dev` opens pull requests to `main`.
 
 ## Code Standards
 
@@ -21,10 +22,10 @@ Thanks for contributing! Because Bullet integrates with the League Client, every
 - Mutate shared state only through named transitions in `bullet-core::state`.
 - Validate all offsets in binary parsers; malformed input must return a typed error, never panic.
 - Keep code, logs, and docs in English; place user-facing strings in i18n tables.
-- No comments in source files (only `// ignore-ok: <reason>`, `# zizmor: ignore[...]`, and pinned action tags), max 400 lines per code file, and max 5 code files per folder (enforced by `cargo xtask check`).
+- No comments in source files (only `// ignore-ok: <reason>`, `# zizmor: ignore[...]`, and pinned action tags), max 400 lines per code file, and max 5 code files per folder, tests included (enforced by `cargo xtask check`).
 - Keep OS-specific logic isolated behind `#[cfg(windows)]` / `#[cfg(target_os = "macos")]`.
 
 ## Pull Requests & License
 
 - Keep PRs focused on a single change and include real-match verification logs for gameplay/injection changes.
-- All CI checks must pass. Contributions are licensed under the [MIT License](../LICENSE).
+- All CI checks must pass. Contributions are licensed under the repository's license, [MITNC-1.0](../LICENSE).

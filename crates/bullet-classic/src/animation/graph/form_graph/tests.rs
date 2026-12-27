@@ -307,6 +307,18 @@ fn test_the_built_graph_resolves_and_adds_a_pose_free_track() {
 }
 
 #[test]
+fn a_skin_with_its_own_toggle_clip_cycles_its_forms_with_it() {
+    let own = graph(
+        vec![(h("Upper"), mask(3))],
+        vec![("Toggle", atomic(Vec::new()))],
+    );
+    let (bin, _) = build_form_graph(&own, GRAPH_KEY, &three_swords(), &markers(), None)
+        .expect("build")
+        .expect("built");
+    assert_eq!(refs(&clips(&bin), h("Toggle"))[0], h("BulletSwap2"));
+}
+
+#[test]
 fn test_graphs_that_cannot_hold_forms_are_left_alone() {
     let swords = three_swords();
     let m = markers();
@@ -322,14 +334,6 @@ fn test_graphs_that_cannot_hold_forms_are_left_alone() {
     );
     let no_mask = graph(Vec::new(), vec![("Idle1", atomic(Vec::new()))]);
     assert!(build(&no_mask, &swords, &m).is_none());
-    let toggle = graph(
-        vec![(h("Upper"), mask(3))],
-        vec![
-            ("Idle1", atomic(Vec::new())),
-            ("Toggle", atomic(Vec::new())),
-        ],
-    );
-    assert!(build(&toggle, &swords, &m).is_none());
     let no_carrier = graph(
         vec![(h("Upper"), mask(3))],
         vec![("Run", atomic(Vec::new()))],

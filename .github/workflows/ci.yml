@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ['**']
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -11,19 +11,24 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
   CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   check:
-    name: Format, lint, test
+    name: Quality gate (${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, test]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,14 +45,25 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo2-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: ${{ runner.os }}-cargo2-
+          key: ${{ runner.os }}-cargo3-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-cargo3-${{ matrix.part }}-
 
       - name: Cargo.lock is up to date
+        if: matrix.part == 'lint'
         run: cargo metadata --locked --format-version 1 > $null
 
-      - name: Quality gate (cargo xtask check)
-        run: cargo xtask check
+      - name: Quality gate (cargo xtask check ${{ matrix.part }})
+        env:
+          PART: ${{ matrix.part }}
+        run: cargo xtask check "$env:PART"
+
+      - name: Keep only third-party artifacts for the cache
+        if: github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          Get-ChildItem target -Recurse -File |
+            Where-Object { (($_.Extension -in @('.exe', '.pdb')) -and ($_.FullName -notmatch '[\\/]build[\\/]')) -or ($_.Name -match '^(lib)?(bullet|xtask)') } |
+            Remove-Item -Force
 
       - name: Save cargo registry & build
         if: github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true'
@@ -79,8 +95,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo2-release-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: ${{ runner.os }}-cargo2-release-
+          key: ${{ runner.os }}-cargo3-release-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-cargo3-release-
 
       - name: Release binary as shipped (cargo xtask package)
         env:
@@ -104,6 +120,14 @@ jobs:
           $pe = [BitConverter]::ToInt32($bytes, 0x3C)
           if ([BitConverter]::ToUInt32($bytes, $pe + 24 + 64) -eq 0) { Write-Error 'the PE checksum is not set'; exit 1 }
           Write-Output "OK: $($info.ProductName) $($info.ProductVersion) by $($info.CompanyName), requests elevation on launch"
+
+      - name: Keep only third-party artifacts for the cache
+        if: github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          Get-ChildItem target -Recurse -File |
+            Where-Object { (($_.Extension -in @('.exe', '.pdb')) -and ($_.FullName -notmatch '[\\/]build[\\/]')) -or ($_.Name -match '^(lib)?(bullet|xtask)') } |
+            Remove-Item -Force
 
       - name: Save cargo registry & build
         if: github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true'
@@ -187,7 +211,7 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12 -color
 
       - name: zizmor
-        run: pipx run zizmor==1.30.1 --min-severity medium --format plain .github/workflows
+        run: pipx run zizmor==1.30.1 --min-severity medium --format plain .github/workflows .github/actions
         env:
           GH_TOKEN: ${{ github.token }}
 

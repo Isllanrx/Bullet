@@ -114,10 +114,13 @@ pub(crate) fn remove_if_present(dir: &Path) -> Result<(), ClassicError> {
     }
 }
 
+pub(crate) use publish::publish_folder;
+
 mod baseskin;
 mod cleanup;
 mod cycle;
 mod forms;
+mod publish;
 mod reuse;
 mod rift;
 mod slots;

@@ -342,3 +342,11 @@ fn test_tools_become_ready_once_the_game_folder_is_discovered_after_startup() {
     }));
     let _ = std::fs::remove_dir_all(&root); // ignore-ok: fixture cleanup
 }
+
+#[test]
+fn the_mod_an_arm_may_leave_behind_is_the_loading_screen_name() {
+    assert_eq!(
+        bullet_inject::provider::on_disk::LATE_MOD,
+        bullet_classic::loading_name::MOD_FOLDER
+    );
+}

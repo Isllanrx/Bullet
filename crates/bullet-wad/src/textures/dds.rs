@@ -1,6 +1,13 @@
 use super::tex::{TEX_BGRA8, TEX_DXT1, TEX_DXT5, TEX_HEADER, TEX_MAGIC};
 use crate::error::WadError;
 
+mod opaque;
+mod shrink;
+mod to_tex;
+
+pub use opaque::opaque_bc3_as_bc1;
+pub use to_tex::{dds_to_tex, is_dds};
+
 const DDS_MAGIC: [u8; 4] = *b"DDS ";
 const DDS_HEADER: usize = 128;
 
@@ -152,8 +159,10 @@ fn dds_block(fourcc: &[u8; 4]) -> Option<u64> {
 
 fn dds_level_size(block: Option<u64>, bits: u32, w: u32, h: u32) -> u64 {
     match block {
-        Some(b) => (w as u64).div_ceil(4).max(1) * (h as u64).div_ceil(4).max(1) * b,
-        None => (w as u64) * (h as u64) * (bits as u64) / 8,
+        Some(b) => {
+            ((w as u64).div_ceil(4).max(1) * (h as u64).div_ceil(4).max(1)).saturating_mul(b)
+        }
+        None => ((w as u64) * (h as u64)).saturating_mul(bits as u64) / 8,
     }
 }
 
@@ -233,6 +242,8 @@ pub fn smaller_textures(data: &[u8]) -> Vec<(Vec<u8>, u32, u32)> {
             out.push((frame, cur_w as u32, cur_h as u32));
             cur_body = next;
         }
+    } else if out.is_empty() && mips <= 1 && fourcc == *b"DXT5" {
+        out = shrink::halved_bc3(&header, &body, w, h);
     }
     out
 }
@@ -240,6 +251,31 @@ pub fn smaller_textures(data: &[u8]) -> Vec<(Vec<u8>, u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_impossible_size_in_the_header_offers_no_smaller_texture() {
+        let whole_blocks = 1 << 20;
+        for (flags, fourcc, side, levels) in [
+            (4u32, *b"DXT5", u32::MAX, 9),
+            (4, *b"DXT5", whole_blocks, 1),
+            (0x41, [0; 4], u32::MAX, 9),
+            (0x41, [0; 4], whole_blocks, 1),
+        ] {
+            let mut dds = b"DDS ".to_vec();
+            dds.resize(DDS_HEADER + 64, 0);
+            for (at, value) in [
+                (12, side),
+                (16, side),
+                (28, levels),
+                (80, flags),
+                (88, u32::MAX),
+            ] {
+                write_u32(&mut dds, at, value);
+            }
+            dds[84..88].copy_from_slice(&fourcc);
+            assert!(smaller_textures(&dds).is_empty());
+        }
+    }
 
     fn bgra_tex(width: u16, height: u16) -> Vec<u8> {
         let mut t = Vec::new();

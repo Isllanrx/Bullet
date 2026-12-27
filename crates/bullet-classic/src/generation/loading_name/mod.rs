@@ -15,7 +15,7 @@ pub mod rst;
 mod tests;
 
 pub use locale::{client_locale, language_wad, strategy_for};
-pub use records::{champion_aliases, ships_language_table};
+pub use records::{champion_aliases, form_record_table, ships_language_table};
 
 pub const MOD_FOLDER: &str = "bullet_loading_name";
 
@@ -280,7 +280,7 @@ pub fn build_loading_name_mod(
     }
     let _ = std::fs::write(partial.join("META").join("stamp.txt"), &stamp); // ignore-ok: optional reuse stamp
     remove_dir_quiet(&final_dir);
-    if let Err(e) = std::fs::rename(&partial, &final_dir) {
+    if let Err(e) = crate::generator::publish_folder(&partial, &final_dir) {
         warn!(error = %e, "Could not finalize loading screen skin name mod");
         remove_dir_quiet(&partial);
         return None;

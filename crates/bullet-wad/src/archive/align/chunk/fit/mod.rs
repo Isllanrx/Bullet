@@ -64,6 +64,16 @@ fn compress(payload: &[u8], attempt: Attempt, is_large: bool) -> Result<Vec<u8>,
     Ok(candidate)
 }
 
+pub(super) fn frame_len(payload: &[u8], level: i32) -> Result<usize, AlignError> {
+    let is_large = payload.len() > LARGE_PAYLOAD_BYTES;
+    let window_log = ZSTD_LDM_FALLBACKS
+        .iter()
+        .filter(|_| is_large && level > ZSTD_LEVELS_LARGE[1])
+        .find(|(ldm_level, _)| *ldm_level >= level)
+        .map_or(0, |(_, window_log)| *window_log);
+    compress(payload, Attempt { level, window_log }, is_large).map(|frame| frame.len())
+}
+
 fn fits(len: usize, budget: usize) -> bool {
     len + SKIPPABLE_HEADER <= budget
 }
@@ -74,6 +84,7 @@ struct Ladder<'a> {
     budget: usize,
     warm: Option<(Attempt, Vec<u8>)>,
     smallest: usize,
+    lowest_level: i32,
 }
 
 impl Ladder<'_> {
@@ -105,7 +116,7 @@ impl Ladder<'_> {
         let mut skip_mid_levels = false;
         if !skip_to_ldm {
             for (idx, &level) in levels.iter().enumerate() {
-                if skip_mid_levels && level < 14 {
+                if level < self.lowest_level || (skip_mid_levels && level < 14) {
                     continue;
                 }
                 let attempt = Attempt {
@@ -130,6 +141,9 @@ impl Ladder<'_> {
         }
         if self.is_large {
             for &(level, window_log) in &ZSTD_LDM_FALLBACKS {
+                if level < self.lowest_level {
+                    continue;
+                }
                 let attempt = Attempt { level, window_log };
                 if let Ok(frame) = self.try_attempt(attempt)? {
                     return Ok(Some((attempt, frame)));
@@ -145,6 +159,7 @@ pub(super) fn fit_frame(
     csz: usize,
     usz: usize,
     checksum: u64,
+    known_level: Option<i32>,
 ) -> Result<Vec<u8>, AlignError> {
     let budget = prefix_budget(csz);
     let is_large = payload.len() > LARGE_PAYLOAD_BYTES;
@@ -155,8 +170,11 @@ pub(super) fn fit_frame(
         budget,
         warm: None,
         smallest: usize::MAX,
+        lowest_level: known_level.unwrap_or(0),
     };
-    if let Some(attempt) = warm_attempt(slot) {
+    if known_level.is_none()
+        && let Some(attempt) = warm_attempt(slot)
+    {
         let candidate = compress(payload, attempt, is_large)?;
         ladder.smallest = candidate.len();
         if fits(candidate.len(), budget) {
@@ -167,7 +185,9 @@ pub(super) fn fit_frame(
     }
     match ladder.climb()? {
         Some((attempt, frame)) => {
-            remember_warm(slot, attempt);
+            if known_level.is_none() {
+                remember_warm(slot, attempt);
+            }
             Ok(frame)
         }
         None => {

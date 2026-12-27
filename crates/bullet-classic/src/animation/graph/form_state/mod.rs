@@ -36,7 +36,7 @@ fn drivers(items: Vec<Value>) -> Value {
     }
 }
 
-fn one_true(items: Vec<Value>) -> Value {
+pub(crate) fn one_true(items: Vec<Value>) -> Value {
     pointer(
         "OneTrueMaterialDriver",
         vec![named("mDrivers", drivers(items))],

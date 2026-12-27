@@ -1,49 +1,10 @@
-use super::*;
+use super::super::*;
 use crate::gear_toggle::named;
 use crate::sound_bank::{Object, Section, SoundBank, wwise_id};
 use banks::*;
-use bullet_wad::prop::{FIELD_STRING, PropEntry, PropFile};
+use bullet_wad::prop::FIELD_STRING;
 
 const FIELD_LIST: u8 = 0x80;
-
-fn make_skin_bin(skin_name: &str, skel: &str, mesh: &str, tags: &[&str]) -> Vec<u8> {
-    let mesh_struct = Value::Struct {
-        kind: crate::vfx_markers::FIELD_EMBED,
-        class: h("SkinMeshDataProperties"),
-        fields: vec![
-            named("skeleton", text(skel)),
-            named("simpleSkin", text(mesh)),
-        ],
-    };
-    let audio_struct = Value::Struct {
-        kind: crate::vfx_markers::FIELD_EMBED,
-        class: h("SkinAudioProperties"),
-        fields: vec![named(
-            "tagEventList",
-            Value::List {
-                kind: FIELD_LIST,
-                element: FIELD_STRING,
-                items: tags.iter().map(|t| text(t)).collect(),
-            },
-        )],
-    };
-    let body = tree::write_fields(&[
-        named("championSkinName", text(skin_name)),
-        named("skinMeshProperties", mesh_struct),
-        named("skinAudioProperties", audio_struct),
-    ])
-    .expect("write fields");
-    serialize_prop_file(&PropFile {
-        version: 2,
-        links: Vec::new(),
-        entries: vec![PropEntry {
-            class_hash: SKIN_DATA_CLASS,
-            key_hash: h("Characters/TestChamp/Skins/Skin0"),
-            body,
-        }],
-    })
-    .expect("serialize")
-}
 
 fn make_test_bank(version: u32, bank_id: u32, objects: Vec<Object>) -> Vec<u8> {
     let mut bkhd = Vec::new();
@@ -77,39 +38,24 @@ fn make_test_bank(version: u32, bank_id: u32, objects: Vec<Object>) -> Vec<u8> {
     .expect("write bank")
 }
 
-#[test]
-fn fallback_rebuild_always_extends_unknown_asset() {
-    let dir = std::env::temp_dir().join(format!("bullet_baseskin_pad_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: fixture cleanup
-    let mut source = b"abc".to_vec();
-    source.extend_from_slice(&[0u8; 16]);
-    write_rebuilt_asset(&dir, "assets/src.skl", "assets/test.skl", source.clone()).expect("write");
-    let written = std::fs::read(dir.join("assets/test.skl")).expect("read");
-    assert_eq!(written.len(), source.len() + 16);
-    assert_ne!(written.last().copied(), Some(0));
-    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: fixture cleanup
+fn strings(items: &[&str]) -> Value {
+    Value::List {
+        kind: FIELD_LIST,
+        element: FIELD_STRING,
+        items: items.iter().map(|s| text(s)).collect(),
+    }
 }
 
-#[test]
-fn make_skin_bin_round_trips_mesh_and_name() {
-    let bin = make_skin_bin("Yone", "base.skl", "base.skn", &["Yone", "YoneSkin10"]);
-    let parsed = parse_prop_file(&bin).expect("parse");
-    let fields = tree::parse_fields(&parsed.entries[0].body).expect("fields");
-    assert_eq!(
-        tree::field(&fields, h("championSkinName"))
-            .and_then(raw_text)
-            .as_deref(),
-        Some("Yone")
-    );
-    let mesh = tree::field(&fields, h("skinMeshProperties"))
-        .and_then(Value::fields)
-        .expect("mesh");
-    assert_eq!(
-        tree::field(mesh, h("skeleton"))
-            .and_then(raw_text)
-            .as_deref(),
-        Some("base.skl")
-    );
+fn bank_unit(name: &str, bank: &str, events: &[&str]) -> Value {
+    Value::Struct {
+        kind: crate::vfx_markers::FIELD_EMBED,
+        class: h("BankUnit"),
+        fields: vec![
+            named("name", text(name)),
+            named("bankPath", strings(&[bank])),
+            named("events", strings(events)),
+        ],
+    }
 }
 
 #[test]
@@ -157,52 +103,12 @@ fn make_skin_bin_round_trips_mesh_and_audio_tags_and_sfx_bank() {
     write_local(skin_sfx_rel, &skin_bank_bytes);
     write_local(base_sfx_rel, &base_bank_bytes);
 
-    let unit_base = Value::Struct {
-        kind: crate::vfx_markers::FIELD_EMBED,
-        class: h("BankUnit"),
-        fields: vec![
-            named("name", text("Neeko_Base_SFX")),
-            named(
-                "bankPath",
-                Value::List {
-                    kind: FIELD_LIST,
-                    element: FIELD_STRING,
-                    items: vec![text(base_sfx_rel)],
-                },
-            ),
-            named(
-                "events",
-                Value::List {
-                    kind: FIELD_LIST,
-                    element: FIELD_STRING,
-                    items: vec![text("Play_sfx_Neeko_Q")],
-                },
-            ),
-        ],
-    };
-    let unit_skin = Value::Struct {
-        kind: crate::vfx_markers::FIELD_EMBED,
-        class: h("BankUnit"),
-        fields: vec![
-            named("name", text("Neeko_Skin10_SFX")),
-            named(
-                "bankPath",
-                Value::List {
-                    kind: FIELD_LIST,
-                    element: FIELD_STRING,
-                    items: vec![text(skin_sfx_rel)],
-                },
-            ),
-            named(
-                "events",
-                Value::List {
-                    kind: FIELD_LIST,
-                    element: FIELD_STRING,
-                    items: vec![text("Play_sfx_NeekoSkin10_Q")],
-                },
-            ),
-        ],
-    };
+    let unit_base = bank_unit("Neeko_Base_SFX", base_sfx_rel, &["Play_sfx_Neeko_Q"]);
+    let unit_skin = bank_unit(
+        "Neeko_Skin10_SFX",
+        skin_sfx_rel,
+        &["Play_sfx_NeekoSkin10_Q"],
+    );
     let audio_struct = Value::Struct {
         kind: crate::vfx_markers::FIELD_EMBED,
         class: h("SkinAudioProperties"),
@@ -240,7 +146,10 @@ fn make_skin_bin_round_trips_mesh_and_audio_tags_and_sfx_bank() {
         &wad,
         "neeko",
         &mut fields,
-        Some(&["Neeko".to_string()]),
+        Some(&DefaultAudio {
+            tags: vec!["Neeko".to_owned()],
+            events: vec!["Play_sfx_Neeko_Q".to_owned()],
+        }),
         &wad_dir,
         &mut shipped,
     )
@@ -279,6 +188,93 @@ fn make_skin_bin_round_trips_mesh_and_audio_tags_and_sfx_bank() {
     );
 
     let _ = std::fs::remove_dir_all(&wad_dir); // ignore-ok: cleanup
+}
+
+#[test]
+fn every_tag_the_default_skin_posts_under_gets_the_skin_sound() {
+    let wad_dir = std::env::temp_dir().join(format!("bullet_tag_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&wad_dir); // ignore-ok: probe output may not exist yet
+    std::fs::create_dir_all(wad_dir.join("assets")).expect("mkdir");
+    let skin_rel = "assets/azir_skin01_sfx_events.bnk";
+    let base_rel = "assets/azir_base_sfx_events.bnk";
+    let event = |name: &str, action: u32| Object {
+        kind: HIRC_EVENT,
+        id: wwise_id(name),
+        payload: encode_actions(&[action], 145),
+    };
+    let skin_events = [
+        event("Play_sfx_AzirSkin01_Q", 500),
+        event("Play_sfx_AzirSkin01_E", 501),
+    ];
+    let base_events = vec![event("Play_sfx_Azir_Q", 999)];
+    let skin_bank = make_test_bank(145, 10, skin_events.to_vec());
+    std::fs::write(wad_dir.join(skin_rel), skin_bank).expect("write");
+    std::fs::write(wad_dir.join(base_rel), make_test_bank(145, 11, base_events)).expect("write");
+
+    let mut fields = vec![named(
+        "skinAudioProperties",
+        Value::Struct {
+            kind: crate::vfx_markers::FIELD_EMBED,
+            class: h("SkinAudioProperties"),
+            fields: vec![
+                named(
+                    "tagEventList",
+                    strings(&["Azir", "Azir_Base", "AzirSkin01"]),
+                ),
+                named(
+                    "bankUnits",
+                    Value::List {
+                        kind: FIELD_LIST,
+                        element: crate::vfx_markers::FIELD_EMBED,
+                        items: vec![
+                            bank_unit(
+                                "Azir_Skin01_SFX",
+                                skin_rel,
+                                &["Play_sfx_AzirSkin01_Q", "Play_sfx_AzirSkin01_E"],
+                            ),
+                            bank_unit("Azir_Base_SFX", base_rel, &[]),
+                        ],
+                    },
+                ),
+            ],
+        },
+    )];
+    let mut header = vec![0u8; 272];
+    header[..3].copy_from_slice(b"RW\x03");
+    let wad_path = wad_dir.join("Azir.wad.client");
+    std::fs::write(&wad_path, &header).expect("stub wad");
+    let wad = WadFile::open_toc_only(&wad_path).expect("open stub wad");
+
+    audio::rebase_skin_audio(
+        &wad,
+        "azir",
+        &mut fields,
+        Some(&DefaultAudio {
+            tags: vec!["Azir".to_owned(), "Azir_Base".to_owned()],
+            events: vec!["Play_sfx_Azir_Q".to_owned()],
+        }),
+        &wad_dir,
+        &mut BTreeMap::new(),
+    )
+    .expect("rebase audio");
+
+    let bank = |rel: &str| {
+        ParsedEventBank::parse_bytes(&std::fs::read(wad_dir.join(rel)).expect("read"))
+            .expect("parse")
+    };
+    let skin = bank(skin_rel);
+    assert_eq!(
+        skin.event_actions(wwise_id("Play_sfx_Azir_Q")),
+        Some(vec![500])
+    );
+    assert_eq!(
+        skin.event_actions(wwise_id("Play_sfx_Azir_Base_Q")),
+        Some(vec![500])
+    );
+    assert!(!skin.has_event(wwise_id("Play_sfx_Azir_E")));
+    assert!(!bank(base_rel).has_event(wwise_id("Play_sfx_Azir_Q")));
+
+    let _ = std::fs::remove_dir_all(&wad_dir); // ignore-ok: probe output cleanup
 }
 
 #[test]

@@ -112,6 +112,7 @@ pub fn scan_wads(wads: &[std::path::PathBuf]) -> WadScan {
             }
             Err(e) => {
                 unreadable += 1;
+                crate::wadalign::stats::failed(crate::wadalign::stats::Failure::GameRead);
                 first_error.get_or_insert_with(|| format!("{}: {e}", path.display()));
                 continue;
             }

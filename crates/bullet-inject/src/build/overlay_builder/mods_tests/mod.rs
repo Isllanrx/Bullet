@@ -2,7 +2,12 @@ use super::tests::{TempDir, game, make_mod, read, write_wad};
 use super::*;
 use bullet_wad::hash::content_checksum;
 
-fn prop(links: &[&str], objects: Vec<(u32, Vec<bullet_wad::prop::tree::Field>)>) -> Vec<u8> {
+mod old_mods;
+
+pub(super) fn prop(
+    links: &[&str],
+    objects: Vec<(u32, Vec<bullet_wad::prop::tree::Field>)>,
+) -> Vec<u8> {
     let entries = objects
         .into_iter()
         .enumerate()
@@ -20,7 +25,7 @@ fn prop(links: &[&str], objects: Vec<(u32, Vec<bullet_wad::prop::tree::Field>)>)
     .expect("prop")
 }
 
-fn path_field(name: u32, kind: u8, path: &str) -> bullet_wad::prop::tree::Field {
+pub(super) fn path_field(name: u32, kind: u8, path: &str) -> bullet_wad::prop::tree::Field {
     use bullet_wad::prop::tree::{FIELD_FILE, Field, Value};
     let bytes = if kind == FIELD_FILE {
         wad_path_hash(path).to_le_bytes().to_vec()
@@ -40,9 +45,14 @@ fn path_field(name: u32, kind: u8, path: &str) -> bullet_wad::prop::tree::Field 
 
 #[test]
 fn test_a_stale_mod_bin_gets_the_file_references_the_installed_game_declares() {
+    retyped_from("retype", "Varus.wad.client");
+    retyped_from("retype_own_name", "Sniper-Skin.wad.client");
+}
+
+fn retyped_from(test: &str, mod_wad: &str) {
     use bullet_wad::prop::tree::{FIELD_FILE, parse_fields};
     const STRING: u8 = 16;
-    let root = TempDir::new("retype");
+    let root = TempDir::new(test);
     let game = root.0.join("Game");
     let skin = wad_path_hash("data/characters/varus/skins/skin0.bin");
     let shared_link = "DATA/Characters/Varus/Varus_Multi.bin";
@@ -69,12 +79,16 @@ fn test_a_stale_mod_bin_gets_the_file_references_the_installed_game_declares() {
                     )],
                 ),
             ),
+            (
+                wad_path_hash("data/characters/varus/skins/skin5.bin"),
+                b"PROP of another skin, damaged",
+            ),
         ],
     );
     let mods = root.0.join("mods");
     let sniper = make_mod(&mods, "sniper");
     write_wad(
-        &sniper.join("WAD").join("Varus.wad.client"),
+        &sniper.join("WAD").join(mod_wad),
         &[(
             skin,
             &prop(
@@ -330,4 +344,21 @@ fn a_saved_game_index_comes_back_whole_and_anything_stale_or_damaged_is_refused(
         fingerprint,
         "a patched WAD changes the fingerprint"
     );
+}
+
+#[test]
+fn a_game_archive_that_cannot_be_compared_is_counted_as_unread() {
+    use crate::build::wadalign::stats::{Failure, begin, failures_so_far};
+    let wad = GameWad {
+        relpath: PathBuf::from("Zed.wad.client"),
+        path: std::env::temp_dir().join("bullet-no-such-folder/Zed.wad.client"),
+        names: vec![7],
+    };
+    let game = BTreeMap::from([("zed".to_owned(), wad)]);
+    let entries = BTreeMap::from([(7, super::tests::raw(b"mod bytes"))]);
+    begin();
+    let (kept, equal) = drop_entries_identical_to_game(&game, "zed", &entries);
+    assert_eq!(kept.len(), 1);
+    assert!(equal.is_empty());
+    assert_eq!(failures_so_far(Failure::GameRead), 1);
 }

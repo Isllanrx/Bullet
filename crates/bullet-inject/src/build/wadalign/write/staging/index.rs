@@ -77,6 +77,16 @@ pub fn staging_root(game_dir: &Path) -> Option<PathBuf> {
     volume_root(game_dir).map(|root| root.join(SOURCES_DIR_NAME))
 }
 
+#[must_use]
+pub fn is_bullet_prepared_folder(folder: &Path) -> bool {
+    let index = folder.join(INDEX_FILE);
+    folder.file_name().is_some_and(|n| n == SOURCES_DIR_NAME)
+        && folder.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+        && index.symlink_metadata().is_ok_and(|meta| meta.is_file())
+        && std::fs::read(index)
+            .is_ok_and(|bytes| serde_json::from_slice::<StagingIndex>(&bytes).is_ok())
+}
+
 pub(super) fn rel_key(game_dir: &Path, wad: &Path) -> String {
     wad.strip_prefix(game_dir)
         .unwrap_or(wad)
@@ -167,6 +177,8 @@ fn repair_recorded(full: &Path, cached: &Path, ranges: &[PatchedRange]) -> bool 
             offset: range.offset,
             len: range.len,
             bytes: None,
+            lead: &[],
+            tail: &[],
         })
         .collect();
     if let Err(e) = write_runs(&mut source, &mut file, pieces) {

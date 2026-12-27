@@ -250,6 +250,13 @@ pub fn missed_companions(
 }
 
 pub(crate) fn run_skin_audit(args: &[String]) {
+    if let Ok(filter) = std::env::var("BULLET_LOG") {
+        tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(false)
+            .with_writer(std::io::stderr)
+            .init();
+    }
     let mut root = None;
     let mut out = default_report_path();
     let mut filters = Vec::new();

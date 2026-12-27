@@ -27,7 +27,7 @@ pub(crate) async fn next_armed(arming: &mut Option<Arming<'_>>) -> Option<ArmedP
 }
 
 impl InjectionTrigger {
-    pub(crate) async fn arm_last_second_pick(
+    pub(crate) fn arm_last_second_pick(
         &self,
         pending: Option<ArmRequest>,
         armed: &mut Option<ArmedPatcher>,
@@ -64,9 +64,7 @@ impl InjectionTrigger {
             entry_id = ?request.key.entry_id,
             "The pick changed in the last second before the game; arming it now without the debounce"
         );
-        if let Some(previous) = armed.take() {
-            previous.overlay.shutdown().await;
-        }
+        self.cleanups.start(None, armed.take(), "last_second_pick");
         Some(Arming {
             key: request.key(),
             task: Box::pin(self.arm_patcher(request, exclude)),
@@ -78,6 +76,7 @@ impl InjectionTrigger {
         request: ArmRequest,
         exclude: HashSet<ProcessInstance>,
     ) -> Option<ArmedPatcher> {
+        self.cleanups.idle().await;
         let key = request.key();
         let ArmKey {
             champ_id,
@@ -87,6 +86,7 @@ impl InjectionTrigger {
             lobby,
             ..
         } = key;
+        bullet_inject::provider::on_disk::expect_game_by(self.state_rx.borrow().game_starts_by());
         let arm_id = session::next_arm_id();
         let started = std::time::Instant::now();
 
@@ -367,12 +367,6 @@ impl InjectionTrigger {
             .await
             .inspect_err(|e| warn!(error = %e, "No LCU client; the skin cannot be registered in champ select"))
             .ok()
-    }
-
-    pub(crate) async fn release(armed: Option<ArmedPatcher>) {
-        if let Some(armed) = armed {
-            armed.overlay.shutdown().await;
-        }
     }
 }
 

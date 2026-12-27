@@ -234,7 +234,7 @@ pub fn build_tft_mod(
     std::fs::write(partial.join("META").join("info.json"), info_bytes)?;
 
     remove_dir_quiet(&final_dir);
-    std::fs::rename(&partial, &final_dir)?;
+    crate::generator::publish_folder(&partial, &final_dir)?;
     info!(
         items = ?applied,
         skipped = ?skipped,

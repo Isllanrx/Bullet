@@ -1,4 +1,4 @@
-use super::window::fill_wide;
+use super::window::{fill_wide, restores_icon};
 use super::*;
 
 #[tokio::test]
@@ -27,4 +27,14 @@ fn test_notice_text_is_cut_to_fit_and_always_terminated() {
     assert_eq!(field[4], 0);
     fill_wide(&mut field, "ok");
     assert_eq!(field, [u16::from(b'o'), u16::from(b'k'), 0, 0, 0]);
+}
+
+#[test]
+fn only_the_taskbar_broadcast_adds_the_icon_again() {
+    assert!(restores_icon(0xC123, 0xC123));
+    assert!(!restores_icon(WM_TRAY_QUIT, 0xC123));
+    assert!(
+        !restores_icon(0, 0),
+        "a failed registration must not turn WM_NULL into an icon request"
+    );
 }

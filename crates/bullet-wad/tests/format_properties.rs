@@ -2,7 +2,9 @@ use std::io::Cursor;
 
 use bullet_wad::hash::content_checksum;
 use bullet_wad::modpkg::{MAGIC, ModPkg};
-use bullet_wad::prop::tree::{FIELD_FILE, Field, FieldShapes, Value, parse_fields, write_fields};
+use bullet_wad::prop::tree::{
+    FIELD_FILE, Field, FieldShapes, Texts, Value, parse_fields, write_fields,
+};
 use bullet_wad::wad::WadArchive;
 use bullet_wad::writer::{WadWriter, optimal_raw};
 
@@ -197,9 +199,13 @@ fn retyping_converts_exactly_the_fields_the_game_declares_as_files() {
         let (game, mut stale, fixed) = game_and_stale(&mut rng, 0, &mut names);
         let mut shapes = FieldShapes::default();
         shapes.record(0xC1A5, &game);
-        shapes.strings_to_files(0xC1A5, &mut stale);
+        shapes.to_current_types(0xC1A5, &mut stale, &Texts::default());
         assert_eq!(stale, fixed);
-        assert_eq!(shapes.strings_to_files(0xC1A5, &mut stale), 0, "idempotent");
+        assert_eq!(
+            shapes.to_current_types(0xC1A5, &mut stale, &Texts::default()),
+            0,
+            "idempotent"
+        );
         assert!(write_fields(&stale).is_ok());
     }
 }

@@ -1,0 +1,27 @@
+name: Link the private module
+description: Checks out the private companion repository and puts its module in place of the public stub
+inputs:
+  ssh-key:
+    description: Read-only deploy key of the private repository
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: ${{ github.repository_owner }}/bullet_ltk
+        path: .private/bullet_ltk
+        ssh-key: ${{ inputs.ssh-key }}
+        persist-credentials: false
+
+    - name: Link private LTF bridge module
+      shell: pwsh
+      run: |
+        if (-not (Test-Path .private/bullet_ltk/ltf/mod.rs)) {
+          Write-Host "::error::Private LTK checkout is missing ltf/mod.rs"
+          exit 1
+        }
+        Remove-Item -Recurse -Force crates/bullet-inject/src/ltf
+        Copy-Item -Recurse .private/bullet_ltk/ltf crates/bullet-inject/src/ltf
+        $now = [DateTime]::UtcNow
+        Get-ChildItem -Recurse -File crates/bullet-inject/src/ltf | ForEach-Object { $_.LastWriteTimeUtc = $now }

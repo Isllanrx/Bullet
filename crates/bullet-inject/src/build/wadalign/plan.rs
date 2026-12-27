@@ -1,14 +1,14 @@
 pub use super::host_index::{is_map_wad_path, map_copy_slots};
 
-use super::host_index::{HostIndex, HostSlot};
+use super::host_index::{GameArchives, HostIndex, HostSlot};
 use crate::error::InjectError;
 use bullet_wad::align::{
     AlignError, align_bnk_raw, align_bnk_zstd, align_raw_chunk, align_zstd_chunk, is_bnk,
     raw_slot_takes,
 };
-use bullet_wad::prop::{is_prop, pad_prop_exact};
+use bullet_wad::prop::{DUMMY_INDEX_BASE, DUMMY_INDEX_STRIDE, is_prop, pad_prop_exact};
 use bullet_wad::wad::CompressionType;
-use bullet_wad::{bgra_tex_as_dxt5, smaller_textures};
+use bullet_wad::{bgra_tex_as_dxt5, opaque_bc3_as_bc1, smaller_textures};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -67,6 +67,14 @@ pub fn pad_to_slot(payload: &[u8], usz: usize, dummy_index: u32) -> Option<Vec<u
     Some(padded)
 }
 
+pub fn dummy_index(nth: usize) -> u32 {
+    DUMMY_INDEX_BASE.wrapping_add(
+        u32::try_from(nth)
+            .unwrap_or(0)
+            .wrapping_mul(DUMMY_INDEX_STRIDE),
+    )
+}
+
 fn read_slot_head(slot: &HostSlot) -> Option<[u8; 12]> {
     if slot.spec.kind != CompressionType::Zstd {
         return None;
@@ -119,11 +127,7 @@ pub fn align_payload_into(
     index: usize,
     allow_downscale: bool,
 ) -> Result<Vec<u8>, AlignError> {
-    let dummy_index = bullet_wad::prop::DUMMY_INDEX_BASE.wrapping_add(
-        u32::try_from(index)
-            .unwrap_or(0)
-            .wrapping_mul(bullet_wad::prop::DUMMY_INDEX_STRIDE),
-    );
+    let dummy_index = dummy_index(index);
     if is_bnk(payload) {
         return match slot.spec.kind {
             CompressionType::Zstd => align_bnk_zstd(
@@ -146,26 +150,29 @@ pub fn align_payload_into(
                     return Ok(chunk);
                 }
             }
-            let first = pad_to_slot(payload, slot.spec.usz, dummy_index)
-                .ok_or(AlignError::UncompressedTooLarge {
-                    payload: payload.len(),
-                    usz: slot.spec.usz,
-                })
-                .and_then(|padded| {
-                    align_zstd_chunk(&padded, slot.spec.csz, slot.spec.usz, slot.spec.checksum)
-                });
-            if first.is_ok() || !allow_downscale {
+            let fit = |bytes: &[u8]| {
+                let padded = pad_to_slot(bytes, slot.spec.usz, dummy_index).ok_or(
+                    AlignError::UncompressedTooLarge {
+                        payload: bytes.len(),
+                        usz: slot.spec.usz,
+                    },
+                )?;
+                align_zstd_chunk(&padded, slot.spec.csz, slot.spec.usz, slot.spec.checksum)
+            };
+            let first = fit(payload);
+            if first.is_ok() {
                 return first;
             }
-            for (smaller, _, _) in smaller_textures(payload) {
-                if let Some(padded) = pad_to_slot(&smaller, slot.spec.usz, dummy_index)
-                    && let Ok(chunk) =
-                        align_zstd_chunk(&padded, slot.spec.csz, slot.spec.usz, slot.spec.checksum)
-                {
-                    return Ok(chunk);
-                }
+            if let Some(Ok(chunk)) = opaque_bc3_as_bc1(payload).map(|bc1| fit(&bc1)) {
+                return Ok(chunk);
             }
-            first
+            if !allow_downscale {
+                return first;
+            }
+            smaller_textures(payload)
+                .iter()
+                .find_map(|(smaller, _, _)| fit(smaller).ok())
+                .map_or(first, Ok)
         }
         CompressionType::Raw => {
             if !raw_slot_takes(payload, slot.spec.usz) {
@@ -227,15 +234,10 @@ fn shared_all_alike(hosts: &HostIndex, entries: &[ModEntry]) -> HashSet<(PathBuf
     allowed
 }
 
-pub fn place_own_slot_downscaled(
-    hosts: &HostIndex,
-    entry: &ModEntry,
-    index: usize,
-    used: &mut HashSet<(PathBuf, u64)>,
-) -> Option<Vec<Placement>> {
-    let empty = HashSet::new();
-    let mut written = HashSet::new();
-    place_own_slot_in(hosts, entry, index, used, &empty, &mut written, true)
+#[derive(Default)]
+struct SharedSlots {
+    allowed: HashSet<(PathBuf, u64)>,
+    written: HashSet<(PathBuf, u64)>,
 }
 
 pub fn place_own_slot(
@@ -243,37 +245,27 @@ pub fn place_own_slot(
     entry: &ModEntry,
     index: usize,
     used: &mut HashSet<(PathBuf, u64)>,
-    allow_shared: &HashSet<(PathBuf, u64)>,
-    written_shared: &mut HashSet<(PathBuf, u64)>,
+    allow_downscale: bool,
 ) -> Option<Vec<Placement>> {
-    place_own_slot_in(
-        hosts,
-        entry,
-        index,
-        used,
-        allow_shared,
-        written_shared,
-        false,
-    )
+    let slots = hosts.values().flatten();
+    let own = slots.filter(|slot| slot.path_hash == entry.hash).collect();
+    let mut shared = SharedSlots::default();
+    place_in(hosts, own, entry, index, used, &mut shared, allow_downscale)
 }
 
-fn place_own_slot_in(
+fn place_in(
     hosts: &HostIndex,
+    mut candidates: Vec<&HostSlot>,
     entry: &ModEntry,
     index: usize,
     used: &mut HashSet<(PathBuf, u64)>,
-    allow_shared: &HashSet<(PathBuf, u64)>,
-    written_shared: &mut HashSet<(PathBuf, u64)>,
+    shared: &mut SharedSlots,
     allow_downscale: bool,
 ) -> Option<Vec<Placement>> {
-    let mut candidates: Vec<&HostSlot> = hosts
-        .values()
-        .flatten()
-        .filter(|slot| slot.path_hash == entry.hash)
-        .collect();
     candidates.sort_by_key(|s| {
         let wrong_wad = entry.game_wad.as_deref().is_some_and(|w| s.wad_path != w);
-        (wrong_wad, s.shared, std::cmp::Reverse(s.spec.csz))
+        let order = (std::cmp::Reverse(s.spec.csz), &s.wad_path, s.data_offset);
+        (wrong_wad, s.shared, order)
     });
     let payload = entry.payload()?;
     let is_bin = is_prop(&payload);
@@ -281,10 +273,10 @@ fn place_own_slot_in(
     for slot in candidates {
         let key = (slot.wad_path.clone(), slot.data_offset);
         if slot.shared {
-            if !allow_shared.contains(&key) {
+            if !shared.allowed.contains(&key) {
                 continue;
             }
-            if written_shared.contains(&key) {
+            if shared.written.contains(&key) {
                 return Some(Vec::new());
             }
         } else if used.contains(&key) {
@@ -298,29 +290,21 @@ fn place_own_slot_in(
         {
             used.insert(key.clone());
             if slot.shared {
-                written_shared.insert(key);
+                shared.written.insert(key);
             }
-            let mut placed = vec![Placement {
-                wad_path: slot.wad_path.clone(),
-                data_offset: slot.data_offset,
-                checksum: slot.spec.checksum,
-                chunk,
-            }];
+            let mut placed = vec![slot.placement(chunk)];
             if is_bin {
                 for map_slot in map_copy_slots(hosts, entry.hash, &slot.wad_path, used) {
-                    if let Some(map_chunk) = super::stats::aligned(align_payload_into(
+                    let map_chunk = super::stats::aligned(align_payload_into(
                         map_slot,
                         &payload,
                         index,
                         allow_downscale,
-                    )) {
-                        used.insert((map_slot.wad_path.clone(), map_slot.data_offset));
-                        placed.push(Placement {
-                            wad_path: map_slot.wad_path.clone(),
-                            data_offset: map_slot.data_offset,
-                            checksum: map_slot.spec.checksum,
-                            chunk: map_chunk,
-                        });
+                    ));
+                    super::stats::map_copy(entry, &map_slot.wad_path, map_chunk.is_some());
+                    if let Some(chunk) = map_chunk {
+                        used.insert(map_slot.key());
+                        placed.push(map_slot.placement(chunk));
                     }
                 }
             }
@@ -342,20 +326,22 @@ pub fn compute(
             by_hash.entry(slot.path_hash).or_default().push(slot);
         }
     }
-    let allow_shared = shared_all_alike(hosts, entries);
-    let mut written_shared: HashSet<(PathBuf, u64)> = HashSet::new();
+    let mut shared = SharedSlots {
+        allowed: shared_all_alike(hosts, entries),
+        ..SharedSlots::default()
+    };
     let mut out = PlanOutcome::default();
     let empty: Vec<&HostSlot> = Vec::new();
+    let mut archives = GameArchives::default();
 
     for (index, entry) in entries.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err(InjectError::Cancelled);
         }
         let candidates = by_hash.get(&entry.hash).unwrap_or(&empty);
-        if candidates
-            .iter()
-            .any(|slot| !slot.shared && entry.checksum == slot.spec.checksum)
-        {
+        let same = |slot: &&HostSlot| entry.checksum == slot.spec.checksum;
+        let in_every_copy = !candidates.is_empty() && candidates.iter().all(same);
+        if in_every_copy || candidates.iter().any(|slot| !slot.shared && same(slot)) {
             trace!(
                 path = %entry.path,
                 slot_hash = format!("{:016x}", entry.hash),
@@ -367,17 +353,21 @@ pub fn compute(
         }
         let started = std::time::Instant::now();
         let before = bullet_wad::align::peek_align_stats();
-        let placed = place_own_slot(
+        let placed = place_in(
             hosts,
+            candidates.clone(),
             entry,
             index,
             &mut out.used,
-            &allow_shared,
-            &mut written_shared,
+            &mut shared,
+            false,
         );
         super::stats::own_cost(entry, before, started.elapsed());
         if let Some(placements) = placed {
             out.placements.extend(placements);
+            out.placed_entries.insert(entry.hash);
+        } else if archives.holds_unindexed_copy(entry) {
+            out.satisfied += 1;
             out.placed_entries.insert(entry.hash);
         } else {
             trace!(

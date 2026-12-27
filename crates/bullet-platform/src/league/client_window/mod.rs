@@ -8,13 +8,13 @@ pub use backdrop::{BackdropValues, WindowBackdrop, backdrop_values};
 #[cfg(windows)]
 pub use backdrop::{set_window_backdrop, set_window_dark_mode};
 #[cfg(target_os = "macos")]
-pub use macos::{client_window_state, overlay_placement};
+pub use macos::{client_scale, client_window_state, overlay_placement};
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{return_foreground_to_client, take_foreground};
 #[cfg(windows)]
 pub use windows::{
-    LEAGUE_CLIENT_CLASS, client_window_state, find_client_hwnd, get_monitor_work_area,
-    overlay_placement,
+    LEAGUE_CLIENT_CLASS, client_scale, client_window_state, find_client_hwnd,
+    get_monitor_work_area, overlay_placement,
 };
 #[cfg(windows)]
 pub(crate) use windows::{return_foreground_to_client, take_foreground};

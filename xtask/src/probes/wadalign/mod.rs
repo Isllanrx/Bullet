@@ -1,4 +1,5 @@
 pub mod audit;
+pub mod donors;
 pub mod integrity;
 mod measure;
 
@@ -148,6 +149,7 @@ pub(crate) fn run_wadalign_probe(args: &[String]) {
     let mut run = measure::Run {
         repeat: 1,
         warm: false,
+        kept: None,
     };
     let mut mods_dir = None;
     let mut specs = Vec::new();
@@ -159,6 +161,8 @@ pub(crate) fn run_wadalign_probe(args: &[String]) {
             run.repeat = iter.next().and_then(|n| n.parse().ok()).unwrap_or(1).max(1);
         } else if arg == "--mods-dir" {
             mods_dir = iter.next().map(PathBuf::from);
+        } else if arg == "--kept" {
+            run.kept = iter.next().map(PathBuf::from);
         } else if arg == "--cache" {
             if let Some(dir) = iter.next() {
                 bullet_wad::align::set_large_chunk_cache_dir(Path::new(&dir));

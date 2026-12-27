@@ -83,6 +83,7 @@ async fn run() -> Result<()> {
 
     info!(
         version = env!("CARGO_PKG_VERSION"),
+        build = option_env!("BULLET_BUILD").unwrap_or("local"),
         logs_dir = %logs_dir_path.display(),
         single_instance = instance_guard.is_some(),
         elevated,
@@ -162,6 +163,7 @@ async fn run() -> Result<()> {
     let (custom_mods_tx, custom_mods_rx) =
         tokio::sync::oneshot::channel::<bullet_app::mod_repair::ScanSummary>();
     boot::library::spawn_prewarm(
+        &mut supervisor,
         &paths,
         &state_dir_path,
         &state_rx,

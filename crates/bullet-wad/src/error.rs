@@ -55,8 +55,14 @@ pub enum WadError {
     #[error("invalid .fantome: {0}")]
     InvalidFantome(String),
 
+    #[error("unsupported mesh: {0}")]
+    InvalidMesh(&'static str),
+
     #[error("not a valid or supported texture: {0}")]
     InvalidTexture(&'static str),
+
+    #[error("unsupported texture: {0}")]
+    UnsupportedTexture(String),
 
     #[error("invalid .modpkg: {0}")]
     InvalidModpkg(String),

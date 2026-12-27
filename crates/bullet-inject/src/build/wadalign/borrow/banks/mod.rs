@@ -1,6 +1,10 @@
 pub mod audit;
+mod host;
+
+pub use host::{host_bank, is_bank};
 
 use crate::build::wadalign::host_index::{HostIndex, HostSlot};
+use crate::build::wadalign::plan::Placement;
 use bullet_wad::CompressionType;
 use bullet_wad::hash::wad_path_hash;
 use std::collections::{HashMap, HashSet};
@@ -45,33 +49,36 @@ pub struct BankDonor {
     pub tier: u8,
 }
 
-pub const SHARED_MAP_EVENTS_DONORS: [&str; 2] = [
-    "assets/sounds/wwise2016/sfx/shared/items_sightward_skin09_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/env_map11_bloom2025_events.bnk",
-];
+impl BankDonor {
+    pub fn placement(&self, chunk: Vec<u8>) -> Placement {
+        Placement {
+            wad_path: self.wad_path.clone(),
+            data_offset: self.data_offset,
+            checksum: self.spec.checksum,
+            chunk,
+        }
+    }
+}
 
-pub const MAP11_EVENTS_DONORS: [&str; 3] = [
-    "assets/sounds/wwise2016/sfx/shared/mode_ruby_global_sfx_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/items_sightward_skin09_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/env_map11_bloom2025_events.bnk",
-];
+const BLOOM_EVENTS_DONOR: &str =
+    "assets/sounds/wwise2016/sfx/shared/env_map11_bloom2025_events.bnk";
+const RUBY_EVENTS_DONOR: &str =
+    "assets/sounds/wwise2016/sfx/shared/mode_ruby_global_sfx_events.bnk";
+const JADE_EVENTS_DONOR: &str = "assets/sounds/wwise2016/sfx/shared/mode_jade_sfx_events.bnk";
+const SLIME_EVENTS_DONOR: &str = "assets/sounds/wwise2016/sfx/shared/mode_slime2018_sfx_events.bnk";
+const MAP14_EVENTS_DONOR: &str = "assets/sounds/wwise2016/sfx/shared/env_map14_sfx_events.bnk";
 
-pub const MAP12_EVENTS_DONORS: [&str; 5] = [
-    "assets/sounds/wwise2016/sfx/shared/mode_jade_sfx_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/mode_slime2018_sfx_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/items_sightward_skin09_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/env_map11_bloom2025_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/env_map14_sfx_events.bnk",
+pub const WARD_SKIN_EVENTS_DONORS: [&str; 1] =
+    ["assets/sounds/wwise2016/sfx/shared/items_sightward_skin09_events.bnk"];
+pub const MAP11_FEATURE_EVENTS_DONORS: [&str; 2] = [RUBY_EVENTS_DONOR, BLOOM_EVENTS_DONOR];
+pub const MAP12_FEATURE_EVENTS_DONORS: [&str; 4] = [
+    JADE_EVENTS_DONOR,
+    SLIME_EVENTS_DONOR,
+    BLOOM_EVENTS_DONOR,
+    MAP14_EVENTS_DONOR,
 ];
-
-const MAP11_ONLY_EVENTS_DONORS: [&str; 1] =
-    ["assets/sounds/wwise2016/sfx/shared/mode_ruby_global_sfx_events.bnk"];
-
-const MAP12_ONLY_EVENTS_DONORS: [&str; 3] = [
-    "assets/sounds/wwise2016/sfx/shared/mode_jade_sfx_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/mode_slime2018_sfx_events.bnk",
-    "assets/sounds/wwise2016/sfx/shared/env_map14_sfx_events.bnk",
-];
+const MAP453_FEATURE_EVENTS_DONORS: [&str; 3] =
+    [SLIME_EVENTS_DONOR, BLOOM_EVENTS_DONOR, MAP14_EVENTS_DONOR];
 
 fn add_donor(
     out: &mut Vec<BankDonor>,
@@ -160,6 +167,7 @@ fn champion_mounts(hosts: &HostIndex) -> Vec<(String, String, Option<String>)> {
             None => out.push((mount.clone(), mount.clone(), None)),
         }
     }
+    out.sort_unstable();
     out
 }
 
@@ -213,6 +221,13 @@ pub fn discover_bank_donors(
 }
 
 #[must_use]
+pub fn donor_map(map_id: Option<u32>) -> u32 {
+    map_id
+        .filter(|id| matches!(id, 12 | 30 | 453))
+        .unwrap_or(11)
+}
+
+#[must_use]
 pub fn discover_bank_donors_for_map(
     hosts: &HostIndex,
     map_id: Option<u32>,
@@ -251,31 +266,31 @@ pub fn discover_bank_donors_for_map(
         }
     }
 
-    let primary_map = match map_id {
-        Some(12) => "map12",
-        Some(30) => "map30",
-        Some(453) => "map453",
-        _ => "map11",
+    let (primary_map, features): (&str, &[&str]) = match donor_map(map_id) {
+        12 => ("map12", &MAP12_FEATURE_EVENTS_DONORS),
+        30 => ("map30", &[BLOOM_EVENTS_DONOR]),
+        453 => ("map453", &MAP453_FEATURE_EVENTS_DONORS),
+        _ => ("map11", &MAP11_FEATURE_EVENTS_DONORS),
     };
-
-    if hosts.contains_key(primary_map) {
-        collector.collect_map_list(primary_map, &SHARED_MAP_EVENTS_DONORS, 2);
+    let lenders: &[(&str, &[&str])] = if hosts.contains_key(primary_map) {
+        &[(primary_map, features)]
     } else {
-        for fallback in ["map11", "map12"] {
-            collector.collect_map_list(fallback, &SHARED_MAP_EVENTS_DONORS, 2);
-        }
+        &[
+            ("map11", &[BLOOM_EVENTS_DONOR]),
+            ("map12", &[BLOOM_EVENTS_DONOR]),
+        ]
+    };
+    for (mount, features) in lenders {
+        collector.collect_map_list(mount, features, 2);
+        collector.collect_map_list(mount, &WARD_SKIN_EVENTS_DONORS, 3);
     }
-
-    match map_id {
-        Some(12) => collector.collect_map_list("map12", &MAP12_ONLY_EVENTS_DONORS, 3),
-        Some(453) => collector.collect_map_list("map453", &MAP12_ONLY_EVENTS_DONORS, 3),
-        Some(30) => collector.collect_map_list("map30", &SHARED_MAP_EVENTS_DONORS, 3),
-        _ => collector.collect_map_list("map11", &MAP11_ONLY_EVENTS_DONORS, 3),
+    if primary_map == "map453" {
+        collector.collect_map_list("map453", &[JADE_EVENTS_DONOR], 4);
     }
 
     collector
         .out
-        .sort_by_key(|d| (d.tier, d.spec.usz, d.spec.csz, d.path_hash));
+        .sort_by_key(|d| (d.tier, d.spec.usz, d.spec.csz, d.path_hash, d.data_offset));
     collector.out
 }
 

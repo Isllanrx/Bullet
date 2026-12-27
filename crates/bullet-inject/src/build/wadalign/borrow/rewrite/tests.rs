@@ -1,6 +1,7 @@
 use super::*;
 use crate::build::wadalign::borrow::place::BorrowTarget;
 use bullet_wad::prop::{PropEntry, PropFile, serialize_prop_file};
+use std::sync::atomic::AtomicBool;
 
 const HOST_PATH: &str = "data/host.tex";
 
@@ -119,7 +120,7 @@ fn a_string_reference_follows_a_donor_of_any_length_and_needs_its_path() {
 }
 
 fn donor_host(bin_hash: u64) -> crate::build::wadalign::host_index::HostIndex {
-    use super::super::pool::UNLOADED_DONOR_PATHS;
+    use super::super::donors::UNLOADED_DONOR_PATHS;
     use crate::build::wadalign::host_index::{HostIndex, HostSlot};
     use bullet_wad::align::SlotSpec;
     use bullet_wad::wad::CompressionType;
@@ -156,7 +157,7 @@ fn donor_host(bin_hash: u64) -> crate::build::wadalign::host_index::HostIndex {
 
 #[test]
 fn an_oversized_file_takes_a_borrowed_slot_and_its_bin_is_rewritten() {
-    use super::super::pool::UNLOADED_DONOR_PATHS;
+    use super::super::donors::UNLOADED_DONOR_PATHS;
 
     let moved = wad_path_hash("ASSETS/Characters/Ahri/Skins/Skin01/mine.tex");
     let bin_hash = wad_path_hash("ASSETS/Characters/Ahri/Skins/Skin01/skin01.bin");
@@ -200,7 +201,7 @@ fn an_oversized_file_takes_a_borrowed_slot_and_its_bin_is_rewritten() {
 
 #[test]
 fn a_redirect_the_skin0_stub_will_point_at_survives_its_own_overflow() {
-    use super::super::pool::UNLOADED_DONOR_PATHS;
+    use super::super::donors::UNLOADED_DONOR_PATHS;
     let moved = wad_path_hash("ASSETS/Characters/Ahri/Skins/Skin0/mine.tex");
     let skin0 = wad_path_hash("data/characters/ahri/skins/skin0.bin");
     let wad = std::path::PathBuf::from("Champions/Ahri.wad.client");
@@ -233,7 +234,7 @@ fn a_redirect_the_skin0_stub_will_point_at_survives_its_own_overflow() {
 
 #[test]
 fn a_redirect_survives_even_when_its_bin_cannot_be_placed() {
-    use super::super::pool::UNLOADED_DONOR_PATHS;
+    use super::super::donors::UNLOADED_DONOR_PATHS;
     let moved = wad_path_hash("ASSETS/Characters/Ahri/Skins/Skin01/mine.tex");
     let bin_hash = wad_path_hash("ASSETS/Characters/Ahri/Skins/Skin01/skin01.bin");
     let wad = std::path::PathBuf::from("Champions/Ahri.wad.client");
@@ -301,7 +302,8 @@ fn noisy_object(class_hash: u32, key_hash: u32, len: usize, seed: u32) -> PropEn
 
 #[test]
 fn a_bin_too_large_for_its_slot_links_its_particles_from_a_borrowed_slot() {
-    use super::super::pool::{CandidatePool, UNLOADED_DONOR_PATHS, unloaded_donors};
+    use super::super::donors::{UNLOADED_DONOR_PATHS, unloaded_donors};
+    use super::super::pool::CandidatePool;
     use super::hosted::{BinHoster, VFX_CLASS};
     use bullet_wad::prop::parse_prop_file;
 
@@ -337,7 +339,7 @@ fn a_bin_too_large_for_its_slot_links_its_particles_from_a_borrowed_slot() {
     );
 
     let mut pool = CandidatePool::from_index(&hosts, &HashMap::new(), &unloaded_donors());
-    let hosted = BinHoster::new(&hosts)
+    let hosted = BinHoster::new(&hosts, &AtomicBool::new(false))
         .host(&mut pool, &bin, &first.used)
         .expect("the particles move out and the rest fits");
     assert_eq!(hosted.parts.len(), 1);

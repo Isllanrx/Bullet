@@ -122,6 +122,23 @@ pub fn spawn_ltk_update_check(
     });
 }
 
+fn low_space_to_tell(missing_mb: Option<u64>, told: &mut bool) -> Option<u64> {
+    let first = !std::mem::replace(told, missing_mb.is_some());
+    missing_mb.filter(|_| first).map(|mb| mb.div_ceil(1024))
+}
+
+fn tell_low_space(
+    tray: &bullet_platform::tray::TrayController,
+    text: &'static bullet_platform::i18n::Text,
+    told: &mut bool,
+) {
+    let missing = bullet_inject::wadalign::staging::missing_space_mb();
+    if let Some(gb) = low_space_to_tell(missing, told) {
+        let body = bullet_platform::i18n::fill(text.disk_full_body, "n", &gb.to_string());
+        tray.notify(text.full_loading_planning, &body);
+    }
+}
+
 pub fn spawn_tray_status(
     supervisor: &mut bullet_core::supervisor::Supervisor,
     state_rx: &bullet_core::state::StateReceiver,
@@ -132,6 +149,7 @@ pub fn spawn_tray_status(
     let text = bullet_platform::i18n::text();
     bullet_app::full_load::attach_tray(tray_controller.clone());
     supervisor.spawn_essential("tray-status-updater", move |child_token| async move {
+        let mut told_low_space = false;
         loop {
             tokio::select! {
                 _ = child_token.cancelled() => break,
@@ -140,6 +158,7 @@ pub fn spawn_tray_status(
                         break;
                     }
 
+                    tell_low_space(&tray_controller, text, &mut told_low_space);
                     let tools_missing = !tool_files.iter().all(|file| file.is_file());
                     let state = state_rx_tray.borrow();
                     tray_controller.update_status(tray_status(&state, tools_missing, text));
@@ -205,4 +224,19 @@ pub fn spawn_log_drop_monitor(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::low_space_to_tell;
+
+    #[test]
+    fn low_space_is_told_once_and_again_only_after_it_came_back() {
+        let mut told = false;
+        assert_eq!(low_space_to_tell(None, &mut told), None);
+        assert_eq!(low_space_to_tell(Some(1025), &mut told), Some(2));
+        assert_eq!(low_space_to_tell(Some(900), &mut told), None);
+        assert_eq!(low_space_to_tell(None, &mut told), None);
+        assert_eq!(low_space_to_tell(Some(1), &mut told), Some(1));
+    }
 }

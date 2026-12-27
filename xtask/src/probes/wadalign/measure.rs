@@ -1,17 +1,34 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use bullet_inject::overlay_builder::plan_entries;
 use bullet_inject::wadalign::borrow::scan_decoded;
-use bullet_inject::wadalign::{WadAlignInput, build_patch_with_stats};
+use bullet_inject::wadalign::stats::{Failure, Step};
+use bullet_inject::wadalign::{SlotKeys, WadAlignInput, WadAlignPatch, build_patch, kept};
 use bullet_wad::CompressionType;
 
 use super::{decoded_bin, integrity};
 
+const STEPS: [Step; 12] = [
+    Step::Decode,
+    Step::HostIndex,
+    Step::Own,
+    Step::Carriers,
+    Step::Refs,
+    Step::Pool,
+    Step::Borrow,
+    Step::Rewrite,
+    Step::Skin0,
+    Step::Bins,
+    Step::Downscale,
+    Step::WritePlan,
+];
+
 pub(super) struct Run {
     pub repeat: usize,
     pub warm: bool,
+    pub kept: Option<PathBuf>,
 }
 
 pub(super) fn measure(
@@ -91,13 +108,14 @@ pub(super) fn measure(
                 })
                 .collect();
             println!(
-                "[OK] {label} plan={plan_ms}ms build={build_ms}ms entries={} unnamed={unnamed} own={} borrowed={} redirects={} dropped={} unplaced={} integrity_err={} slots={} wads={} bytes={bytes} touched={touched:?}",
+                "[OK] {label} plan={plan_ms}ms build={build_ms}ms entries={} unnamed={unnamed} own={} borrowed={} redirects={} dropped={} unplaced={} unreferenced={} integrity_err={} slots={} wads={} bytes={bytes} touched={touched:?}",
                 stats.entries,
                 stats.own,
                 stats.borrowed,
                 stats.redirects,
                 stats.dropped,
                 stats.unplaced.len(),
+                stats.unreferenced.len(),
                 integrity_errors.len(),
                 patch.slot_count(),
                 patch.wads.len()
@@ -105,12 +123,20 @@ pub(super) fn measure(
             if !stats.unplaced.is_empty() {
                 println!("  UNPLACED: {:?}", stats.unplaced);
             }
+            if !stats.unreferenced.is_empty() {
+                println!("  UNREFERENCED: {:?}", stats.unreferenced);
+            }
             println!(
                 "  BANKS off_map={:?} shared_ids={:?}",
                 stats.bank_risks.off_map, stats.bank_risks.shared_ids
             );
             if !integrity_errors.is_empty() {
                 println!("  INTEGRITY_ERRORS: {:?}", integrity_errors);
+                failures += 1;
+            }
+            if let Some(dir) = &run.kept
+                && !kept_round_trip(dir, game_dir, mods_dir, mods, &patch)
+            {
                 failures += 1;
             }
             if patch.is_empty() || stats.dropped > 0 {
@@ -130,34 +156,90 @@ pub(super) fn measure(
     failures
 }
 
+fn kept_round_trip(
+    dir: &Path,
+    game_dir: &Path,
+    mods_dir: &Path,
+    mods: &[String],
+    patch: &WadAlignPatch,
+) -> bool {
+    let started = Instant::now();
+    let key = kept::plan_key(game_dir, mods_dir, mods, &|| false);
+    let key_ms = started.elapsed().as_millis();
+    let started = Instant::now();
+    let again = kept::plan_key(game_dir, mods_dir, mods, &|| false);
+    let again_ms = started.elapsed().as_millis();
+    let Some(key) = key.filter(|_| key == again) else {
+        eprintln!("[FAIL] kept: the plan key is missing or changed between two reads");
+        return false;
+    };
+    kept::forget(dir, key);
+    let started = Instant::now();
+    let stored = kept::store(dir, key, patch);
+    let store_ms = started.elapsed().as_millis();
+    let started = Instant::now();
+    let loaded = kept::load(dir, key, game_dir);
+    let load_ms = started.elapsed().as_millis();
+    let same = loaded.is_some_and(|read| {
+        read.key == patch.key
+            && read.wads.len() == patch.wads.len()
+            && read.wads.iter().all(|(wad, slots)| {
+                patch.wads.get(wad).is_some_and(|other| {
+                    slots.len() == other.len()
+                        && slots.iter().zip(other).all(|(a, b)| {
+                            (a.data_offset, a.checksum) == (b.data_offset, b.checksum)
+                                && (&a.chunk, &a.original) == (&b.chunk, &b.original)
+                                && (&a.lead, &a.tail) == (&b.lead, &b.tail)
+                        })
+                })
+            })
+    });
+    println!(
+        "  [kept] key={key_ms}ms key_again={again_ms}ms store={store_ms}ms {stored:?} load={load_ms}ms same={same}"
+    );
+    same
+}
+
 fn timed_build(
     game_dir: &Path,
     inputs: &[WadAlignInput],
     cancel: &AtomicBool,
 ) -> (
-    Result<
-        (
-            bullet_inject::wadalign::WadAlignPatch,
-            bullet_inject::wadalign::PatchStats,
-        ),
-        bullet_inject::error::InjectError,
-    >,
+    Result<(WadAlignPatch, bullet_inject::wadalign::PatchStats), bullet_inject::error::InjectError>,
     String,
 ) {
     let started = Instant::now();
     bullet_inject::wadalign::stats::begin();
-    let built = build_patch_with_stats(game_dir, inputs, cancel);
+    let built = build_patch(game_dir, inputs, &SlotKeys::new(), cancel);
     let s = bullet_inject::wadalign::stats::finish();
-    let own_ms = s.step_ms(bullet_inject::wadalign::stats::Step::Own);
+    let steps: Vec<String> = STEPS
+        .iter()
+        .map(|step| format!("{step:?}={}", s.step_ms(*step)))
+        .collect();
     let timing = format!(
-        "total={}ms own={own_ms}ms overflow={} donors={} banks={} borrowed={} skipped={} too_large={} compress={}ms solve={}ms verify={}ms zstd={} ldm={} mem_hits={} disk_hits={} misses={} warm_hits={} top_own=[{}]",
+        "total={}ms steps_ms={steps:?} guard_reads={} payload_decodes={} payload_decode={}ms slot_tries={} slot_rejects={} overflow={} carrier_bins={} carrier_reads={} carrier_reduced={} carrier_lost={:?} donors={} banks={} borrowed={} skipped={} no_fitting_slot={} pool_full={} static_left={} loot={}/{} map_misfits={:?} too_large={} compress={}ms solve={}ms verify={}ms zstd={} ldm={} mem_hits={} disk_hits={} misses={} warm_hits={} top_own=[{}]",
         started.elapsed().as_millis(),
+        s.guard_reads,
+        s.payload_decodes,
+        s.payload_decode.as_millis(),
+        s.slot_tries,
+        s.slot_rejects,
         s.overflow,
+        s.carrier_bins,
+        s.carrier_reads,
+        s.carrier_reduced,
+        s.carrier_lost,
         s.donors,
         s.banks,
         s.borrowed,
         s.skipped,
-        s.failures(bullet_inject::wadalign::stats::Failure::AlignSize),
+        s.no_fitting_slot,
+        s.pool_full,
+        s.static_left,
+        s.loot_left,
+        s.loot_donors,
+        s.map_misfits,
+        s.failures(Failure::AlignSize),
         s.align.compress.as_millis(),
         s.align.solve.as_millis(),
         s.align.verify.as_millis(),

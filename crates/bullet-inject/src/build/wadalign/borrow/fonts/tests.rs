@@ -113,3 +113,34 @@ fn other_language_fonts_excludes_default_and_client_locale_fonts() {
     let empty = HashSet::new();
     assert!(other_language_fonts(&bin, &empty).is_empty());
 }
+
+#[test]
+fn an_archive_that_cannot_be_read_is_counted_and_an_archive_without_the_list_is_not() {
+    use stats::{Failure, failures_so_far};
+    let missing = std::env::temp_dir().join("bullet-no-such-folder/UI.wad.client");
+    stats::begin();
+    assert!(read_clean_ux_fonts(&missing).is_none());
+    assert_eq!(failures_so_far(Failure::GameRead), 1);
+
+    let empty = std::env::temp_dir().join(format!("bullet-fonts-{}.wad", std::process::id()));
+    let bytes = bullet_wad::writer::WadWriter::default().to_bytes().unwrap();
+    std::fs::write(&empty, bytes).unwrap();
+    stats::begin();
+    assert!(read_clean_ux_fonts(&empty).is_none());
+    std::fs::remove_file(&empty).unwrap();
+    assert_eq!(failures_so_far(Failure::GameRead), 0);
+}
+
+#[test]
+fn font_donors_found_by_older_rules_are_searched_again() {
+    let ui = Path::new("UI.wad.client");
+    let locales = ["pt_BR".to_owned()];
+    let entry = |revision: &str| {
+        format!(
+            r#"{{{revision}"ui_path":"UI.wad.client","len":1,"modified":2,"locales":["pt_BR"],"donors":[]}}"#
+        )
+    };
+    let current = entry(r#""revision":1,"#);
+    assert!(cache::decode_font_cache(&current, ui, 1, 2, &locales).is_some());
+    assert!(cache::decode_font_cache(&entry(""), ui, 1, 2, &locales).is_none());
+}

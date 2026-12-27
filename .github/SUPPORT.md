@@ -10,4 +10,4 @@
 
 Before asking, check the README's [Troubleshooting](../README.md#troubleshooting) section. Most problems show up
 in the log: `%LOCALAPPDATA%\Bullet\logs`. Set `BULLET_LOG=debug`, reproduce the problem, and attach the newest
-file.
+file, or the bundle from **Support → Export diagnostics**.

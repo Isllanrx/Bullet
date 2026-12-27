@@ -2,6 +2,11 @@ use super::*;
 
 tokio::task_local! {
     static PREP: Prep;
+    static STOP: std::sync::Arc<std::sync::atomic::AtomicBool>;
+}
+
+pub(super) fn stop_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    STOP.try_with(std::sync::Arc::clone).unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,8 +27,23 @@ impl Prep {
         }
     }
 
+    pub(super) fn staging(self) -> bullet_app::mods_store::Staging {
+        match self {
+            Self::Arm => bullet_app::mods_store::Staging::ForTheArm,
+            Self::Warm => bullet_app::mods_store::Staging::InBackground,
+        }
+    }
+
     pub(super) async fn scope<F: std::future::Future>(self, work: F) -> F::Output {
         PREP.scope(self, work).await
+    }
+
+    pub(super) async fn stoppable<F: std::future::Future>(
+        self,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        work: F,
+    ) -> F::Output {
+        STOP.scope(stop, self.scope(work)).await
     }
 }
 
@@ -42,6 +62,7 @@ macro_rules! prep_event {
     }};
 }
 
+pub(super) mod compat;
 pub(super) mod extract;
 pub(super) mod mods;
 pub(super) mod paths;
@@ -105,6 +126,19 @@ mod prep_tests {
         let _ = std::fs::remove_dir_all(&root); // ignore-ok: fixture cleanup
 
         assert_eq!(prepared, Some(vec!["999999_999999001".to_string()]));
+    }
+
+    #[test]
+    fn the_name_is_left_out_when_the_game_is_about_to_start() {
+        let now = std::time::Instant::now();
+        let after = |seconds| Some(now + Duration::from_secs(seconds));
+        assert!(mods::time_for_the_name(None, now));
+        assert!(mods::time_for_the_name(after(6), now));
+        assert!(!mods::time_for_the_name(after(3), now));
+        assert!(!mods::time_for_the_name(
+            Some(now),
+            after(1).expect("later")
+        ));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use tracing::{info, warn};
 
@@ -16,6 +17,39 @@ const STAGE_FREE_MARGIN: u64 = if cfg!(test) {
 } else {
     5 * 1024 * 1024 * 1024
 };
+const ONE_FILE_FREE_MARGIN: u64 = if cfg!(test) { 0 } else { 1024 * 1024 * 1024 };
+const MB: u64 = 1024 * 1024;
+
+#[derive(Clone, Copy, Default)]
+struct Shortage {
+    wanted: u64,
+    missing: u64,
+}
+
+impl Shortage {
+    fn after(self, free: u64, wanted: u64) -> Self {
+        let wanted = self.wanted.max(wanted);
+        let missing = wanted.saturating_sub(free);
+        Self {
+            wanted: if missing > 0 { wanted } else { 0 },
+            missing,
+        }
+    }
+}
+
+static SHORTAGE: Mutex<Shortage> = Mutex::new(Shortage {
+    wanted: 0,
+    missing: 0,
+});
+
+#[must_use]
+pub fn missing_space_mb() -> Option<u64> {
+    let shortage = *SHORTAGE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    (shortage.missing > 0).then(|| shortage.missing.div_ceil(MB))
+}
+
 pub(super) const STAGE_NOW_MAX: u64 = 512 * 1024 * 1024;
 
 const SHARED_WADS: [&str; 7] = [
@@ -28,7 +62,11 @@ const SHARED_WADS: [&str; 7] = [
     "Map453.wad.client",
 ];
 
-pub(super) fn copy_streaming(src: &Path, dst: &Path) -> std::io::Result<()> {
+pub(super) fn copy_streaming(
+    src: &Path,
+    dst: &Path,
+    stop: &dyn Fn() -> bool,
+) -> std::io::Result<bool> {
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -40,6 +78,9 @@ pub(super) fn copy_streaming(src: &Path, dst: &Path) -> std::io::Result<()> {
         .open(dst)?;
     let mut buffer = vec![0u8; COPY_BUFFER_BYTES];
     loop {
+        if stop() {
+            return Ok(false);
+        }
         let read = reader.read(&mut buffer)?;
         if read == 0 {
             break;
@@ -48,37 +89,56 @@ pub(super) fn copy_streaming(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
     writer.flush()?;
     restore_times(&writer, file_times_for_copy(&reader), dst);
-    Ok(())
+    Ok(true)
 }
 
-pub(super) fn enough_free_space(root: &Path, needed: u64) -> bool {
-    match bullet_platform::fs::get_disk_free_space(root) {
-        Ok(free) if free < needed.saturating_add(STAGE_FREE_MARGIN) => {
-            warn!(
-                root = %root.display(),
-                needed_mb = needed / (1024 * 1024),
-                free_mb = free / (1024 * 1024),
-                "Not enough free space to prepare the game files"
-            );
-            false
-        }
-        Ok(_) => true,
+pub(super) fn enough_free_space(root: &Path, needed: u64, margin: u64) -> bool {
+    let wanted = needed.saturating_add(margin);
+    let free = match bullet_platform::fs::get_disk_free_space(root) {
+        Ok(free) => free,
         Err(e) => {
             warn!(root = %root.display(), error = %e, "Free space is unknown; the game files are not prepared");
-            false
+            return false;
         }
+    };
+    let mut shortage = SHORTAGE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let before = *shortage;
+    *shortage = before.after(free, wanted);
+    if before.missing == 0 && shortage.missing > 0 {
+        warn!(
+            root = %root.display(),
+            needed_mb = needed / MB,
+            free_mb = free / MB,
+            missing_mb = shortage.missing.div_ceil(MB),
+            "Not enough free space to prepare the game files; skins that need them are refused until there is"
+        );
+    } else if before.missing > 0 && shortage.missing == 0 {
+        info!(root = %root.display(), free_mb = free / MB, "There is room to prepare the game files again");
     }
+    free >= wanted
 }
 
-pub(super) fn stage_one(index: &mut StagingIndex, key: &str, full: &Path, cached: &Path) -> bool {
+pub(super) fn stage_one(
+    index: &mut StagingIndex,
+    key: &str,
+    full: &Path,
+    cached: &Path,
+    stop: &dyn Fn() -> bool,
+) -> bool {
     if is_link(full) {
         return false;
     }
     let Some((size, header_checksum)) = compute_header_checksum(full) else {
         return false;
     };
-    match copy_streaming(full, cached) {
-        Ok(()) => {
+    match copy_streaming(full, cached, stop) {
+        Ok(false) => {
+            let _ = std::fs::remove_file(cached); // ignore-ok: a stopped copy leaves no partial file behind
+            false
+        }
+        Ok(true) => {
             index.entries.insert(
                 key.to_owned(),
                 StagingRecord {
@@ -104,15 +164,18 @@ pub(super) fn stage_now(
     key: &str,
     full: &Path,
     cached: &Path,
+    stop: &dyn Fn() -> bool,
 ) -> bool {
     let Ok(metadata) = std::fs::metadata(full) else {
         return false;
     };
-    if metadata.len() > STAGE_NOW_MAX || !enough_free_space(root, metadata.len()) {
+    if metadata.len() > STAGE_NOW_MAX
+        || !enough_free_space(root, metadata.len(), ONE_FILE_FREE_MARGIN)
+    {
         return false;
     }
     let started = std::time::Instant::now();
-    if !stage_one(index, key, full, cached) || !save_index(root, index, false) {
+    if !stage_one(index, key, full, cached, stop) || !save_index(root, index, false) {
         return false;
     }
     info!(
@@ -155,18 +218,32 @@ pub(super) struct Staged {
     bytes: u64,
 }
 
-pub(super) fn stage(game_dir: &Path, root: &Path, wads: &[PathBuf], settle: bool) -> Staged {
+pub(super) fn stage(
+    game_dir: &Path,
+    root: &Path,
+    wads: &[PathBuf],
+    settle: bool,
+    stop: &dyn Fn() -> bool,
+) -> Staged {
     let mut staged = Staged::default();
     let needed = missing_bytes(game_dir, root, wads);
+    let margin = if settle {
+        STAGE_FREE_MARGIN
+    } else {
+        ONE_FILE_FREE_MARGIN
+    };
     let room = needed > 0
         && match std::fs::create_dir_all(root) {
-            Ok(()) => enough_free_space(root, needed),
+            Ok(()) => enough_free_space(root, needed, margin),
             Err(e) => {
                 warn!(root = %root.display(), error = %e, "The prepared file folder was not created");
                 false
             }
         };
     for wad in wads {
+        if stop() {
+            break;
+        }
         let full = resolve(game_dir, wad);
         let key = rel_key(game_dir, wad);
         let cached = source_path(root, &key);
@@ -181,7 +258,10 @@ pub(super) fn stage(game_dir: &Path, root: &Path, wads: &[PathBuf], settle: bool
             }
             continue;
         }
-        if room && stage_one(&mut index, &key, &full, &cached) && save_index(root, &index, false) {
+        if room
+            && stage_one(&mut index, &key, &full, &cached, stop)
+            && save_index(root, &index, false)
+        {
             staged.copied += 1;
             staged.bytes += size;
         }
@@ -194,7 +274,7 @@ pub fn stage_paths(game_dir: &Path, wads: &[PathBuf]) -> usize {
         return 0;
     };
     let started = std::time::Instant::now();
-    let staged = stage(game_dir, &root, wads, true);
+    let staged = stage(game_dir, &root, wads, true, &|| false);
     if staged.copied > 0 || staged.repaired > 0 {
         info!(
             wads = staged.copied,
@@ -208,18 +288,19 @@ pub fn stage_paths(game_dir: &Path, wads: &[PathBuf]) -> usize {
     staged.copied
 }
 
-pub fn stage_missing(game_dir: &Path, wads: &[PathBuf]) -> usize {
+pub fn stage_missing(game_dir: &Path, wads: &[PathBuf], stop: &dyn Fn() -> bool) -> usize {
     let Some(root) = staging_root(game_dir) else {
         return 0;
     };
     let started = std::time::Instant::now();
-    let staged = stage(game_dir, &root, wads, false);
+    let staged = stage(game_dir, &root, wads, false, stop);
     if staged.copied > 0 {
         info!(
             wads = staged.copied,
+            of = wads.len(),
             mb = staged.bytes / (1024 * 1024),
             elapsed_ms = started.elapsed().as_millis(),
-            "The champion's game files were prepared ahead of the arm"
+            "Game files were prepared ahead of the arm"
         );
     }
     staged.copied
@@ -300,4 +381,19 @@ fn find_wad(game_dir: &Path, name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_small_file_that_fits_does_not_hide_that_the_shared_ones_do_not() {
+        let shared = Shortage::default().after(3, 11);
+        assert_eq!(shared.missing, 8);
+        assert_eq!(shared.after(3, 2).missing, 8);
+        assert_eq!(shared.after(6, 2).missing, 5);
+        assert_eq!(shared.after(11, 2).missing, 0);
+        assert_eq!(Shortage::default().after(3, 3).missing, 0);
+    }
 }

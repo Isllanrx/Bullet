@@ -62,7 +62,7 @@ fn a_slot_remembers_the_level_that_fit_and_tries_it_first_next_time() {
     let usz = first.len();
 
     let _ = take_align_stats(); // ignore-ok: clears counters left by earlier work on this thread
-    let frame = fit_frame(&first, csz, usz, checksum).expect("first payload fits");
+    let frame = fit_frame(&first, csz, usz, checksum, None).expect("first payload fits");
     let cold = take_align_stats();
     assert!(cold.zstd_attempts >= 2, "the cold slot climbs the ladder");
     assert_eq!(cold.warm_hits, 0);
@@ -75,7 +75,7 @@ fn a_slot_remembers_the_level_that_fit_and_tries_it_first_next_time() {
         })
     );
 
-    let frame = fit_frame(&second, csz, usz, checksum).expect("second payload fits");
+    let frame = fit_frame(&second, csz, usz, checksum, None).expect("second payload fits");
     let warm = take_align_stats();
     assert_eq!(
         warm.zstd_attempts, 1,
@@ -101,7 +101,7 @@ fn a_warm_level_that_no_longer_fits_falls_back_to_the_full_ladder() {
     );
 
     let _ = take_align_stats(); // ignore-ok: clears counters left by earlier work on this thread
-    let frame = fit_frame(&payload, csz, usz, checksum).expect("a high level fits");
+    let frame = fit_frame(&payload, csz, usz, checksum, None).expect("a high level fits");
     let stats = take_align_stats();
     assert_eq!(stats.warm_hits, 0);
     assert_eq!(
@@ -173,7 +173,7 @@ fn a_remembered_level_off_the_ladder_costs_one_attempt_and_never_changes_the_fra
         .expect("an off-ladder level that misses the slot");
 
     let _ = take_align_stats(); // ignore-ok: clears counters left by earlier work on this thread
-    let cold = fit_frame(&payload, csz, usz, 0xFEED_0003).expect("cold fit");
+    let cold = fit_frame(&payload, csz, usz, 0xFEED_0003, None).expect("cold fit");
     let cold_attempts = take_align_stats().zstd_attempts;
     assert_eq!(cold_attempts, idx as u64 + 1);
 
@@ -184,7 +184,7 @@ fn a_remembered_level_off_the_ladder_costs_one_attempt_and_never_changes_the_fra
             window_log: 0,
         },
     );
-    let warm = fit_frame(&payload, csz, usz, 0xFEED_0004).expect("warm fit");
+    let warm = fit_frame(&payload, csz, usz, 0xFEED_0004, None).expect("warm fit");
     let warm_stats = take_align_stats();
     assert_eq!(warm_stats.zstd_attempts, cold_attempts + 1);
     assert_eq!(warm_stats.warm_hits, 0);

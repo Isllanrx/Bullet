@@ -181,7 +181,7 @@ impl OverlaySession {
                     }
                 }
                 finished = next_import(&mut self.pending_import) => {
-                    if let Some(finished) = finished { self.finish_import(finished).await; }
+                    if let Some(finished) = finished { self.finish_import(finished, catalog_champion).await; }
                 }
                 explored = import::next_explore(&mut self.pending_explore) => {
                     self.explore.loading = false;
@@ -231,6 +231,7 @@ impl OverlaySession {
                         self.controller.set_party(party);
                     }
                     self.record_historic(confirmed, target.as_ref());
+                    self.announce_hovered_skin();
                     if lobby.is_none() {
                         self.lobby_restored.clear();
                         self.lobby_auto.clear();
@@ -339,8 +340,7 @@ impl OverlaySession {
 
         let classic = bullet_classic::builder::is_classic_champion(champion_id);
         let mut built = if classic {
-            let game_dir = bullet_platform::paths::normalize_game_dir(&self.mods.game_dir)
-                .or_else(bullet_platform::paths::discover_game_dir)
+            let game_dir = bullet_platform::paths::current_game_dir(&self.mods.game_dir)
                 .unwrap_or_else(|| self.mods.game_dir.clone());
             catalog::load_classic_catalog(game_dir, self.library_root.clone(), champion_id).await
         } else {

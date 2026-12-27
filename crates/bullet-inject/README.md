@@ -1,94 +1,45 @@
 # bullet-inject
 
-Turns a set of mods into something the game actually loads. It builds the overlay, starts the injector and
-makes sure nothing is left behind if something goes wrong.
+Turns a set of mods into something the game loads: it checks them, fits them to the installed game, hands the
+result to a provider before the game starts and undoes it afterwards.
 
 ## Where it sits in the flow
 
 ```text
-mods chosen ──▶ compatibility check ──▶ overlay build ──▶ injector armed ──▶ game starts ──▶ overlay served
-                (drop broken mods)      (native, cached)   (in champ select)                 (DLL in game)
+mods chosen ──▶ compatibility check ──▶ merge with the game ──▶ patch placed ──▶ game runs ──▶ originals back
+                (drop broken mods)      (build)                 (provider, during champion select)
 ```
 
-1. **Compatibility check.** Every custom mod is checked against the current game. A mod whose data files
-   point to files that no longer exist after a patch would crash the loading screen. Such a mod is dropped,
-   and the user is warned. Files that cannot be read or parsed are reported in `ModCompat.unreadable`, so the
-   mod no longer counts as checked. The app logs them and keeps the mod; only links that are proven missing
-   drop it.
-2. **Overlay build.** The builder indexes the installed game's archives. The index is cached and refreshed
-   when a file's size or modification time changes. For every archive a mod touches, the builder writes a copy
-   that holds the mod's files and the original bytes of everything else. Entries that turn out identical to the
-   game's are dropped, so the overlay stays small.
-3. **Injector armed.** The on-disk provider plans the patch during champion select and writes it into the game
-   files before the game process exists (`provider/on_disk`). No external injector runs.
-4. **Game starts.** The game reads the patched files; after it exits the originals are put back.
-
-The LTK patcher providers (the LTF bridge driving the Mod Manager, and the standalone `ltk_patcher_host.exe` with
-`ltk_patcher_dll.dll`, its discovery and the DLL end-of-life check) are compiled only with the opt-in `ltk` Cargo
-feature. Release builds leave it off: those providers are never probed, selected or started, and nothing LTK-related
-is shown in the interface. `cargo xtask check` still runs clippy with `--features ltk` so the code keeps compiling.
+The default provider on Windows is on-disk: it plans a patch of the game's archive slots, writes it into prepared
+copies and undoes it after the game exits. No external injector runs. The LTK patcher providers are compiled only
+with the opt-in `ltk` Cargo feature. Release builds leave it off: they are never probed or started, and nothing
+about them shows in the interface. `cargo xtask check` still runs clippy with `--features ltk` so that code keeps
+compiling.
 
 ## What is inside
 
-| File | Purpose |
-| --- | --- |
-| `build/mod_compat/mod.rs` | Finds broken references inside a mod before it is used, and relinks a shared skin file the patch renamed to its single successor in the installed game |
-| `build/mod_compat/assets.rs` | Reads asset formats from their headers and finds the game's new name for a renamed asset path |
-| `build/mod_compat/repair.rs` | `Repairer`: rewrites a mod's bins and assets against the installed game, for packed WADs and folders |
-| `build/overlay_builder/mod.rs` | Builds the overlay from the installed game and the selected mods; a custom mod's bins get their stale text paths converted to the file references the game now declares before they are merged |
-| `build/overlay_builder/game_index.rs` | Index of the game's WADs, kept in memory and on disk until a WAD changes; an index built while some WADs were unreadable is used for that run and never kept. The saved index is keyed by paths relative to the game folder, so another spelling of that folder keeps it. Also reads a champion's own WAD once, in file order, ahead of the patcher build |
-| `build/overlay_builder/mods.rs` | Index of a mod's WADs and loose files, stale bins retyped against the game, entries identical to the game dropped |
-| `build/overlay_builder/report.rs` | Logs each overlay WAD and writes the overlay manifest |
-| `build/overlay_builder/store.rs` | The stored base WADs moved in and out of the overlay, and removal of stray WADs left by an earlier build (counted when they cannot be removed or listed) |
-| `build/overlay_cache/mod.rs` | Reuses a previous overlay when the same mods were chosen and the game has not changed; recording fails on a game WAD that exists but cannot be read |
-| `build/overlay.rs` | Overlay configuration and locations |
-| `build/wadalign/write/staging/` | The prepared copies of the game's archives that hold a match's patch (`_bullet_sources` on the game's volume). `index.json` records every range a patch was written to, and is saved durably before the first byte is written; a recorded range is forgotten only after it was rewritten from the game file and flushed, which happens at the next start with League closed. One lock serializes the arm, the reset and the background copies. Slots are written as whole 4 KiB pages taken from the game file (`runs.rs`), so a write never reads the copy first. `stage_missing` copies a champion's archive while the arm is still planning; it never repairs or recopies a copy that is current |
-| `injector/overlay_process/mod.rs` | Lifecycle of the native host: waits for its signals, notices when it exits and kills it if Bullet drops it; a `Hooked` signal that arrives while waiting for `Armed` satisfies the wait |
-| `injector/overlay_process/native.rs` | Starts `bullet-br.exe`, passes the StarGate file path, and turns its stdout and stderr into signals and structured failures |
-| `pipeline/mod.rs` | Orchestrates build → arm → confirm |
-| `pipeline/overlay.rs` | Builds the overlay for a pipeline run and records it in the overlay cache, unless stray WADs from an earlier build could not be removed |
-| `provider/ltk/mod.rs` | LTK patcher providers, built only with the `ltk` feature: LTF bridge and standalone host probes, standalone pair discovery, binary validation and spawn |
-| `provider/ltk_off.rs` | Same interface without the `ltk` feature: those providers report that they are not in this build and never start |
-| `provider/on_disk/mod.rs` | The on-disk provider: restores a patch left by an earlier match, plans the patch from the game and the mods, writes it before the game starts and undoes it after the game exits |
-| `provider/on_disk/warm.rs` | Pick warm-up: plans the on-disk patch for a skin chosen before its arm without restoring, writing or journaling anything, so the compressed payloads are already in the fit cache when the real arm plans. One plan runs at a time (the real plan waits for a warm-up step in progress), and a patch of Bullet still on the game files skips it |
-| `injector/trust/mod.rs` | Runs Bullet's own engine (`bullet-br.exe`, `bullet-br.dll`) only when it carries the publisher the build pins in `BULLET_NATIVE_PUBLISHER` |
-| `injector/dll_validator.rs` | SHA-256 helpers used to tell installed and published DLLs apart |
+| Folder or file | What it does | Read |
+| --- | --- | --- |
+| `src/build` | Checks and converts mods, merges them with the game | [README](src/build/README.md) |
+| `src/build/overlay_builder` | Game index, merge, overlay WADs or in-memory plan | [README](src/build/overlay_builder/README.md) |
+| `src/build/wadalign` | Fits entries into existing WAD slots, keeps plans, restores | [README](src/build/wadalign/README.md) |
+| `src/provider` | Picks and runs a provider; on-disk arm, warm-up and restore | [README](src/provider/README.md) |
+| `src/pipeline` | Order of one injection, timeouts, late path | [README](src/pipeline/README.md) |
+| `src/injector` | Patcher processes, signature checks, the macOS patcher | [README](src/injector/README.md) |
+| `src/ltf` | Stub of an optional private module | [provider](src/provider/README.md#the-stub-in-srcltf) |
+| `src/error.rs` | `InjectError` | |
+| `src/log_once.rs` | Lets a caller log a value only when it changes | |
 
-## Rules the builder follows
+## Rules for the whole crate
 
-- **Keep the game's bytes and header.** Unchanged entries are copied exactly as the game shipped them, and every
-  rebuilt archive keeps the game's header (signature and checksum). The game checks its archives, and a copy
-  recompressed or written with another header is rejected as corrupt.
-- **A path that several archives hold changes in all of them.** Some paths exist both in a champion archive and
-  in a map archive (Zed's shadow is in `Map11.wad.client` too). Changing only one side makes the game report the
-  archive as inconsistent, and leaving the path out leaves that part of the skin on its default look, so the
-  map archive is rebuilt as well.
-- **A game archive is copied once, then reused.** When a mod only replaces entries the archive already has, the
-  rebuilt archive is the game file copied byte for byte with the new entries appended and its table updated.
-  The copy is kept until the game file changes (outside the served folder when a build does not need it), and
-  the map archives a champion shares are copied as soon as the champion is locked in. A 2.5 GB map is copied
-  once per patch; switching skins afterwards takes milliseconds.
-- **A cached overlay is reused only for the same inputs and the same builder.** Its fingerprint records every
-  mod file, base game archive and output archive, plus the builder and its revision; an unknown builder or
-  another revision rebuilds it.
-- **A cache is never recorded over doubt.** A stray overlay WAD that cannot be removed, or a game WAD that
-  exists but cannot be read, leaves the overlay without a fingerprint so the next match rebuilds it; an index
-  of the game's WADs that skipped unreadable files is not saved.
-- **The engine is verified first.** In a build that pins `BULLET_NATIVE_PUBLISHER`, a native engine file signed
-  by anyone else, unsigned or with a broken signature is refused. If a file is missing, the user is told to
-  reinstall Bullet. There is no other injector to fall back to.
-
-## Technical Interoperability & Boundaries
-
-Bullet's native engine is used strictly for overlay archive redirection.
-Arbitrary memory tampering, anti-cheat tampering, and process identity spoofing are strictly prohibited.
-
-## No suspension
-
-Bullet never suspends the game or opens its threads. The anti-cheat refuses it even from an elevated process
-with the debug privilege, so the fallback never worked in a match, and the calls it needed are the ones
-antivirus heuristics weigh most. The late path, when the game starts before the injector is armed, builds the
-overlay and arms the injector within a fixed time budget instead.
+- A patch is in place before the game process exists. A game that has read its archives cannot be changed.
+- Unchanged data keeps the game's bytes and header. The game checks its archives and rejects a copy that was
+  recompressed or written with another header.
+- Bullet never suspends the game or opens its threads. The anti-cheat refuses it even from an elevated process with
+  the debug privilege, so it never worked in a match, and those calls are what antivirus heuristics weigh most.
+- Anti-cheat tampering, process identity spoofing and arbitrary memory tampering are prohibited. The one place in
+  this repository that writes to another process is the macOS patcher (`src/injector/macos_patcher`).
+- No `unwrap` or `expect` outside tests (`lib.rs` denies both).
 
 ## Testing
 
@@ -96,7 +47,9 @@ overlay and arms the injector within a fixed time budget instead.
 cargo test -p bullet-inject
 ```
 
-`tests/native_overlay_faithful.rs` builds an overlay from a real game install and checks, entry by entry, that
-unchanged data is byte-identical to the game's and that each archive keeps the game's header
-(`BULLET_FAITHFUL_MODS`, `BULLET_FAITHFUL_MOD` and `BULLET_FAITHFUL_SECOND` choose the mods). Anything that affects what happens inside the game still has
-to be confirmed in a real match.
+- `tests/custom_skin_suite.rs` builds an overlay from synthetic data, and checks cancellation and cleanup.
+- `tests/native_overlay_faithful.rs` is ignored by default. It builds an overlay from a real game install and checks
+  that unchanged data is byte-identical and that each archive keeps the game's header.
+  `BULLET_FAITHFUL_MODS`, `BULLET_FAITHFUL_MOD` and `BULLET_FAITHFUL_SECOND` choose the mods.
+
+Anything that changes what happens inside the game still has to be confirmed in a real match.

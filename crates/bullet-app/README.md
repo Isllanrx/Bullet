@@ -7,105 +7,48 @@ logic that decides **what** to inject and **when**.
 
 1. **Single instance.** If Bullet is already running, the new process brings it to the front and exits.
 2. **User and logging.** It resolves the signed-in desktop user and starts a daily rotating log in
-   `%LOCALAPPDATA%\Bullet\logs`. Logging never blocks the app, and any lines dropped under pressure are counted.
-3. **Discovery.** It finds the game install and Bullet's injection tools (`bullet_launcher.exe` and `bullet_bridge.dll`, shipped
-   by the installer in the `tools` folder). Missing tools stop the start and ask the user to reinstall Bullet,
-   except in a copy the setup did not install while the League folder is still unknown: that copy starts and
-   looks for the game again when a skin is prepared.
-   The LTK patcher paths (Mod Manager bridge warm-up and pre-warm, Mod Manager version warning, LTK Manager update
-   check, bridge shutdown on exit) run only when built with `--features ltk`; release builds leave them off.
-4. **Game build.** It reads the installed game build. After a patch, cached overlays and locale data are thrown
-   away.
-5. **Warm-up.** The index of the game's archives is built in the background, so champion select does not have
-   to wait for it.
-6. **Services.** It starts the supervised tasks: the League client observer, the selection window session, party
-   mode and, if enabled, the skin library sync.
+   `%LOCALAPPDATA%\Bullet\logs`. Logging never blocks the app, and lines dropped under pressure are counted.
+3. **Discovery and provider.** It finds the game install and chooses the injection provider. Release builds use the
+   on-disk provider of `bullet-inject`, which needs the League folder. With no usable provider the start stops,
+   except in a copy the setup did not install while the League folder is still unknown: that copy starts and looks
+   for the game again when a skin is prepared. The LTK patcher paths run only in builds with `--features ltk`.
+4. **Game build.** After a patch, cached overlays and locale data are thrown away.
+5. **Warm-up.** Game files and the archive index are prepared in the background, so champion select does not wait.
+6. **Services.** Supervised tasks start: the League client observer, the selection window session, party mode, the
+   injection trigger and, if enabled, the skin library sync.
+
+The details are in [src/boot](src/boot/README.md).
 
 ## The injection trigger
 
-`trigger/mod.rs` is the heart of the app. It watches the shared state and, during champion select:
+`trigger/mod.rs` is the heart of the app. In champion select it takes the skin chosen in Bullet's window for the
+locked champion, waits for the choice to settle, gathers the generated skin, custom mods and checked party skins,
+and asks `bullet-inject` to prepare them before the game starts.
 
-1. works out the skin you want, from the selection window and the champion you have locked,
-2. waits briefly for the choice to settle before acting (250 ms for the first choice, 300 ms after a change,
-   50 ms when rearming for a reconnect),
-   so quickly scrolling through skins does not start a build each time,
-3. gathers the mods: the generated skin, your custom mods and your party members' skins (only the ones that
-   pass the team check),
-4. drops custom mods that no longer fit the current patch,
-5. asks `bullet-inject` to build the overlay and arm the injector before the game starts.
+The whole path, with the log line of each step, is in [src/trigger](src/trigger/README.md). Start there when a
+skin did not show.
 
 ## What is inside
 
-| File | Purpose |
+| Module | Purpose |
 | --- | --- |
-| `main.rs` | Startup, tray, lifecycle and shutdown |
-| `boot/startup/library.rs`, `boot/startup/reports.rs` | Startup steps: the skin library and its seeding, prewarming the game index and custom mods, the profile, game build and native engine file reports |
-| `boot/startup/update.rs` | The update question (Yes/No, once per version), the fallback to the download page, and running the verified installer after shutdown |
-| `boot/startup/injector.rs` | The startup injection tools check: missing tools stop the start with a message that asks to reinstall Bullet, except in a copy the setup did not install while the League folder is unknown |
-| `boot/startup/star_gate/` | StarGate: the GitHub sign-in (device flow), the star check and its saved verification. A confirmed star is trusted for five days: inside that window neither a start nor a queue asks GitHub, so an expired GitHub token or no network does not bring the sign-in back. After five days the next start (or the next queue, in a copy left running) checks online and renews the window. The verification is sealed for the Windows user (`vault`) and records the latest start it saw; a clock set back before that start ends the window and forces the online check |
-| `boot/tray/panel.rs`, `boot/tray/tasks.rs` | The control panel links, the tray status and actions (including the "mark a problem" log marker and the diagnostics export), and the supervised tasks the tray starts (notices, Bullet's own update check, activation) |
-| `trigger/mod.rs` | Decides when to build and arm, and with which mods; holds the audited tool hashes |
-| `trigger/arm/arm_key.rs`, `trigger/arm/arming.rs`, `trigger/arm/game_start.rs` | What to arm (keys, wanted skin, decision), arming and registering the patcher, and the game-start confirmation and late injection |
-| `trigger/prepare/paths.rs` | Resolves the game, tools, library, mods and overlay folders (`ResolvedPaths`) |
-| `trigger/prepare/mods.rs` | Prepares the mods for an arm: library packages, generated store and Classic skins, party skins, custom mods and their compatibility check |
-| `trigger/prepare/skins.rs` | Prepares the skin itself: Classic party skins and aliases, and the store skin generated from the installed game. A library package is used only when the game cannot generate the skin or the library download (`BULLET_SKIN_SYNC`) is on |
-| `trigger/warm/mod.rs`, `trigger/warm/plan.rs` | Pick warm-up: a skin chosen in the selection window before an arm can start (champion not known yet, lobby, reconnect screen) is prepared and planned in the background once the choice has settled for 1.2 s; the latest choice wins and one warm-up runs at a time. It stops when an arm is scheduled or starts, and that arm then finds its compressed payloads in the cache |
-| `selection/overlay_session/mod.rs` | Drives the selection window: sends it the catalog, receives the user's choice |
-| `selection/overlay_session/choice.rs`, `selection/overlay_session/mods.rs`, `selection/overlay_session/preview.rs`, `selection/overlay_session/import.rs` | The session's commands, historic, presets and random choice; mods panel; chroma previews; mod import |
-| `selection/catalog/mod.rs` | Builds the list of skins and chromas for a champion, from the local library or from the client |
-| `selection/catalog/classic.rs`, `selection/catalog/preview.rs` | The Classic Rift catalog and the chroma preview downloads |
-| `selection/mods_store/mod.rs` | Custom mod folders, the saved selection and preparing the selected mods |
-| `selection/mods_store/import.rs`, `selection/mods_store/stage.rs` | Importing a mod archive, and staging the selected mods (including `.modpkg` unpacking) |
-| `selection/mod_repair/mod.rs` | At startup, checks every custom mod against the installed game, rewrites the ones the relink makes compatible (original kept in `state\mod_originals`) and remembers each verdict per game executable |
-| `selection/mod_repair/files.rs`, `selection/mod_repair/restore.rs` | Mod package discovery, stamps, backups and verdict files; restoring the originals |
-| `selection/historic_store.rs` | Remembers the last skin used on each champion |
-| `selection/preset_store.rs` | Saves the skin presets and profiles |
-| `selection/book_store.rs` | Reads and writes those saved books, setting an unreadable file aside instead of overwriting it |
-| `party/party_manager/mod.rs` | Connects party mode to the app state and the tray |
-| `party/party_manager/lobby.rs` | Follows the League lobby: opens the room of a lobby with two or more players, asks the player before sharing picks (in the lobby or after a match), closes the room when the invite is declined or the lobby changes, and dismisses an invite left open once the queue starts |
-| `party/party_manager/rooms.rs` | Remembers the codes this machine created so it refuses to join its own room, and sorts the party clicks queued while the join window was open (only Leave is honored) |
-| `selection/skin_sync/mod.rs` | Optional download of a skin library from a GitHub repository the user names in `BULLET_SKIN_SYNC` (`owner/repo`); there is no built-in source |
-| `game/live_game/mod.rs` | During a match, reads the game's local live data API every five seconds (roster skins, skin changes, events) and, after the match, the game's own log (skins loaded, errors). A client left in `Reconnect` after the game process is gone counts as a finished match, so the log of a crashed game is read too; only reads, never touches the game |
-| `game/live_game/data.rs`, `game/live_game/logs.rs` | Parsing the live data API, and the game log, screenshots and diagnostics exports after a match |
-| `updates/update_check.rs` | Reads the latest published release from GitHub 15 s after launch and every six hours, and hands a newer one to the update question once; the control panel shows it too. Off with `BULLET_UPDATE_CHECK=0` |
-| `updates/ltk_update.rs` | Mod Manager (LTK) release check. It only runs with the opt-in `ltk` feature; release builds never start it, and the control panel hides the LTK Manager notice and the "Select LTK Manager" button |
-| `updates/self_update/mod.rs` | Verifies and stages an update: the release assets, the Ed25519 signature of `SHA256SUMS` against the embedded release key, the installer's SHA-256, staging under `state/update` |
-| `game/full_load/mod.rs` | Full loading (opt-in): runs at start and again when turned on in the control panel, turns light loading off while on, the gate that holds arming, the overlay, the background prewarm and the skin sync until the warm-up ends, the files it already read (the champion-select prefetch skips them), the recent map and champions it plans from, and its tray notices |
-| `game/full_load/session/mod.rs` | One warm-up: the guard (HDD only, League closed, enough free memory), the blocking window, the League process watch every 250 ms, Skip and shutdown, and the single `Full loading finished` log line |
-| `game/full_load/plan.rs`, `game/full_load/policy.rs` | Which game files to read and in which order (active map, Common, Global, UI, the on-disk plan's WAD tables, the three most recent champions, small boot files), the memory budget, the stop rules and the progress math; pure |
-| `game/full_load/reader.rs`, `game/full_load/recent.rs` | The single-thread read loop (4 MiB buffer, normal priority, stops within one chunk, re-checks free memory every 256 MiB) and `recent_play.json` |
-| `game/auto_accept.rs` | Accepts the ready check after a short delay when the option is on, only if the player has not answered meanwhile |
-| `game/game_log_trace/mod.rs` | Picks the animation, mesh and skin lines out of the game log for the debug trace after a match, leaving out roster and match-id lines and anything with a Riot ID |
-| `diagnostics/startup.rs` | The native engine verdict behind the startup check: a missing or unsigned engine file refuses the start and names the files |
-| `diagnostics/control_panel/mod.rs` | Turns the app state into the control panel's snapshot: status lines, party line, game and tools found |
-| `diagnostics/control_panel/export.rs`, `diagnostics/control_panel/redact.rs` | The diagnostics export: a zip of the last three days of logs, the overlay and generated-skin manifests and any screenshots, written as `.partial` then renamed; `redact.rs` masks the user's profile path, every `Users\<name>` folder and UUIDs in the text files before they are zipped |
-| `trigger/support.rs` | Helpers for the trigger: turns the League client's crash reporting off so the injector checks archives lazily, waits for the match to end, and logs a changed wanted skin once |
-| `logging.rs` | Log setup and level handling (`BULLET_LOG`, `RUST_LOG`), the dropped-line counter and the panic hook that writes a panic's thread, location and message to the log |
-| `build.rs` | Embeds the icon, the version details shown in the file properties, and the manifest that keeps Bullet running without administrator rights |
+| `main.rs` | Startup order, lifecycle and shutdown |
+| [`boot/`](src/boot/README.md) | Command line, startup checks, StarGate, tray actions, update hand-off |
+| [`trigger/`](src/trigger/README.md) | What to inject and when |
+| `trigger/warm/mod.rs`, `trigger/warm/plan.rs`, `trigger/warm/library/` | Pick warm-up: a skin chosen in the selection window before an arm can start (champion not known yet, lobby, reconnect screen), or the saved skin of a champion the player points at before the lock, is prepared and planned in the background once the choice has settled for 1.2 s, a custom skin over the base skin included. While the client is connected, with or without a lobby, champions with a selected custom skin are planned after it, one at a time, the champion on screen first and eight at most; these wait until the client has been connected for two minutes, so they do not compete with it for the disk while it opens, unless the skin is picked before. The pick on screen always goes first and one warm-up runs at a time. It stops when an arm is scheduled or starts, except when the arm is for the same skin: the plan then finishes and the arm reads it. Plans made with no lobby leave the party skins out. Installed mods that are not selected are planned last, one at a time, only while no match or champion select is on: 24 at most and 512 MiB of installed files in all, a folder mod counted by its files. Only their plan is made: no game archive is copied for them and their plan never removes the plan of a selected mod. What was planned is made again after a map change, a mod repair, a change in the installed mods or a disconnect, not after an arm; a champion whose plan failed is left alone until the next arm |
+| [`selection/`](src/selection/README.md) | Catalog, selection window session, custom mods, saved choices, skin library sync |
+| [`party/`](src/party/README.md) | Party rooms and the League lobby |
+| [`game/`](src/game/README.md) | Auto-accept, full loading, champion select prefetch, live match data, statistics |
+| [`diagnostics/`](src/diagnostics/README.md) | Control panel snapshot, diagnostics export, host facts |
+| [`updates/`](src/updates/README.md) | Update check and verified self-update |
+| `logging.rs` | Log setup (`BULLET_LOG`, `RUST_LOG`), dropped-line counter and the panic hook |
+| `build.rs` | Embeds the icon and version details (two numbers, `1.2`); release builds also get a manifest that asks for administrator rights. It fails the build when they cannot be embedded |
 
-## Design notes
+## Supervised tasks
 
-- **Without the injector nothing is built, and the base skin is not registered in the client**: registering it
-  would take the player's own skin away for nothing. Missing tools are reported once per match, and a client
-  skin that diverges from the registered one is answered once per value the player causes, never once per tick.
-- **The catalog never waits on the client.** The client lookup is best effort: a silent client costs names,
-  never the catalog. For Rift Classic, what can be offered is decided by the installed game's `jade_*` tree,
-  not by the library. A chroma preview's asset path stays on the Rust side; the page only learns that a
-  preview exists and asks for it by id.
-- **Chroma previews never hold the selection.** When a champion's catalog is sent, every preview it offers
-  is fetched from the client with one connection, four at a time, and pushed to the page as it arrives.
-  The session loop only polls that stream, so a `Select` is handled at once even while previews are still
-  coming; hovering a chroma whose preview is not there yet waits for the stream instead of fetching it again.
-- **A supervised task that is essential and ends logs an error**, not a warning (`Supervisor::spawn_essential`): the observer, tray, auto-accept, party and the injection trigger are started that way. A task that ends by design (the custom mods notice) uses `Supervisor::spawn_oneshot`, so its return is not reported as a stopped task.
-- **Auto-accept waits a moment** after the ready check appears: the client refuses an accept sent on the very
-  first phase event about as often as it takes it. If the user accepted, declined or dodged meanwhile, nothing
-  is sent.
-- **Party mode does not start without randomness**: when the operating system's random generator fails,
-  nothing secret can be made.
-- **The game build is read from the executable's PE headers only** (a few hundred bytes) and compared with the
-  last run; an unknown game folder is not an error.
-- **`build.rs` fails the build** when the resources cannot be embedded: an executable without the icon, the
-  version details (shown with two numbers, `1.2`) and the `asInvoker` manifest must never ship.
+A task that is essential and ends logs an error (`Supervisor::spawn_essential`): the observer, tray, auto-accept,
+party, selection session and injection trigger are started that way. A task that ends by design uses
+`Supervisor::spawn_oneshot`, so its return is not reported as a stopped task.
 
 ## Logging
 
@@ -115,21 +58,23 @@ treated as a bug: logs record what changed, not every check.
 
 ## Running
 
+The release build asks for administrator rights, so run it from an elevated terminal.
+
 ```powershell
 cargo run -p bullet-app --release
-$env:BULLET_LOG = "debug"; cargo run -p bullet-app --release   # with detailed logs
+$env:BULLET_LOG = "debug"; cargo run -p bullet-app --release
 ```
 
 ## Testing
 
 ```powershell
+cargo test -p bullet-app
 cargo test -p bullet-app --test skin_pipeline
 ```
 
-`tests/skin_pipeline.rs` (fixtures in `tests/support/`) builds a small, deterministic game install (Zed with a legendary skin, its chroma, the
-shadow companion, animation graphs, a texture, a Summoner's Rift map that shares the shadow and a TFT map) and a
-`.fantome` skin mod, then runs them through the production code: the skin generator, mod import, catalog,
-staging, the compatibility check and the overlay builder. It then opens the archives the game would mount (the
-overlay file where one exists, the game's otherwise, as the injector redirects them) and checks the result.
-No League client, login, match or network is needed. It checks files, not rendering: how the skin looks in game
-is only visible in a real match (see `docs/build-and-ci.md`, "Test layers").
+`tests/skin_pipeline.rs` (fixtures in `tests/support/`) builds a small, deterministic game install (Zed with a
+legendary skin, its chroma, the shadow companion, animation graphs, a texture, a Summoner's Rift map that shares
+the shadow and a TFT map) and a `.fantome` skin mod, then runs them through the production code: the skin
+generator, mod import, catalog, staging, the compatibility check and the overlay builder. It then opens the
+archives the game would mount and checks the result. No League client, login, match or network is needed. It
+checks files, not rendering: how the skin looks in game is only visible in a real match.

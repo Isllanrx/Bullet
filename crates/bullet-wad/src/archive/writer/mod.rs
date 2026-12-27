@@ -316,7 +316,10 @@ mod encode;
 mod game_copy;
 mod output;
 
-pub use encode::{decode_zstd_bounded, is_audio_bank, optimal_raw, optimal_stored, prop_payload};
+pub use encode::{
+    decode_zstd_bounded, is_audio_bank, optimal_raw, optimal_stored, payload_is, prop_payload,
+    whole_payload,
+};
 pub use game_copy::{base_stamp_path, ensure_game_copy};
 
 #[cfg(test)]

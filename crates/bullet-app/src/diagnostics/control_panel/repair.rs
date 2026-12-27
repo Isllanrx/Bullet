@@ -17,7 +17,7 @@ pub fn repair_epoch() -> u64 {
     REPAIR_EPOCH.load(Ordering::Acquire)
 }
 
-fn bump_repair_epoch() {
+pub fn bump_repair_epoch() {
     REPAIR_EPOCH.fetch_add(1, Ordering::AcqRel);
 }
 
@@ -125,6 +125,7 @@ pub struct RepairClientReport {
     pub stopped_processes: usize,
     pub reset_bridge: bool,
     pub warnings: Vec<String>,
+    pub tencent_client_left: bool,
 }
 
 pub fn repair_skins_and_mods(
@@ -133,8 +134,7 @@ pub fn repair_skins_and_mods(
     game_dir: &Path,
 ) -> RepairSkinsReport {
     let mut cleared_generated = 0usize;
-    let repair_index = state_dir.join("mod_repair.json");
-    if repair_index.exists() && std::fs::remove_file(&repair_index).is_ok() {
+    if crate::mod_repair::forget_verdicts(state_dir) {
         cleared_generated += 1;
     }
     if let Ok(data_dir) = bullet_platform::paths::data_dir() {
@@ -196,6 +196,11 @@ fn remove_path_tracked(path: &Path, report: &mut RepairClientReport) {
 pub fn repair_client(state_dir: &Path) -> RepairClientReport {
     let mut report = RepairClientReport::default();
     report.stopped_processes += super::de_elevate_riot_client(true);
+    report.tencent_client_left =
+        super::restartable_client_processes().is_some_and(|(_, tencent_left)| tencent_left);
+    if report.tencent_client_left {
+        tracing::info!("A Tencent client is running and was left alone; WeGame restarts it");
+    }
 
     #[cfg(windows)]
     {
@@ -318,13 +323,20 @@ pub fn format_skins_feedback(report: &RepairSkinsReport, text: &Text) -> (bool, 
 #[must_use]
 pub fn format_client_feedback(report: &RepairClientReport, text: &Text) -> (bool, String) {
     let caches = report.cleared_caches.to_string();
-    if let Some(first) = report.warnings.first() {
-        let msg = fill(
-            &fill(text.panel_repair_client_partial, "caches", &caches),
-            "error",
-            first,
-        );
-        return (false, msg);
+    let (ok, mut msg) = match report.warnings.first() {
+        Some(first) => (
+            false,
+            fill(
+                &fill(text.panel_repair_client_partial, "caches", &caches),
+                "error",
+                first,
+            ),
+        ),
+        None => (true, fill(text.panel_repair_client_done, "caches", &caches)),
+    };
+    if report.tencent_client_left {
+        msg.push(' ');
+        msg.push_str(text.panel_repair_client_wegame);
     }
-    (true, fill(text.panel_repair_client_done, "caches", &caches))
+    (ok, msg)
 }

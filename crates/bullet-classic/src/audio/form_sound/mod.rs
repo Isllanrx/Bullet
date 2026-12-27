@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bullet_wad::prop::tree::{self, Value};
 use bullet_wad::prop::{parse_prop_file, serialize_prop_file};
@@ -12,7 +13,7 @@ use crate::gear_toggle::{FIELD_HASH, bin_error, h, hash_value, named, pointer};
 use crate::vfx_markers::{raw_text, text};
 
 const SKIN_CLASS: &str = "SkinCharacterDataProperties";
-const KNOWN_VERSION: u32 = 145;
+pub const KNOWN_VERSION: u32 = 145;
 const ACTION: u8 = 3;
 const EVENT: u8 = 4;
 const SWITCH_CONTAINER: u8 = 6;
@@ -23,6 +24,8 @@ const SOUND_EVENT: &str = "BulletFormSound";
 const FIELD_BOOL: u8 = 1;
 const FIELD_POINTER: u8 = 0x82;
 const MISSING_SHOWN: usize = 10;
+
+static UNKNOWN_VERSION_REPORTED: AtomicBool = AtomicBool::new(false);
 
 type EntryClips<'a> = BTreeMap<u32, (usize, &'static str, &'a str)>;
 
@@ -64,7 +67,17 @@ fn set_switch(group: u32, value: u32) -> Vec<u8> {
 
 pub fn add_form_switches(bank: &[u8], forms: usize) -> Result<Option<FormSounds>, ClassicError> {
     let mut parsed = sound_bank::parse(bank)?;
-    if parsed.version() != Some(KNOWN_VERSION) {
+    let version = parsed.version();
+    if version != Some(KNOWN_VERSION) {
+        if version.is_none_or(|found| found > KNOWN_VERSION)
+            && !UNKNOWN_VERSION_REPORTED.swap(true, Ordering::Relaxed)
+        {
+            warn!(
+                found = ?version,
+                known = KNOWN_VERSION,
+                "The game uses a sound bank version Bullet does not know; skins with forms keep the first form's sounds"
+            );
+        }
         return Ok(None);
     }
     let objects = parsed.objects()?;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::build::wadalign::borrow::{UNLOADED_DONOR_PATHS, unloaded_donors, unloaded_donors_for};
 use crate::build::wadalign::host_index::HostSlot;
 
 fn spec(csz: usize, usz: usize, kind: CompressionType) -> SlotSpec {
@@ -41,6 +42,23 @@ fn game_dir() -> std::path::PathBuf {
     } else {
         p
     }
+}
+
+#[test]
+fn a_place_reserved_for_a_data_file_is_never_a_mesh() {
+    let zstd = |usz| spec(20_000, usz, CompressionType::Zstd);
+    let hosts = index(vec![
+        host(1, false, zstd(40_000)),
+        host(2, false, zstd(50_000)),
+    ]);
+    let donors = HashMap::from([
+        (1, "assets/mesh.scb".to_owned()),
+        (2, "assets/image.tex".to_owned()),
+    ]);
+    let mut pool = CandidatePool::from_index(&hosts, &HashMap::new(), &donors);
+    let taken = pool.take_fitting(10_000, 5_000).expect("the image");
+    assert_eq!(taken.path.as_deref(), Some("assets/image.tex"));
+    assert!(pool.take_fitting(10_000, 5_000).is_none());
 }
 
 #[test]
@@ -100,6 +118,25 @@ fn pool_excludes_shared_slots_and_keeps_pathless_ones() {
     paths.insert(2u64, "data/b.tex".to_string());
     let pool = CandidatePool::from_index(&index(slots), &paths, &allow(&[1, 2, 3]));
     assert_eq!(pool.len(), 2);
+}
+
+#[test]
+fn a_donor_held_by_two_archives_is_always_taken_from_global() {
+    for _ in 0..32 {
+        let mut hosts = index(vec![host(
+            1,
+            false,
+            spec(4096, 65536, CompressionType::Zstd),
+        )]);
+        let twin = HostSlot {
+            wad_path: PathBuf::from("UI.wad.client"),
+            ..host(1, false, spec(8192, 65536, CompressionType::Zstd))
+        };
+        hosts.insert("ui".to_string(), vec![twin]);
+        let pool = CandidatePool::from_index(&hosts, &HashMap::new(), &allow(&[1]));
+        assert_eq!(pool.len(), 1);
+        assert_eq!(pool.slots[0].wad_path, PathBuf::from("Global.wad.client"));
+    }
 }
 
 fn need(payload_len: usize, prefer_ext: Option<&str>) -> HostNeed<'_> {

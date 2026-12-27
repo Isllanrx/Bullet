@@ -85,10 +85,7 @@ fn each_form_gets_an_event_that_sets_every_gear_group_to_its_value() {
 }
 
 #[test]
-fn unknown_versions_banks_without_gear_and_id_clashes_are_left_alone_or_refused() {
-    let mut old = elemental_bank();
-    old[8..12].copy_from_slice(&134u32.to_le_bytes());
-    assert!(add_form_switches(&old, 3).expect("old").is_none());
+fn banks_without_gear_and_id_clashes_are_left_alone_or_refused() {
     let plain = bank(&[(SWITCH_CONTAINER, 1, container(0, 7, wwise_id("Day"), &[]))]);
     assert!(add_form_switches(&plain, 3).expect("plain").is_none());
     let clash = bank(&[
@@ -312,4 +309,54 @@ fn a_form_without_a_kick_clip_is_not_reported_missing_when_its_state_clip_fires(
     let (shown, count) = missing_entry_clips(&entry_clips, &only_first, &only_first);
     assert_eq!(count, 1, "a missing state clip leaves that form silent");
     assert_eq!(shown, ["form 2 state clip 00000014: Bullet_Form1_Sound"]);
+}
+
+#[derive(Clone, Default)]
+struct Warnings(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl tracing::field::Visit for Warnings {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        let mut all = self.0.lock().expect("lock");
+        if let Some(last) = all.last_mut() {
+            last.push_str(&format!(" {}={value:?}", field.name()));
+        }
+    }
+}
+
+impl tracing::Subscriber for Warnings {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        *metadata.level() == tracing::Level::WARN
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        self.0.lock().expect("lock").push(String::new());
+        event.record(&mut self.clone());
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+#[test]
+fn an_unknown_bank_version_is_warned_once_and_names_both_versions() {
+    let mut newer = elemental_bank();
+    newer[8..12].copy_from_slice(&146u32.to_le_bytes());
+    let mut shipped = elemental_bank();
+    shipped[8..12].copy_from_slice(&134u32.to_le_bytes());
+    let warnings = Warnings::default();
+    tracing::subscriber::with_default(warnings.clone(), || {
+        assert!(add_form_switches(&shipped, 3).expect("shipped").is_none());
+        assert!(add_form_switches(&newer, 3).expect("newer").is_none());
+        assert!(add_form_switches(&newer, 3).expect("again").is_none());
+    });
+
+    let seen = warnings.0.lock().expect("lock");
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(
+        seen[0].contains("146") && seen[0].contains("145"),
+        "{seen:?}"
+    );
 }

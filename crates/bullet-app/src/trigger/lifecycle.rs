@@ -70,7 +70,7 @@ impl InjectionTrigger {
                                 entry_id = ?request.key.entry_id,
                                 "Selection changed; restarting the patcher for the new skin"
                             );
-                            previous.overlay.shutdown().await;
+                            self.cleanups.start(None, Some(previous), "selection_changed");
                         }
                         if let Some(running) = active_overlay.take() {
                             live_restore.cancel();
@@ -78,9 +78,9 @@ impl InjectionTrigger {
                                 entry_id = ?request.key.entry_id,
                                 "A new pick arrived; stopping the patcher that served the previous one"
                             );
-                            running.shutdown().await;
+                            self.cleanups.start(Some(running), None, "new_pick");
                         }
-                        ahead.stop().await;
+                        ahead.stop(Some(request.key())).await;
                         let exclude = leftover_games.leftovers();
                         arming = Some(Arming {
                             key: request.key(),
@@ -103,7 +103,12 @@ impl InjectionTrigger {
                     flags.lcu_divergence_seen = None;
                 }
 
-                done = ahead.next_done() => self.warm_finished(&mut ahead, done),
+                done = ahead.next_done() => {
+                    let busy = flags.injected || armed.is_some() || arming.is_some();
+                    let busy = busy || pending_arm.is_some() || active_overlay.is_some() || self.cleanups.pending();
+                    self.warm_finished(&mut ahead, done, busy);
+                }
+                () = self.cleanups.ended() => state_rx.mark_changed(),
                 () = live_restore::wait_until(restore_at) => live_restore.fire(&mut active_overlay, &mut helpers),
 
                 res = state_rx.changed() => {
@@ -136,6 +141,7 @@ impl InjectionTrigger {
                     if current_repair_epoch != last_repair_epoch {
                         last_repair_epoch = current_repair_epoch;
                         prewarm_slot.invalidate();
+                        ahead.plan_again();
                     }
                     if state.lcu_connected
                         && state.phase.is_between_matches()
@@ -154,7 +160,7 @@ impl InjectionTrigger {
                         if let Some(overlay) = active_overlay.take() {
                             live_restore.cancel();
                             info!(phase = ?state.phase, "Skin injection turned off; stopping the running patcher so a reconnect loads the game's own files");
-                            overlay.shutdown().await;
+                            self.cleanups.start(Some(overlay), None, "injection_off");
                         }
                     }
 
@@ -167,7 +173,7 @@ impl InjectionTrigger {
                             flags.lcu_divergence_seen = None;
                             let wanted = wanted_skin_when(&state, bullet_platform::preferences::INJECTION.is_enabled());
                             let arm_id = session::match_arm_id(current_match.as_ref());
-                            (armed, active_overlay) = resume_for_reconnect(active_overlay.take(), wanted, arm_id);
+                            (armed, active_overlay) = resume_for_reconnect(active_overlay.take(), wanted, arm_id, &self.cleanups);
                             info!(kept = ?armed.as_ref().map(|a| a.key.entry_id), "Game left for the reconnect screen; the skin can be changed before reconnecting");
                         }
                     }
@@ -181,7 +187,7 @@ impl InjectionTrigger {
                         leftover_games.record_running();
                         flags.reset();
                         pending_arm = None;
-                        session::stop_patchers(active_overlay.take(), armed.take(), "match_ended").await;
+                        self.cleanups.start(active_overlay.take(), armed.take(), "match_ended");
                         set_injection_status(&self.state_tx, InjectionStatus::Idle);
                     }
 
@@ -194,19 +200,15 @@ impl InjectionTrigger {
                             if let Some(abandoned) = arming.take() {
                                 info!(entry_id = ?abandoned.key.entry_id, "Skin injection turned off; abandoning the patcher build");
                             }
-                            if let Some(stale) = armed.take() {
-                                stale.overlay.shutdown().await;
-                            }
+                            self.cleanups.start(None, armed.take(), "injection_off");
                             info!(phase = ?state.phase, "Game started with skin injection turned off; nothing is injected this match");
                             continue;
                         }
 
                         if arming.is_none() {
-                            ahead.stop().await;
+                            ahead.stop(last_second.as_ref().map(ArmRequest::key)).await;
                             let exclude = leftover_games.leftovers();
-                            arming = self
-                                .arm_last_second_pick(last_second, &mut armed, exclude)
-                                .await;
+                            arming = self.arm_last_second_pick(last_second, &mut armed, exclude);
                         }
                         if let Some(in_flight) = arming.take() {
                             warn!(champ_id = in_flight.key.champ_id, entry_id = ?in_flight.key.entry_id, "Game started before the patcher was armed; the skin will likely not load in this game process. Finishing the build for a reconnect");
@@ -215,6 +217,7 @@ impl InjectionTrigger {
                             armed = tokio::select! {
                                 _ = token.cancelled() => None,
                                 result = in_flight.task => result,
+                                () = self.cleanups.held_by_game() => None,
                                 () = match_ended(&mut phase_rx) => {
                                     info!(entry_id = ?entry_id, "Reconnect build abandoned: the match ended");
                                     continue;
@@ -278,7 +281,7 @@ impl InjectionTrigger {
                                     wanted = ?wanted,
                                     "Selection no longer matches the armed patcher; disarming it"
                                 );
-                                stale.overlay.shutdown().await;
+                                self.cleanups.start(None, Some(stale), "disarmed");
                             }
                         }
                         if arming.as_ref().is_some_and(|a| should_disarm(wanted, a.key)) {
@@ -370,20 +373,22 @@ impl InjectionTrigger {
                                 "Champ select ended before the patcher was built; abandoning the build"
                             );
                         }
-                        session::stop_patchers(active_overlay.take(), armed.take(), "session_reset").await;
+                        self.cleanups.start(active_overlay.take(), armed.take(), "session_reset");
                         set_injection_status(&self.state_tx, InjectionStatus::Idle);
                     }
                     let busy = flags.injected || armed.is_some() || arming.is_some();
-                    let busy = busy || pending_arm.is_some() || active_overlay.is_some();
-                    self.update_warm(&mut ahead, &state, busy);
+                    let busy = busy || pending_arm.is_some() || active_overlay.is_some() || self.cleanups.pending();
+                    let pending = pending_arm.as_ref().map(ArmRequest::key);
+                    self.update_warm(&mut ahead, &state, busy, pending);
                 }
             }
         }
 
         live_restore.cancel();
-        ahead.stop().await;
+        ahead.stop(None).await;
         helpers.shutdown().await;
         drop(arming);
+        self.cleanups.idle().await;
         session::stop_patchers(active_overlay.take(), armed.take(), "supervisor_stopped").await;
 
         info!("Injection supervisor task terminated cleanly");

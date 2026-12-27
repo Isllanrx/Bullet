@@ -67,7 +67,7 @@ pub fn companion_cache_is_current(game_dir: &Path, cache_dir: &Path, alias: &str
         && std::fs::read(cache)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<CharacterCache>(&bytes).ok())
-            .is_some_and(|cached| cached.source == stamp)
+            .is_some_and(|cached| cached.is_current(&stamp))
 }
 
 pub fn prewarm_companions(game_dir: &Path, cache_dir: &Path, gate: impl Fn() -> PrewarmGate) {

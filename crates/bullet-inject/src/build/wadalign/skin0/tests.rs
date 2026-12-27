@@ -1,5 +1,5 @@
 use super::*;
-use crate::build::wadalign::borrow::pool::UNLOADED_DONOR_PATHS;
+use crate::build::wadalign::borrow::UNLOADED_DONOR_PATHS;
 use bullet_wad::align::SlotSpec;
 use bullet_wad::hash::wad_path_hash;
 use bullet_wad::prop::{PropEntry, PropFile, parse_prop_file, serialize_prop_file};
