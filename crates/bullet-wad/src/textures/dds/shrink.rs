@@ -32,8 +32,9 @@ fn alpha_palette(first: u16, second: u16) -> [u16; 8] {
 fn bc3_to_bgra(blocks: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
     let across = width / 4;
     let needed = across.checked_mul(height / 4)?.checked_mul(BLOCK)?;
+    let blocks = blocks.get(..needed)?;
     let mut out = vec![0u8; width.checked_mul(height)?.checked_mul(4)?];
-    for (nth, block) in blocks.get(..needed)?.chunks_exact(BLOCK).enumerate() {
+    for (nth, block) in blocks.chunks_exact(BLOCK).enumerate() {
         let alphas = alpha_palette(u16::from(block[0]), u16::from(block[1]));
         let alpha_codes = block[2..8]
             .iter()

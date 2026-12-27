@@ -1,9 +1,10 @@
 mod compose;
+mod late;
 mod plan;
 mod restore;
 pub mod warm;
 
-pub use compose::late::LATE_MOD;
+pub use late::LATE_MOD;
 pub use restore::uninstall::{UNINSTALL_FLAG, UninstallCleanup, uninstall_cleanup};
 
 use std::sync::Arc;
@@ -169,8 +170,8 @@ async fn plan_patch(
             wadalign::stats::begin();
             let store = wadalign::kept::plans_folder();
             let result =
-                plan::plan_in_time(store, &game_dir, &mods_dir, &mods, NAME_PATIENCE, &cancel);
-            compose::late::stop();
+                late::plan_in_time(store, &game_dir, &mods_dir, &mods, NAME_PATIENCE, &cancel);
+            late::stop();
             (result, wadalign::stats::finish())
         }
     })
@@ -201,6 +202,7 @@ const EXIT_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 const RECONNECT_EXIT_POLL: std::time::Duration = std::time::Duration::from_millis(200);
 const RECONNECT_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+const CLOSING_GAME: std::time::Duration = std::time::Duration::from_secs(10);
 
 async fn wait_briefly_for_exiting_game() {
     let started = std::time::Instant::now();
@@ -218,9 +220,15 @@ async fn wait_briefly_for_exiting_game() {
 }
 
 async fn wait_for_game_exit() -> bool {
-    let deadline = std::time::Instant::now() + EXIT_WAIT;
-    while std::time::Instant::now() < deadline {
-        tokio::time::sleep(EXIT_POLL).await;
+    let started = std::time::Instant::now();
+    while started.elapsed() < EXIT_WAIT {
+        let closing = started.elapsed() < CLOSING_GAME;
+        tokio::time::sleep(if closing {
+            RECONNECT_EXIT_POLL
+        } else {
+            EXIT_POLL
+        })
+        .await;
         if !game_is_running() {
             return true;
         }

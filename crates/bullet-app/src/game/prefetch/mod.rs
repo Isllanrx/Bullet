@@ -36,6 +36,7 @@ pub struct PrefetchReport {
 pub struct WadPrefetcher {
     cancel: Arc<AtomicBool>,
     last_key: Option<(PathBuf, PrefetchTarget)>,
+    last_pick: Option<(u32, Option<u32>)>,
 }
 
 impl Default for WadPrefetcher {
@@ -50,12 +51,23 @@ impl WadPrefetcher {
         Self {
             cancel: Arc::new(AtomicBool::new(false)),
             last_key: None,
+            last_pick: None,
         }
     }
 
     pub fn cancel(&mut self) {
         self.cancel.store(true, Ordering::SeqCst);
         self.last_key = None;
+        self.last_pick = None;
+    }
+
+    #[must_use]
+    pub fn follows(&self, champion_id: u32, map_id: Option<u32>) -> bool {
+        self.last_pick == Some((champion_id, map_id))
+    }
+
+    pub fn followed(&mut self, champion_id: u32, map_id: Option<u32>) {
+        self.last_pick = Some((champion_id, map_id));
     }
 
     pub fn warm_for(&mut self, game_dir: &Path, target: PrefetchTarget) {

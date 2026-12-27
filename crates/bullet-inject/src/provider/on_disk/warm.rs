@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use super::{compose, late};
 use crate::build::wadalign::{self, SlotKeys, kept};
 use crate::error::InjectError;
 use crate::pipeline::PipelineConfig;
@@ -101,6 +102,38 @@ pub fn warm_blocking(
 }
 
 pub(super) fn plan_ahead(
+    store: Option<&Path>,
+    game_dir: &Path,
+    mods_dir: &Path,
+    mods: &[String],
+    cancel: &AtomicBool,
+) -> Result<(WarmOutcome, Vec<PathBuf>), InjectError> {
+    let plan = |mods: &[String]| plan_one(store, game_dir, mods_dir, mods, cancel);
+    let skins = late::without_name(mods)
+        .filter(|_| !compose::is_planned(store, game_dir, mods_dir, mods, cancel));
+    let Some(skins) = skins else {
+        return plan(mods);
+    };
+    let job = late::start(game_dir, mods_dir, cancel)?;
+    let interrupted = || cancel.load(Ordering::Relaxed) || an_arm_runs();
+    let without = plan(&skins);
+    let name = match &without {
+        Ok((WarmOutcome::Done(_), _)) => job.wait(std::time::Duration::MAX, &interrupted),
+        _ => late::Name::Missing,
+    };
+    if name == late::Name::Ready {
+        return plan(mods);
+    }
+    if !an_arm_runs() {
+        late::stop();
+    }
+    if name == late::Name::Interrupted {
+        return Err(InjectError::Cancelled);
+    }
+    without
+}
+
+fn plan_one(
     store: Option<&Path>,
     game_dir: &Path,
     mods_dir: &Path,

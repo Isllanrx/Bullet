@@ -133,18 +133,52 @@ fn test_a_client_that_never_returns_is_cleared_only_without_a_game() {
     let tx = champ_select_with_a_skin();
     let mut held = held::HeldMatch::default();
     let start = Instant::now();
-    held.expire(&tx, start + held::ABANDONED_AFTER, || false);
+    held.expire(&tx, start + held::ABANDONED_AFTER, false, || false);
     assert!(keeps_the_skin(&tx), "a connected client never expires");
 
     held.disconnected(&tx, start);
     let long = start + held::ABANDONED_AFTER * 10;
-    held.expire(&tx, long, || true);
+    held.expire(&tx, long, false, || true);
     assert!(keeps_the_skin(&tx), "a running game keeps the match");
     held.disconnected(&tx, long + Duration::from_secs(60));
-    held.expire(&tx, long + Duration::from_secs(60), || false);
+    held.expire(&tx, long + Duration::from_secs(60), false, || false);
     assert!(keeps_the_skin(&tx), "the client may still be restarting");
 
-    held.expire(&tx, long + held::ABANDONED_AFTER, || false);
+    held.expire(&tx, long + held::ABANDONED_AFTER, false, || false);
     assert_eq!(tx.borrow().phase, GamePhase::None);
     assert!(!keeps_the_skin(&tx));
+}
+
+#[test]
+fn test_a_client_closed_in_champ_select_gives_the_game_files_back_at_once() {
+    for (phase, closed, kept) in [
+        (GamePhase::ChampSelect, true, false),
+        (GamePhase::ChampSelect, false, true),
+        (GamePhase::InProgress, true, true),
+    ] {
+        let tx = champ_select_with_a_skin();
+        bullet_core::state::set_phase(&tx, phase);
+        let mut held = held::HeldMatch::default();
+        let now = Instant::now();
+        held.disconnected(&tx, now);
+        held.expire(&tx, now, closed, || false);
+        assert_eq!(keeps_the_skin(&tx), kept, "{phase:?} closed={closed}");
+    }
+}
+
+#[tokio::test]
+async fn test_a_game_that_starts_without_the_client_is_followed() {
+    for (connected, running, phase) in [
+        (false, (|| true) as fn() -> bool, GamePhase::InProgress),
+        (false, || false, GamePhase::ChampSelect),
+        (true, || true, GamePhase::ChampSelect),
+    ] {
+        let tx = champ_select_with_a_skin();
+        bullet_core::state::set_lcu_connected(&tx, connected);
+        let watch = held::follow(&tx, Duration::from_millis(5), running);
+        let ended = tokio::time::timeout(Duration::from_millis(400), watch).await;
+        assert!(ended.is_err(), "it only ends with the observer");
+        assert_eq!(tx.borrow().phase, phase, "connected={connected}");
+        assert!(keeps_the_skin(&tx));
+    }
 }

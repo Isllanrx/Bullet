@@ -32,7 +32,6 @@ macro_rules! quiet_when {
     };
 }
 const IDLE_REPORT_INTERVAL: Duration = Duration::from_secs(300);
-
 const STABLE_SESSION: Duration = Duration::from_secs(10);
 const CLIENT_WATCH_MAX_WAIT: Duration = Duration::from_secs(15);
 const FOLDER_CHANGE_THROTTLE: Duration = Duration::from_secs(1);
@@ -67,6 +66,13 @@ impl LcuObserver {
     }
 
     pub async fn run(&self, token: CancellationToken) {
+        tokio::select! {
+            () = self.follow_the_client(token) => {}
+            () = held::follow_the_game(&self.state_tx) => {}
+        }
+    }
+
+    async fn follow_the_client(&self, token: CancellationToken) {
         let mut backoff = BackoffManager::for_lcu_reconnect();
         let folder_watch = Arc::new(FolderWatch::new());
         let mut seen_dir: Option<PathBuf> = None;
@@ -177,7 +183,12 @@ impl LcuObserver {
                 break;
             }
             if session.is_none() {
-                held.expire(&self.state_tx, Instant::now(), held::game_running);
+                held.expire(
+                    &self.state_tx,
+                    Instant::now(),
+                    !had_lockfile,
+                    held::game_running,
+                );
             }
             if session.is_some_and(|lasted| lasted >= STABLE_SESSION) {
                 backoff.reset();
