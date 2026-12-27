@@ -105,6 +105,9 @@ impl PartyManager {
                     .as_ref()
                     .map(|p| p.party_id.clone());
                 if let Some(party_id) = party_id.filter(|id| !id.is_empty()) {
+                    if lobby_of(running.as_ref()) == Some(party_id.as_str()) {
+                        set_party_share(&self.state_tx, true);
+                    }
                     lobby.accept(party_id);
                 }
             }

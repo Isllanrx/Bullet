@@ -39,7 +39,8 @@ pub(super) fn time_for_the_name(
     let spare = game_by
         .saturating_duration_since(now)
         .checked_sub(ARM_NEEDS + planning)?;
-    Some(patience.max(KNOWN_START_PATIENCE).min(spare))
+    let extended = KNOWN_START_PATIENCE.min(spare.saturating_sub(ARM_NEEDS));
+    Some(patience.min(spare).max(extended))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,11 +106,18 @@ impl Job {
     }
 }
 
-pub(super) fn run(job: Arc<Job>) {
-    let mut current = CURRENT.lock().unwrap_or_else(PoisonError::into_inner);
+fn replace(current: &mut Option<Arc<Job>>, job: Arc<Job>) {
     if let Some(older) = current.replace(job) {
         older.stop.store(true, Ordering::Relaxed);
     }
+}
+
+#[cfg(test)]
+pub(super) fn run(job: Arc<Job>) {
+    replace(
+        &mut CURRENT.lock().unwrap_or_else(PoisonError::into_inner),
+        job,
+    );
 }
 
 pub(super) fn stop() {
@@ -163,14 +171,12 @@ pub(super) fn start(
     cancel: &AtomicBool,
 ) -> Result<Arc<Job>, InjectError> {
     let key = current_key(game_dir, mods_dir, &[LATE_MOD.to_owned()], cancel);
+    let mut current = CURRENT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(job) = current
+        .as_ref()
+        .filter(|job| key.is_some() && job.key == key)
     {
-        let current = CURRENT.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(job) = current
-            .as_ref()
-            .filter(|job| key.is_some() && job.key == key)
-        {
-            return Ok(Arc::clone(job));
-        }
+        return Ok(Arc::clone(job));
     }
     let job = Job::of(key);
     let ending = EndOnDrop(Arc::clone(&job));
@@ -181,7 +187,7 @@ pub(super) fn start(
             let ready = prepare(&game_dir, &mods_dir, &ending.0.stop);
             ending.0.end(ready);
         })?;
-    run(Arc::clone(&job));
+    replace(&mut current, Arc::clone(&job));
     Ok(job)
 }
 

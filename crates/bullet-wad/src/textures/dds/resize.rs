@@ -21,8 +21,9 @@ fn bc1_palette(block: &[u8]) -> [[u8; 4]; 4] {
 fn bc1_to_bgra(blocks: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
     let across = width / 4;
     let needed = across.checked_mul(height / 4)?.checked_mul(BC1_BLOCK)?;
+    let blocks = blocks.get(..needed)?;
     let mut out = vec![0u8; width.checked_mul(height)?.checked_mul(4)?];
-    for (nth, block) in blocks.get(..needed)?.chunks_exact(BC1_BLOCK).enumerate() {
+    for (nth, block) in blocks.chunks_exact(BC1_BLOCK).enumerate() {
         let palette = bc1_palette(block);
         let codes = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
         for texel in 0..16 {
@@ -172,6 +173,10 @@ mod tests {
         assert!(resized_tex(b"not a texture", 8, 8).is_none());
         assert!(resized_tex(&tex(16, 16, TEX_DXT1, &[0; 8]), 8, 8).is_none());
         assert!(resized_tex(&tex(16, 16, 99, &[0; 512]), 8, 8).is_none());
+        for format in [TEX_DXT1, TEX_DXT5, TEX_BGRA8] {
+            let broken = tex(65532, 65532, format, &[0; 8]);
+            assert!(resized_tex(&broken, 308, 560).is_none(), "{format}");
+        }
         assert!(resized_tex(&tex(16, 16, TEX_DXT1, &[0; 128]), 6, 8).is_none());
     }
 }
