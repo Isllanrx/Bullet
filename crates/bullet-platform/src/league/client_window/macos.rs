@@ -42,6 +42,11 @@ pub(crate) fn take_foreground(_window: isize) {}
 pub(crate) fn return_foreground_to_client() {}
 
 #[must_use]
+pub fn client_scale() -> f32 {
+    1.0
+}
+
+#[must_use]
 pub fn overlay_placement(client: WindowRect, width: i32, height: i32, padding: i32) -> WindowRect {
     overlay_placement_on(client, None, width, height, padding)
 }
