@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tracing::{debug, info, warn};
 use xxhash_rust::xxh3::Xxh3;
@@ -13,6 +13,7 @@ use crate::build::wadalign::patch::SlotPatch;
 use crate::build::wadalign::{SlotKeys, WadAlignPatch, kept};
 use crate::error::InjectError;
 
+pub(super) mod late;
 #[cfg(test)]
 mod tests;
 
@@ -65,6 +66,7 @@ pub(super) fn from_parts(
     game_dir: &Path,
     mods_dir: &Path,
     mods: &[String],
+    patience: Duration,
     cancel: &AtomicBool,
 ) -> Result<Option<Planned>, InjectError> {
     if mods.len() < 2 {
@@ -102,13 +104,31 @@ pub(super) fn from_parts(
             }
         }
     }
+    missing.sort_by_key(|(group, _)| late::may_be_late(group));
+    let mut job = match missing.last() {
+        Some((group, Some(key))) if late::may_be_late(group) => {
+            Some(late::start(game_dir, mods_dir, group, *key)?)
+        }
+        _ => None,
+    };
     for (group, key) in missing {
-        let planned = plan_now(game_dir, mods_dir, group, key, &sum.taken, cancel);
+        let may_be_late = late::may_be_late(group);
+        let planned = match job.take_if(|_| may_be_late) {
+            Some(job) => match job.wait(patience, cancel) {
+                Some(planned) => planned,
+                None => {
+                    settled = false;
+                    continue;
+                }
+            },
+            None => plan_now(game_dir, mods_dir, group, key, &sum.taken, cancel),
+        };
         let (mut fresh, count) = match planned {
             Ok(planned) => planned,
             Err(error) => {
                 if matches!(error, InjectError::Cancelled) || cancel.load(Ordering::Relaxed) {
                     origin.keep_later();
+                    job.into_iter().for_each(late::leave_running);
                     return Err(InjectError::Cancelled);
                 }
                 warn!(
@@ -123,6 +143,13 @@ pub(super) fn from_parts(
         };
         settled &= fresh.key.is_some();
         fresh.key = fresh.key.filter(|_| !fresh.short_of_donors);
+        if may_be_late && !sum.has_room_for(&fresh.patch) {
+            info!(
+                "The skin name for the loading screen needs a place the skins use; it is left out"
+            );
+            settled = false;
+            continue;
+        }
         if !sum.has_room_for(&fresh.patch) {
             info!(mods = ?mods, group = ?group, "Two mods write the same place in a game archive; they are planned together");
             origin.keep_later();

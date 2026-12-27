@@ -3,6 +3,7 @@ mod plan;
 mod restore;
 pub mod warm;
 
+pub use compose::late::LATE_MOD;
 pub use restore::uninstall::{UNINSTALL_FLAG, UninstallCleanup, uninstall_cleanup};
 
 use std::sync::Arc;
@@ -134,6 +135,8 @@ fn restore_previous_patch(game_dir: &std::path::Path) {
     }
 }
 
+const NAME_PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
+
 struct CancelOnDrop(Arc<AtomicBool>);
 
 impl Drop for CancelOnDrop {
@@ -165,7 +168,9 @@ async fn plan_patch(
             }
             wadalign::stats::begin();
             let store = wadalign::kept::plans_folder();
-            let result = plan::plan_or_load(store, &game_dir, &mods_dir, &mods, &cancel);
+            let result =
+                plan::plan_in_time(store, &game_dir, &mods_dir, &mods, NAME_PATIENCE, &cancel);
+            compose::late::stop();
             (result, wadalign::stats::finish())
         }
     })
