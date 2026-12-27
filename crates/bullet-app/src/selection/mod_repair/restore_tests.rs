@@ -149,6 +149,57 @@ fn test_a_restore_that_cannot_put_a_file_back_reports_it_and_keeps_the_rest_cons
     let _ = std::fs::remove_dir_all(&dir); // ignore-ok: cleanup
 }
 
+#[cfg(windows)]
+#[test]
+fn a_restore_that_stopped_halfway_finishes_on_the_next_click() {
+    let dir = temp("restore_half");
+    let game_dir = game(&dir, &[shared(&[0, 1, 44])]);
+    let root = dir.join("custom_mods");
+    let mod_dir = root.join("skins").join("ZedFolder");
+    std::fs::create_dir_all(mod_dir.join("META")).expect("meta");
+    std::fs::create_dir_all(mod_dir.join("WAD")).expect("dir");
+    std::fs::write(
+        mod_dir.join("META").join("info.json"),
+        br#"{"Name":"Zed Folder"}"#,
+    )
+    .expect("info");
+    let wads = ["Zed.wad.client", "Zed.en_US.wad.client"].map(|n| mod_dir.join("WAD").join(n));
+    let bytes = wad_bytes(&[(skin0(), serialize_prop_links(&[shared(&[0, 1])], 3))]);
+    for wad in &wads {
+        std::fs::write(wad, &bytes).expect("wad");
+    }
+    let state = dir.join("state");
+    let roots = std::slice::from_ref(&root);
+    repair_custom_mods(roots, &game_dir, &state, &|| false);
+    for wad in &wads {
+        assert_ne!(std::fs::read(wad).expect("read"), bytes, "repaired");
+    }
+
+    let locked = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&wads[0])
+            .expect("lock")
+    };
+    let half = restore_originals(roots, &state);
+    drop(locked);
+    assert_eq!((half.restored, half.failed.len()), (0, 1), "{half:?}");
+    assert_eq!(std::fs::read(&wads[1]).expect("read"), bytes);
+
+    assert_eq!(
+        repair_custom_mods(roots, &game_dir, &state, &|| false).kept_original,
+        1,
+        "a scan in between leaves the mod alone"
+    );
+    let rest = restore_originals(roots, &state);
+    assert_eq!((rest.restored, rest.failed.len()), (1, 0), "{rest:?}");
+    assert_eq!(std::fs::read(&wads[0]).expect("read"), bytes);
+    assert_eq!(restore_originals(roots, &state), RestoreOutcome::default());
+    let _ = std::fs::remove_dir_all(&dir); // ignore-ok: cleanup
+}
+
 #[test]
 fn test_restore_skips_compatible_mods_and_mods_whose_backup_is_gone() {
     let dir = temp("restore_skips");
