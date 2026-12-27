@@ -1,4 +1,4 @@
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -108,6 +108,55 @@ fn test_custom_skin_package_import_and_shape_analysis() {
     let wads = wad_names_in_archive(Cursor::new(&fantome)).expect("wads in archive");
     assert!(wads.contains("MasterYi"));
     assert_eq!(wad_mount_alias("MasterYi.wad.client"), "MasterYi");
+}
+
+struct Counted<'a> {
+    inner: Cursor<&'a [u8]>,
+    read: &'a std::cell::Cell<usize>,
+}
+
+impl Read for Counted<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.inner.read(buffer)?;
+        self.read.set(self.read.get() + count);
+        Ok(count)
+    }
+}
+
+impl std::io::Seek for Counted<'_> {
+    fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(position)
+    }
+}
+
+#[test]
+fn test_listing_a_large_mod_does_not_read_its_content() {
+    let payload: Vec<u8> = (0..4_000_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+        .collect();
+    let fantome = build_synthetic_fantome_package("Large", "Zed", 1, None, &payload);
+    assert!(fantome.len() > 1_000_000);
+
+    let read = std::cell::Cell::new(0);
+    let wads = wad_names_in_archive(Counted {
+        inner: Cursor::new(&fantome),
+        read: &read,
+    })
+    .expect("wads");
+    assert!(wads.contains("Zed"));
+    assert!(read.get() < 300_000, "read {} bytes", read.get());
+}
+
+#[test]
+fn test_a_mod_with_bytes_before_the_archive_is_still_listed() {
+    let fantome = build_synthetic_fantome_package("Shifted", "Zed", 1, None, &create_test_wad(1));
+    let mut shifted = vec![7u8; 5000];
+    shifted.extend_from_slice(&fantome);
+
+    let wads = wad_names_in_archive(Cursor::new(&shifted)).expect("wads");
+    assert!(wads.contains("Zed"));
+    let shape = mod_archive_shape(Cursor::new(&shifted)).expect("shape");
+    assert!(shape.manifest && shape.content);
 }
 
 #[test]
