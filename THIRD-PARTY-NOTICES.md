@@ -46,9 +46,8 @@ included in each crate's source, which is available from crates.io at the versio
 No source code from other skin tools is included, and no third-party injector is shipped. Where Bullet needed
 behaviour documented by GPL-licensed work, it reimplements that behaviour independently.
 
-The Windows installer also ships `tools\bullet_launcher.exe` and `tools\bullet_bridge.dll`, built from the
-optional private module. Their dependencies are not part of this repository's `Cargo.lock` and are not counted
-above.
+The Windows installer also ships two helper programs that are not built from this repository. Their dependencies are
+not part of this repository's `Cargo.lock` and are not counted above.
 
 ## Trademarks
 
