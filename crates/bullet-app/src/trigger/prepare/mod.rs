@@ -2,6 +2,11 @@ use super::*;
 
 tokio::task_local! {
     static PREP: Prep;
+    static STOP: std::sync::Arc<std::sync::atomic::AtomicBool>;
+}
+
+pub(super) fn stop_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    STOP.try_with(std::sync::Arc::clone).unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +36,14 @@ impl Prep {
 
     pub(super) async fn scope<F: std::future::Future>(self, work: F) -> F::Output {
         PREP.scope(self, work).await
+    }
+
+    pub(super) async fn stoppable<F: std::future::Future>(
+        self,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        work: F,
+    ) -> F::Output {
+        STOP.scope(stop, self.scope(work)).await
     }
 }
 

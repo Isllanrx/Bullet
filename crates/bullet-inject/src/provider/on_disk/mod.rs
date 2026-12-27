@@ -3,6 +3,8 @@ mod plan;
 mod restore;
 pub mod warm;
 
+pub use restore::uninstall::{UNINSTALL_FLAG, UninstallCleanup, uninstall_cleanup};
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;

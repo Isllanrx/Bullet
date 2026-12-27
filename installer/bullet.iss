@@ -115,15 +115,15 @@ Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags
 Root: HKCU; Subkey: "Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers"; ValueType: none; ValueName: "{app}\{#MyAppExeName}"; Flags: deletevalue uninsdeletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Bullet"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Bullet"; Flags: uninsdeletevalue
-Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"; ValueType: dword; ValueName: "AllowDevelopmentWithoutDevLicense"; ValueData: "1"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runascurrentuser
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: ShouldRelaunch
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{localappdata}\Bullet\logs"
-Type: filesandordirs; Name: "{localappdata}\Bullet\state"
+Type: filesandordirs; Name: "{localappdata}\Bullet\cache"
+Type: filesandordirs; Name: "{localappdata}\Bullet\overlay_base"
+Type: files; Name: "{localappdata}\Bullet\overlay_manifest.json"
 Type: filesandordirs; Name: "{localappdata}\Bullet\webview2"
 Type: filesandordirs; Name: "{localappdata}\Bullet\overlay"
 Type: filesandordirs; Name: "{localappdata}\Bullet\mods"
@@ -187,6 +187,8 @@ ukrainian.AppLanguageCode=UK
 vietnamese.AppLanguageCode=VI
 indonesian.AppLanguageCode=ID
 hindi.AppLanguageCode=HI
+
+#include "uninstall.iss"
 
 [Code]
 var
@@ -267,6 +269,8 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then
+    TurnDeveloperModeOn;
   if CurStep = ssPostInstall then
   begin
     InstallSucceeded := True;
@@ -294,7 +298,10 @@ var
   DataDir, Listing: String;
 begin
   if CurUninstallStep = usUninstall then
+  begin
     RemoveUxShim;
+    PutGameFilesBack;
+  end;
   if CurUninstallStep = usPostUninstall then
   begin
     DataDir := ExpandConstant('{localappdata}\Bullet');
@@ -308,6 +315,8 @@ begin
         DelTree(DataDir + '\custom_mods', True, True, True);
       end;
     end;
+    RemoveRecord;
+    RestoreDeveloperMode;
     RemoveDir(DataDir);
   end;
 end;

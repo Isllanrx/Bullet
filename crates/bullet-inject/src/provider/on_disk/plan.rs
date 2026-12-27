@@ -164,7 +164,9 @@ pub(super) fn plan_now(
     let (patch, stats) = wadalign::build_patch(game_dir, &entries, taken, cancel)?;
     let whole = unread_so_far() == unread;
     let key = key.filter(|planned_for| {
-        whole && current_key(game_dir, mods_dir, mods, cancel) == Some(*planned_for)
+        whole
+            && !stats.base_look
+            && current_key(game_dir, mods_dir, mods, cancel) == Some(*planned_for)
     });
     let fresh = Fresh {
         key,
