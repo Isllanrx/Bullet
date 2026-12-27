@@ -158,7 +158,7 @@ async fn run() -> Result<()> {
     let library_ms = lap(&mut phase);
     boot::library::spawn_storage_profile(&mut supervisor, &paths.game_dir, &state_dir_path);
 
-    bullet_app::full_load::start(&mut supervisor, &paths.game_dir, &state_dir_path);
+    bullet_app::full_load::start(&mut supervisor, &paths.game_dir, &state_dir_path, &state_rx);
     let custom_mods_notice = bullet_app::mod_repair::CustomModsNotice::default();
     let (custom_mods_tx, custom_mods_rx) =
         tokio::sync::oneshot::channel::<bullet_app::mod_repair::ScanSummary>();
