@@ -85,7 +85,8 @@ async fn test_a_lost_client_keeps_the_chosen_skin_and_the_match() {
     let running = tokio::spawn(async move { observer.run(stop).await });
     tokio::time::sleep(Duration::from_millis(1500)).await;
     token.cancel();
-    let _ = tokio::time::timeout(Duration::from_secs(5), running).await;
+    let stopped = tokio::time::timeout(Duration::from_secs(5), running).await;
+    assert!(stopped.is_ok(), "the observer stops when it is cancelled");
     server.abort();
     std::fs::remove_dir_all(&dir).expect("cleanup");
 
