@@ -88,7 +88,8 @@ fn a_game_about_to_start_never_waits_for_the_name() {
         late::time_for_the_name(3 * second, None, now, second),
         Some(3 * second)
     );
-    assert_eq!(time(10, 1), Some(3 * second));
+    assert_eq!(time(20, 1), Some(8 * second));
+    assert_eq!(time(10, 1), Some(7 * second), "all the time left is used");
     assert_eq!(time(5, 1), Some(2 * second), "the arm keeps its own time");
     assert_eq!(time(4, 3), None, "a slow plan needs that time again");
     assert_eq!(time(0, 0), None);

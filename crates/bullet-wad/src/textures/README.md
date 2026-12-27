@@ -14,6 +14,7 @@ In: `TEX` or `DDS` bytes. Out: the other format, a DXT5 copy, or a list of small
 | `dds.rs` | `tex_to_dds`, `smaller_textures` (drops the top mip levels, or halves an image without mipmaps) |
 | `dds/opaque.rs` | `opaque_bc3_as_bc1`: a DXT5 image with no transparent texel as DXT1, half the size |
 | `dds/shrink.rs` | Halves a DXT5 image without mipmaps by decoding and encoding it again |
+| `dds/resize.rs` | `resized_tex`: a BC1, BC3 or BGRA image without mipmaps at another size, as DXT5 |
 | `dds/to_tex.rs` | `is_dds`, `dds_to_tex` for BC1, BC3 and 32-bit BGRA, without recompressing |
 | `dxt.rs` | `encode_dxt5`, `bgra_tex_as_dxt5` |
 | `dxt_asm.rs` | AVX2 parts of the DXT5 encoder |

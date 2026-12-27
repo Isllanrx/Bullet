@@ -167,6 +167,7 @@ fn pick(
 ) -> LoadingNamePick {
     LoadingNamePick {
         mod_folder,
+        alias: None,
         skin_id,
         parent_skin_id,
         classic_slots,
@@ -313,10 +314,13 @@ fn classic_skin_overrides_jade_slots_301_and_302_for_loading_screen() {
         &game,
         &mods,
         &[LoadingNamePick {
-            mod_folder: skin_mod,
-            skin_id: 60_238_001,
-            parent_skin_id: None,
-            classic_slots: vec![0, 301, 302],
+            alias: Some("Zed".into()),
+            ..pick(
+                skin_mod.with_file_name("not_generated_yet"),
+                60_238_001,
+                None,
+                vec![0, 301, 302],
+            )
         }],
         &[],
     );
@@ -343,19 +347,9 @@ fn classic_chroma_and_pt_br_loose_table_override_jade_slots_without_touching_bas
     let root = temp_dir("classic_chroma_pt");
     let (game, mods, skin_mod) =
         setup_game(&root, &[("pt_BR", "Zed Lâmina do Trovão")], Some("pt_BR"));
-    let base = LoadingNamePick {
-        mod_folder: skin_mod.clone(),
-        skin_id: 60_238_000,
-        parent_skin_id: None,
-        classic_slots: vec![0, 301, 302],
-    };
+    let base = pick(skin_mod.clone(), 60_238_000, None, vec![0, 301, 302]);
     assert!(build_loading_name_mod(&game, &mods, &[base], &[]).is_none());
-    let chroma = LoadingNamePick {
-        mod_folder: skin_mod,
-        skin_id: 60_238_004,
-        parent_skin_id: Some(60_238_001),
-        classic_slots: vec![0, 301, 302],
-    };
+    let chroma = pick(skin_mod, 60_238_004, Some(60_238_001), vec![0, 301, 302]);
     assert_eq!(
         build_loading_name_mod(&game, &mods, &[chroma], &[]).as_deref(),
         Some(MOD_FOLDER)
