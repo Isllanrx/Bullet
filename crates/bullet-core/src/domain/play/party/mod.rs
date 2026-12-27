@@ -166,6 +166,20 @@ pub fn party_summary(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PartyRequest {
+    Join,
+    Leave,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PartyAction {
+    Join,
+    Leave,
+    Remove { puuid: String },
+    Restore { puuid: String },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LobbyParty {
     pub party_id: String,

@@ -4,7 +4,7 @@ use super::{InjectionStatus, StateSender, reset_match, starts_new_match};
 use crate::{
     mods::ModSelection,
     overlay::OverlayTarget,
-    party::{PartyPeer, PartyStatus},
+    party::{PartyPeer, PartyRequest, PartyStatus},
     phase::GamePhase,
     selection::ChampionId,
     tft::TftLoadout,
@@ -157,12 +157,39 @@ pub fn set_party_share(tx: &StateSender, share: bool) {
         state.party_share = share;
         if !share {
             state.party_peers.clear();
+            state.party_removed.clear();
         }
         true
     });
     if changed {
         debug!(share, "Party sharing changed");
     }
+}
+
+pub fn set_party_member_removed(tx: &StateSender, puuid: &str, removed: bool) {
+    let changed = tx.send_if_modified(|state| {
+        if removed {
+            state.party_removed.insert(puuid.to_owned())
+        } else {
+            state.party_removed.remove(puuid)
+        }
+    });
+    if changed {
+        debug!(removed, "Party member picks changed");
+    }
+}
+
+pub fn request_party(tx: &StateSender, request: PartyRequest) {
+    tx.send_if_modified(|state| state.party_request.replace(request) != Some(request));
+}
+
+pub fn take_party_request(tx: &StateSender) -> Option<PartyRequest> {
+    let mut taken = None;
+    tx.send_if_modified(|state| {
+        taken = state.party_request.take();
+        taken.is_some()
+    });
+    taken
 }
 
 pub fn set_injection_status(tx: &StateSender, status: InjectionStatus) {

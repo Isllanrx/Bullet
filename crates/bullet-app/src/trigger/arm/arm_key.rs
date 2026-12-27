@@ -236,7 +236,7 @@ pub(crate) fn party_skins(
     state: &bullet_core::state::AppState,
 ) -> bullet_core::party::VerifiedParty {
     bullet_core::party::verified_party_skins(
-        &state.party_peers,
+        &state.kept_party_peers(),
         &state.team,
         state.local_puuid.as_deref(),
     )

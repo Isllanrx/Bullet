@@ -221,7 +221,7 @@ impl OverlaySession {
                         let state = self.state_rx.borrow();
                         bullet_core::party::party_summary(
                             &state.shown_party_status(),
-                            &state.party_peers,
+                            &state.kept_party_peers(),
                             &state.team,
                             state.local_puuid.as_deref(),
                         )

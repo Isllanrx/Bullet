@@ -224,3 +224,39 @@ fn a_room_is_shown_only_once_the_player_shares() {
         PartyStatus::Connected { members: 3 }
     );
 }
+
+#[test]
+fn a_removed_member_stays_in_the_room_but_their_picks_are_not_kept() {
+    let (tx, rx) = new_state_channel();
+    let peer = |member_id, puuid: &str| PartyPeer {
+        member_id,
+        puuid: puuid.into(),
+        display_name: String::new(),
+        champion_id: 1,
+        skin_id: 1_004,
+        chroma_id: None,
+        identity: None,
+    };
+    set_party_share(&tx, true);
+    set_party_peers(&tx, vec![peer(7, "friend"), peer(8, "other")]);
+
+    set_party_member_removed(&tx, "friend", true);
+    assert_eq!(rx.borrow().party_peers.len(), 2);
+    assert_eq!(rx.borrow().kept_party_peers(), vec![peer(8, "other")]);
+
+    set_party_member_removed(&tx, "friend", false);
+    assert_eq!(rx.borrow().kept_party_peers().len(), 2);
+
+    set_party_member_removed(&tx, "friend", true);
+    set_party_share(&tx, false);
+    assert!(rx.borrow().party_removed.is_empty());
+}
+
+#[test]
+fn a_party_request_is_answered_once() {
+    let (tx, rx) = new_state_channel();
+    request_party(&tx, PartyRequest::Leave);
+    assert_eq!(take_party_request(&tx), Some(PartyRequest::Leave));
+    assert_eq!(take_party_request(&tx), None);
+    assert_eq!(rx.borrow().party_request, None);
+}

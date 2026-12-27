@@ -207,14 +207,9 @@ impl OverlaySession {
                 info!("TFT cosmetics loadout updated");
             }
             OverlayCommand::JoinLobbyParty => {
-                bullet_core::state::set_party_share(&self.state_tx, true);
-                drop(tokio::task::spawn_blocking(|| {
-                    if let Err(e) = bullet_platform::party_dialog::accept_lobby_invite() {
-                        debug!(error = %e, "Party: the interface is gone; the lobby invite was not accepted");
-                    }
-                }));
-                info!("Party: joined lobby sharing from in-client button");
+                self.apply_party_action(bullet_core::party::PartyAction::Join)
             }
+            OverlayCommand::Party { action } => self.apply_party_action(action),
             OverlayCommand::OpenModsFolder { category } => {
                 self.global_mods_loaded = false;
                 self.open_mods_folder(category);
