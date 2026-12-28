@@ -12,6 +12,15 @@ pub struct InClientPartyView {
     pub members: Vec<String>,
     pub local_identity: Option<IdentityLoadout>,
     pub peer_identities: Vec<(String, IdentityLoadout)>,
+    #[serde(default)]
+    pub peers: Vec<InClientPartyPeer>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct InClientPartyPeer {
+    pub puuid: String,
+    pub name: String,
+    pub removed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +71,10 @@ pub enum OverlayCommand {
     },
 
     JoinLobbyParty,
+
+    Party {
+        action: crate::party::PartyAction,
+    },
 
     OpenModsFolder {
         category: Option<crate::mods::ModCategory>,

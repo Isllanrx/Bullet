@@ -18,6 +18,7 @@ const MAX_MATCH_SCREENSHOTS: usize = 12;
 const KEPT_AUTOMATIC_EXPORTS: usize = 5;
 const MAX_LOGGED_ERRORS: usize = 30;
 const SILENT_POLLS_BEFORE_WARNING: u32 = 30;
+const STILL_LOADING: &str = "the game is still loading";
 
 static LOOKUP_FAILURE_LOGGED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -39,6 +40,13 @@ struct MatchWatch {
 }
 
 impl MatchWatch {
+    fn is_silent(&self, error: &str) -> bool {
+        self.polls >= SILENT_POLLS_BEFORE_WARNING
+            && self.answered == 0
+            && !self.warned_silence
+            && error != STILL_LOADING
+    }
+
     fn observe(
         &mut self,
         data: &AllGameData,
@@ -157,6 +165,9 @@ async fn poll(client: &reqwest::Client) -> Result<AllGameData, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(STILL_LOADING.to_owned());
+    }
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status()));
     }
@@ -255,10 +266,7 @@ pub async fn run(
                 Ok(data) => current.observe(&data, &live, SystemTime::now(), picked),
                 Err(e) => {
                     debug!(error = %e, "Live game data not available yet");
-                    if current.polls >= SILENT_POLLS_BEFORE_WARNING
-                        && current.answered == 0
-                        && !current.warned_silence
-                    {
+                    if current.is_silent(&e) {
                         current.warned_silence = true;
                         warn!(polls = current.polls, error = %e, "Live game data has not answered since the match started");
                     }

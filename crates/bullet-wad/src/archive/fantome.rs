@@ -2,22 +2,31 @@ use std::io::{Read, Seek};
 
 use tracing::warn;
 use zip::ZipArchive;
+use zip::read::{ArchiveOffset, Config};
 
 use crate::error::WadError;
+
+pub fn open_archive<R: Read + Seek>(mut reader: R) -> Result<ZipArchive<R>, WadError> {
+    let from_the_start = Config {
+        archive_offset: ArchiveOffset::Known(0),
+    };
+    let config = if ZipArchive::with_config(from_the_start, &mut reader).is_ok() {
+        from_the_start
+    } else {
+        Config::default()
+    };
+    ZipArchive::with_config(config, reader)
+        .map_err(|e| WadError::InvalidFantome(format!("invalid zip archive: {e}")))
+}
 
 pub fn wad_names_in_archive<R: Read + Seek>(
     reader: R,
 ) -> Result<std::collections::BTreeSet<String>, WadError> {
-    let mut archive = ZipArchive::new(reader)
-        .map_err(|e| WadError::InvalidFantome(format!("invalid zip archive: {e}")))?;
+    let archive = open_archive(reader)?;
     let mut names = std::collections::BTreeSet::new();
-    for i in 0..archive.len() {
-        let file = archive
-            .by_index(i)
-            .map_err(|e| WadError::InvalidFantome(format!("zip read error: {e}")))?;
-        let name = file
-            .name()
-            .map_err(|e| WadError::InvalidFantome(format!("zip entry name error: {e}")))?;
+    for name in archive.file_names() {
+        let name =
+            name.map_err(|e| WadError::InvalidFantome(format!("zip entry name error: {e}")))?;
         if let Some(wad) = wad_name_in_path(&name.replace('\\', "/")) {
             names.insert(wad);
         }
@@ -53,8 +62,7 @@ impl ModArchiveShape {}
 pub fn mod_archive_shape<R: Read + Seek>(reader: R) -> Result<ModArchiveShape, WadError> {
     const MAX_MANIFEST: u64 = 1024 * 1024;
 
-    let mut archive = ZipArchive::new(reader)
-        .map_err(|e| WadError::InvalidFantome(format!("invalid zip archive: {e}")))?;
+    let mut archive = open_archive(reader)?;
     let mut shape = ModArchiveShape {
         manifest: false,
         content: false,

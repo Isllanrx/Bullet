@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
-use bullet_core::party::{PartyStatus, lobby_room, may_ask_to_share};
-use bullet_core::state::set_party_share;
+use bullet_core::party::{PartyRequest, PartyStatus, lobby_room, may_ask_to_share};
+use bullet_core::state::{set_party_share, take_party_request};
 use bullet_party::token::PartyToken;
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
@@ -18,6 +18,15 @@ pub(super) struct LobbyFollow {
 impl LobbyFollow {
     pub(super) fn decline(&mut self, party_id: String) {
         self.declined.insert(party_id);
+    }
+
+    pub(super) fn accept(&mut self, party_id: String) {
+        self.declined.remove(&party_id);
+        self.accepted.insert(party_id);
+    }
+
+    pub(super) fn is_welcome(&self, party_id: &str) -> bool {
+        self.accepted.contains(party_id) && !self.declined.contains(party_id)
     }
 
     pub(super) fn dismiss(&mut self) {
@@ -86,6 +95,24 @@ impl PartyManager {
         running: &mut Option<Running>,
         lobby: &mut LobbyFollow,
     ) {
+        match take_party_request(&self.state_tx) {
+            Some(PartyRequest::Leave) => self.leave(running, lobby).await,
+            Some(PartyRequest::Join) => {
+                let party_id = self
+                    .state_rx
+                    .borrow()
+                    .lobby_party
+                    .as_ref()
+                    .map(|p| p.party_id.clone());
+                if let Some(party_id) = party_id.filter(|id| !id.is_empty()) {
+                    if lobby_of(running.as_ref()) == Some(party_id.as_str()) {
+                        set_party_share(&self.state_tx, true);
+                    }
+                    lobby.accept(party_id);
+                }
+            }
+            None => {}
+        }
         if super::in_code_room(running.as_ref()) {
             return;
         }
@@ -167,7 +194,7 @@ impl PartyManager {
             }
         };
         let token = PartyToken::for_lobby(&party_id);
-        let share = lobby.accepted.contains(&party_id);
+        let share = lobby.is_welcome(&party_id);
         if self.start(running, relay, token, Room::Lobby(party_id.clone())) {
             info!(share, "Party: joined the room of the lobby");
             if share {

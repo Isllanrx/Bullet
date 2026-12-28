@@ -2,10 +2,12 @@ use super::tex::{TEX_BGRA8, TEX_DXT1, TEX_DXT5, TEX_HEADER, TEX_MAGIC};
 use crate::error::WadError;
 
 mod opaque;
+mod resize;
 mod shrink;
 mod to_tex;
 
 pub use opaque::opaque_bc3_as_bc1;
+pub use resize::resized_tex;
 pub use to_tex::{dds_to_tex, is_dds};
 
 const DDS_MAGIC: [u8; 4] = *b"DDS ";

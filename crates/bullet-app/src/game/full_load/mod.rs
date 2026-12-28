@@ -195,21 +195,26 @@ pub fn start(
     supervisor: &mut bullet_core::supervisor::Supervisor,
     game_dir: &Path,
     state_dir: &Path,
+    state: &bullet_core::state::StateReceiver,
 ) {
     let guard = GateGuard::close();
+    let state = state.clone();
     let game_dir = game_dir.to_path_buf();
     let state_dir = state_dir.to_path_buf();
     supervisor.spawn_oneshot("full-load", move |token| async move {
         if wait_until_league_is_closed(&token).await {
-            session::run(game_dir.clone(), state_dir, token, guard).await;
-            warm_sources(&game_dir).await;
+            session::run(game_dir.clone(), state_dir, token.clone(), guard).await;
+            seed_sources(&game_dir).await;
+            if crate::client_opening::wait_opened(&token, &state).await {
+                learn_sources(&game_dir).await;
+            }
         } else {
             drop(guard);
         }
     });
 }
 
-async fn warm_sources(game_dir: &Path) {
+async fn seed_sources(game_dir: &Path) {
     let guard = GateGuard::close();
     let dir = game_dir.to_path_buf();
     let seeded = tokio::task::spawn_blocking(move || {
@@ -224,6 +229,9 @@ async fn warm_sources(game_dir: &Path) {
             warn!(error = %e, "The file preparation task panicked; the next match refuses the skin")
         }
     }
+}
+
+async fn learn_sources(game_dir: &Path) {
     let dir = game_dir.to_path_buf();
     let learned = tokio::task::spawn_blocking(move || {
         bullet_inject::wadalign::staging::learn_shared_sources(&dir)

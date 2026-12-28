@@ -250,6 +250,16 @@ fn has_entered_game_requires_players_and_active_match_signal() {
 }
 
 #[test]
+fn a_long_loading_screen_is_not_reported_as_silence() {
+    let watch = MatchWatch {
+        polls: SILENT_POLLS_BEFORE_WARNING,
+        ..MatchWatch::default()
+    };
+    assert!(!watch.is_silent(STILL_LOADING));
+    assert!(watch.is_silent("connection refused"));
+}
+
+#[test]
 fn match_watch_signals_entered_game_once_per_match_and_clears_on_end() {
     let live = LiveGame::default();
     let mut rx = live.entered_game_rx();

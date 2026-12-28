@@ -3,6 +3,6 @@ mod dxt;
 mod dxt_asm;
 mod tex;
 
-pub use dds::{dds_to_tex, is_dds, opaque_bc3_as_bc1, smaller_textures, tex_to_dds};
+pub use dds::{dds_to_tex, is_dds, opaque_bc3_as_bc1, resized_tex, smaller_textures, tex_to_dds};
 pub use dxt::{bgra_tex_as_dxt5, encode_dxt5};
 pub use tex::{TexInfo, tex_info};

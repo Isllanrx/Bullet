@@ -1,4 +1,5 @@
 pub mod gamedata;
+mod loading_cards;
 pub mod mod_compat;
 mod old_sounds;
 mod old_textures;

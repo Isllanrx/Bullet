@@ -73,6 +73,50 @@ impl InjectionTrigger {
         })
     }
 
+    pub(crate) async fn classic_name_mod(
+        &self,
+        key: ArmKey,
+        entry_id: u32,
+        client_alias: Option<String>,
+    ) -> Option<String> {
+        use bullet_classic::generator::{resolve_alias_with_id, slots_for};
+
+        let regular = bullet_classic::builder::normalize_champion_id(key.champ_id);
+        let game_dir = self.effective_game_dir(None);
+        let mods_dir = self.paths.mods_dir.clone();
+        let library_dir = self.paths.library_dir.join(regular.to_string());
+        let resolved = tokio::task::spawn_blocking({
+            let game_dir = game_dir.clone();
+            move || {
+                resolve_alias_with_id(
+                    &game_dir,
+                    client_alias.as_deref(),
+                    Some(regular),
+                    &library_dir,
+                )
+            }
+        })
+        .await;
+        let alias = resolved.unwrap_or_else(|e| {
+            warn!(error = %e, "Champion alias task failed; the card keeps the game's name");
+            None
+        })?;
+        let pick = bullet_classic::loading_name::LoadingNamePick {
+            mod_folder: mods_dir.join(format!("classic_name_{alias}")),
+            alias: Some(alias),
+            skin_id: entry_id,
+            parent_skin_id: self.parent_skin(key.champ_id),
+            classic_slots: slots_for(key.classic_slot),
+        };
+        let folder = self.loading_name_mod(vec![pick], Vec::new()).await?;
+        if super::Prep::current() == super::Prep::Arm {
+            drop(tokio::task::spawn_blocking(move || {
+                bullet_inject::provider::on_disk::prepare_name(&game_dir, &mods_dir);
+            }));
+        }
+        Some(folder)
+    }
+
     pub(crate) async fn stage_custom_mods(
         &self,
         selection: bullet_core::mods::ModSelection,
@@ -147,6 +191,7 @@ impl InjectionTrigger {
                         let parent_skin_id = self.parent_skin(champ_id);
                         loading_picks.push(bullet_classic::loading_name::LoadingNamePick {
                             mod_folder: self.paths.mods_dir.join(first),
+                            alias: None,
                             skin_id: entry_id,
                             parent_skin_id,
                             classic_slots: Vec::new(),
@@ -265,6 +310,7 @@ impl InjectionTrigger {
                         };
                         picks.push(bullet_classic::loading_name::LoadingNamePick {
                             mod_folder: self.paths.mods_dir.join(first),
+                            alias: None,
                             skin_id: entry_id,
                             parent_skin_id: None,
                             classic_slots,

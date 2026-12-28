@@ -28,7 +28,7 @@ pub(crate) fn unpacked_size(path: &Path) -> u64 {
     } else {
         std::fs::File::open(path)
             .ok()
-            .and_then(|file| zip::ZipArchive::new(std::io::BufReader::new(file)).ok())
+            .and_then(|file| bullet_wad::fantome::open_archive(std::io::BufReader::new(file)).ok())
             .map(|mut archive| {
                 (0..archive.len())
                     .filter_map(|i| archive.by_index_raw(i).ok().map(|entry| entry.size()))

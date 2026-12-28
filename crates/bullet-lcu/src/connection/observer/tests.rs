@@ -46,6 +46,52 @@ fn test_an_unread_summoner_warns_only_when_no_player_is_known() {
     assert!(!unread_summoner_is_degradation(true));
 }
 
+#[tokio::test]
+async fn a_player_the_client_did_not_know_yet_is_learned_on_the_next_event() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let server = tokio::spawn(async move {
+        let answers = [
+            ("404 Not Found", "{}"),
+            ("200 OK", r#"{"puuid":"me","gameName":"Player"}"#),
+        ];
+        for (status, body) in answers {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut request = [0u8; 4096];
+            let read = socket.read(&mut request).await.expect("read");
+            assert!(request[..read].starts_with(b"GET /lol-summoner/v1/current-summoner"));
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(answer.as_bytes()).await.expect("write");
+        }
+    });
+    let lockfile = Lockfile::parse(&format!("LeagueClient:1:{port}:secret:https")).expect("line");
+    let client = crate::client::LcuClient::new(&lockfile, Duration::from_secs(5))
+        .expect("client")
+        .over_plain_http();
+    let (tx, _rx) = new_state_channel();
+    let observer = LcuObserver::new(tx.clone(), None);
+    let (mut held, mut failures) = (held::HeldMatch::default(), 0);
+
+    observer
+        .after_event(&client, &mut held, &mut failures)
+        .await;
+    assert_eq!(tx.borrow().local_puuid, None);
+    observer
+        .after_event(&client, &mut held, &mut failures)
+        .await;
+    assert_eq!(tx.borrow().local_puuid.as_deref(), Some("me"));
+    observer
+        .after_event(&client, &mut held, &mut failures)
+        .await;
+    server.await.expect("a known player is not asked for again");
+}
+
 fn champ_select_with_a_skin() -> bullet_core::state::StateSender {
     let (tx, _) = new_state_channel();
     bullet_core::state::set_phase(&tx, GamePhase::ChampSelect);

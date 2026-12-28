@@ -18,6 +18,7 @@ pub const LATE_MOD: &str = "bullet_loading_name";
 const POLL: Duration = Duration::from_millis(25);
 
 const ARM_NEEDS: Duration = Duration::from_secs(2);
+const KNOWN_START_PATIENCE: Duration = Duration::from_secs(8);
 
 static CURRENT: Mutex<Option<Arc<Job>>> = Mutex::new(None);
 static GAME_BY: Mutex<Option<Instant>> = Mutex::new(None);
@@ -38,7 +39,8 @@ pub(super) fn time_for_the_name(
     let spare = game_by
         .saturating_duration_since(now)
         .checked_sub(ARM_NEEDS + planning)?;
-    Some(patience.min(spare))
+    let extended = KNOWN_START_PATIENCE.min(spare.saturating_sub(ARM_NEEDS));
+    Some(patience.min(spare).max(extended))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,11 +106,18 @@ impl Job {
     }
 }
 
-pub(super) fn run(job: Arc<Job>) {
-    let mut current = CURRENT.lock().unwrap_or_else(PoisonError::into_inner);
+fn replace(current: &mut Option<Arc<Job>>, job: Arc<Job>) {
     if let Some(older) = current.replace(job) {
         older.stop.store(true, Ordering::Relaxed);
     }
+}
+
+#[cfg(test)]
+pub(super) fn run(job: Arc<Job>) {
+    replace(
+        &mut CURRENT.lock().unwrap_or_else(PoisonError::into_inner),
+        job,
+    );
 }
 
 pub(super) fn stop() {
@@ -162,14 +171,12 @@ pub(super) fn start(
     cancel: &AtomicBool,
 ) -> Result<Arc<Job>, InjectError> {
     let key = current_key(game_dir, mods_dir, &[LATE_MOD.to_owned()], cancel);
+    let mut current = CURRENT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(job) = current
+        .as_ref()
+        .filter(|job| key.is_some() && job.key == key)
     {
-        let current = CURRENT.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(job) = current
-            .as_ref()
-            .filter(|job| key.is_some() && job.key == key)
-        {
-            return Ok(Arc::clone(job));
-        }
+        return Ok(Arc::clone(job));
     }
     let job = Job::of(key);
     let ending = EndOnDrop(Arc::clone(&job));
@@ -180,8 +187,14 @@ pub(super) fn start(
             let ready = prepare(&game_dir, &mods_dir, &ending.0.stop);
             ending.0.end(ready);
         })?;
-    run(Arc::clone(&job));
+    replace(&mut current, Arc::clone(&job));
     Ok(job)
+}
+
+pub fn prepare_name(game_dir: &Path, mods_dir: &Path) {
+    if let Err(error) = start(game_dir, mods_dir, &AtomicBool::new(false)) {
+        warn!(%error, "The skin name for the loading screen could not be started early; the arm starts it");
+    }
 }
 
 pub(super) fn plan_in_time(

@@ -106,3 +106,14 @@ fn test_an_open_invite_closes_when_the_lobby_or_the_phase_moves_on() {
     assert!(invite_outdated(here, Some("party-b"), true));
     assert!(invite_outdated(here, None, true));
 }
+
+#[test]
+fn asking_to_join_again_undoes_having_left_the_same_lobby() {
+    let mut lobby = lobby::LobbyFollow::default();
+    lobby.decline("p-1".into());
+    assert!(!lobby.is_welcome("p-1"));
+    lobby.accept("p-1".into());
+    assert!(lobby.is_welcome("p-1"));
+    lobby.decline("p-1".into());
+    assert!(!lobby.is_welcome("p-1"));
+}

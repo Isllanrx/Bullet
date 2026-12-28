@@ -10,6 +10,7 @@ In: app state, the game folder, the game's local live data API and its log. Out:
 | Module | What it holds |
 | --- | --- |
 | `auto_accept.rs` | Accepts the ready check after 1.2 s when the option is on and the player has not answered; three attempts |
+| `client_opening.rs` | Tells whether the League client opened less than 120 s ago; background disk work waits for it unless the player already goes to a match |
 | `full_load/mod.rs` | Starts full loading with the app, holds the gate, then warms the shared game archives |
 | `full_load/session/` | One warm-up: probe, window, League watch, Skip, shutdown and the `Full loading finished` line |
 | `full_load/plan.rs`, `policy.rs` | Which files to read in which order (active map, common, UI, three recent champions, boot files) and the memory budget; pure |

@@ -127,7 +127,8 @@ impl InjectionTrigger {
         let started = std::time::Instant::now();
         let classic_alias = self.classic_client_alias(key.champ_id).await;
         let classic_id = key.champ_id;
-        let built = tokio::task::spawn_blocking(move || {
+        let name = self.classic_name_mod(key, entry_id, client_alias.clone());
+        let generation = tokio::task::spawn_blocking(move || {
             let alias = resolve_alias_with_id(
                 &game_dir,
                 client_alias.as_deref(),
@@ -147,8 +148,8 @@ impl InjectionTrigger {
                 known = champion.jade_names_from_bins_cached(&cache_dir);
             }
             champion.build_mod(skin, &slots, &known, &mods_dir)
-        })
-        .await;
+        });
+        let (built, name) = tokio::join!(generation, name);
 
         match built {
             Ok(Ok(folder)) => {
@@ -163,16 +164,7 @@ impl InjectionTrigger {
                     folder = %folder,
                     "Rift Classic mod ready"
                 );
-                let mut mods = vec![folder.clone()];
-                let parent_skin_id = self.parent_skin(key.champ_id);
-                let pick = bullet_classic::loading_name::LoadingNamePick {
-                    mod_folder: self.paths.mods_dir.join(&folder),
-                    skin_id: entry_id,
-                    parent_skin_id,
-                    classic_slots: slots,
-                };
-                mods.extend(self.loading_name_mod(vec![pick], Vec::new()).await);
-                Some(mods)
+                Some(std::iter::once(folder).chain(name).collect())
             }
             Ok(Err(e)) => {
                 prep_event!(

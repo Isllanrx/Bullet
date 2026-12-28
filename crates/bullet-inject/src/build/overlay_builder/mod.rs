@@ -24,7 +24,7 @@ const BASE_STORE_DIR: &str = "overlay_base";
 
 static GAME_COPY_LOCK: Mutex<()> = Mutex::new(());
 
-pub const OVERLAY_BUILDER_REVISION: u32 = 16;
+pub const OVERLAY_BUILDER_REVISION: u32 = 17;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeBuild {
@@ -168,6 +168,11 @@ fn plan(
             .iter_mut()
             .map(|(name, m)| (name, &mut m.entries));
         super::old_sounds::convert(&game, name, files, cancel)?;
+        let files = index
+            .mounts
+            .iter_mut()
+            .map(|(name, m)| (name, &mut m.entries));
+        super::loading_cards::convert(&game, name, files, cancel)?;
         drop_unplaced_mounts(&game, &mut index);
         if !index.left_out.is_empty() {
             nothing_left.get_or_insert(report_left_out(name, &index.left_out));
